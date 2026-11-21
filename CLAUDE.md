@@ -15,6 +15,7 @@
 
 ## Projets liés et bases de données
 - Chaque projet a son réseau (`devhub-net-<nom>`) où il répond aussi à son nom (alias). `Project.links` : les projets dont il rejoint le réseau (`docker::link`, à chaud ; refait à chaque `docker::create`). Pas de réseau commun à tous les projets : l'isolement reste la règle.
+- Import d'un `docker-compose.yml` (`src/compose.rs`, page `/projects/import`) : un projet par service, nommé `<pile>-<service>`, avec `Project.alias` = le nom du service (alias réseau) et `Project.command` ; tous liés entre eux dès la création (`NewProject.batch`). Pas de `build` ni de dossier du serveur (rien hors de Docker) : signalés, jamais appliqués.
 - Modèles `postgres`, `redis`, `mariadb` (`Project::is_database`, `data_dir`, `connection`) : services, volume du projet monté sur leur dossier de données, mot de passe généré dans les variables. Renommer ou supprimer un projet met à jour les liaisons des autres (`db::retarget_links`) et l'URL de connexion qu'ils ont reçue.
 
 ## Langue (français / anglais)

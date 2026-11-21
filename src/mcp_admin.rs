@@ -340,6 +340,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     volumes: a["volumes"].as_str().unwrap_or("").to_string(),
                     web_port: None,
                     links: a["links"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+                    alias: None,
+                    command: Vec::new(),
+                    batch: Vec::new(),
+                    env: Default::default(),
                 };
                 let p = ops::create(st, np, actor).await?;
                 let addr = match (p.first_http(), p.public_ports().next()) {

@@ -369,7 +369,8 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     let labels = HashMap::from([("devhub.project".to_string(), p.name.clone())]);
     // On its own network, the project also answers to its bare name: a linked project
     // reaches "ma-base:5432".
-    let endpoint = bollard::models::EndpointSettings { aliases: Some(vec![p.name.clone()]), ..Default::default() };
+    let aliases = std::iter::once(p.name.clone()).chain(p.alias.clone()).collect();
+    let endpoint = bollard::models::EndpointSettings { aliases: Some(aliases), ..Default::default() };
     let networking = bollard::container::NetworkingConfig { endpoints_config: HashMap::from([(net.clone(), endpoint)]) };
 
     let cfg = Config {
@@ -387,6 +388,8 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
                 "-c".into(),
                 "cd /opt/pocketmine && exec php PocketMine-MP.phar --no-wizard --disable-ansi --data=/data --plugins=/data/plugins --enable-ipv6=off $POCKETMINE_ARGS".into(),
             ])
+        } else if p.is_service() && !p.command.is_empty() {
+            Some(p.command.clone())
         } else { (!p.is_service()).then(|| {
             vec![
                 "sh".into(),

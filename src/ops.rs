@@ -72,6 +72,13 @@ pub struct NewProject {
     /// Projects to reach by their name (databases…); a database's connection URL is added to
     /// the variables (DATABASE_URL, REDIS_URL) unless already set.
     pub links: Vec<String>,
+    /// Imported from a docker-compose.yml: its service name (also a name on its network),
+    /// its command, and the other projects of the same import (linked before they exist).
+    pub alias: Option<String>,
+    pub command: Vec<String>,
+    pub batch: Vec<String>,
+    /// Variables to start with (a docker-compose.yml's `environment`), over the defaults.
+    pub env: BTreeMap<String, String>,
 }
 
 pub enum Change {
@@ -312,7 +319,7 @@ fn valid_name(name: &str) -> R<()> {
         return Err("nom invalide (a-z, 0-9, -, 32 caractères max)".into());
     }
     // Taken by the pages /projects/new and /projects/bulk.
-    if matches!(name, "new" | "bulk" | "port-check") {
+    if matches!(name, "new" | "bulk" | "port-check" | "import") {
         return Err(format!("« {name} » est réservé, choisis un autre nom"));
     }
     Ok(())
@@ -320,12 +327,17 @@ fn valid_name(name: &str) -> R<()> {
 
 /// Links asked for: existing projects, other than itself, each once.
 fn check_links(st: &AppState, name: &str, wanted: &[String]) -> R<Vec<String>> {
+    check_links_in(st, name, wanted, &[])
+}
+
+/// Same, `batch` being projects created right after (a docker-compose.yml import).
+fn check_links_in(st: &AppState, name: &str, wanted: &[String], batch: &[String]) -> R<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for t in wanted.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
         if t == name {
             return Err("un projet ne peut pas se lier à lui-même".into());
         }
-        if db::get_project(&st.db.lock().unwrap(), t).map_err(internal)?.is_none() {
+        if !batch.iter().any(|b| b == t) && db::get_project(&st.db.lock().unwrap(), t).map_err(internal)?.is_none() {
             return Err(format!("projet introuvable : {t}"));
         }
         if !out.iter().any(|o| o == t) {
@@ -392,9 +404,11 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         }
         _ => {}
     }
-    let links = check_links(st, &name, &np.links)?;
+    env.extend(np.env.clone());
+    let links = check_links_in(st, &name, &np.links, &np.batch)?;
     for target in &links {
-        if let Some((key, url, _)) = load(st, target)?.connection() {
+        let Ok(t) = load(st, target) else { continue };
+        if let Some((key, url, _)) = t.connection() {
             env.entry(key.to_string()).or_insert(url);
         }
     }
@@ -439,6 +453,8 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         auto_domain: true,
         docker_access: false,
         links,
+        alias: np.alias.clone(),
+        command: np.command.clone(),
     };
     {
         let c = st.db.lock().unwrap();

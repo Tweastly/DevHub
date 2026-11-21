@@ -32,6 +32,7 @@ Dans ce README, `dev.example.com` est le domaine du panel et `example.com` son d
 - **Serveurs Minecraft** : Java (`itzg/minecraft-server`, Paper, port `25565/tcp`) et Bedrock (`ghcr.io/pmmp/pocketmine-mp`, port `19132/udp`). Joueurs en ligne, console, monde et plugins dans l'onglet Fichiers. La mémoire Java suit la limite RAM du projet. Ouvre le port dans le pare-feu (`ufw allow 19132/udp`).
 
 - **Bases de données** : modèles PostgreSQL 17, Redis 7 et MariaDB 11, avec leurs données dans le volume du projet, un mot de passe généré et aucun port ouvert. L'Aperçu montre comment s'y connecter (hôte, port, utilisateur, mot de passe, URL).
+- **Import d'un docker-compose.yml** (Nouveau projet → « Importer ») : chaque service devient un projet `<pile>-<service>`, lié aux autres et joignable par son nom de service (`db:5432`). Sont repris `image`, `ports`, `environment`, `command` et les volumes nommés ; une image à construire (`build`) ou un dossier du serveur sont signalés dans l'aperçu, avant toute création. Les ports d'une base de données restent privés.
 - **Projets liés** : un projet en rejoint d'autres par leur nom sur un réseau privé (`ma-base:5432`), à la création (« Lier à ») ou dans son onglet Réseau, sans redémarrage. Pour une base, `DATABASE_URL` ou `REDIS_URL` est ajouté à ses variables. Les autres projets restent isolés ; renommer ou supprimer une base met les liaisons à jour.
 
 ### Réseau

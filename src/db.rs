@@ -66,6 +66,11 @@ pub struct Project {
     pub docker_access: bool,
     /// Projects this one reaches on their private network, by their name (a database…).
     pub links: Vec<String>,
+    /// Another name it answers to on its network: its service name, for a project imported
+    /// from a docker-compose.yml ("db" for "shop-db").
+    pub alias: Option<String>,
+    /// The service's command instead of the image's (docker-compose `command`); empty = the image's.
+    pub command: Vec<String>,
 }
 
 /// A Docker volume mounted at `path` in a project's container.
@@ -167,6 +172,8 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     let _ = c.execute("ALTER TABLE projects ADD COLUMN auto_domain INTEGER NOT NULL DEFAULT 1", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN docker_access INTEGER NOT NULL DEFAULT 0", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN links TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = c.execute("ALTER TABLE projects ADD COLUMN alias TEXT", []);
+    let _ = c.execute("ALTER TABLE projects ADD COLUMN command TEXT NOT NULL DEFAULT '[]'", []);
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
@@ -390,10 +397,12 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         auto_domain: r.get::<_, i64>(18)? != 0,
         docker_access: r.get::<_, i64>(19)? != 0,
         links: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
+        alias: r.get(21)?,
+        command: serde_json::from_str(&r.get::<_, String>(22)?).unwrap_or_default(),
     })
 }
 
-const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links";
+const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command";
 
 pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
     let mut s = c.prepare(&format!("SELECT {COLS} FROM projects ORDER BY name"))?;
@@ -413,8 +422,8 @@ pub fn project_by_token(c: &Connection, token: &str) -> anyhow::Result<Option<Pr
 
 pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
         params![
             p.name,
             p.template,
@@ -436,7 +445,9 @@ pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
             p.autostart as i64,
             p.auto_domain as i64,
             p.docker_access as i64,
-            serde_json::to_string(&p.links)?
+            serde_json::to_string(&p.links)?,
+            p.alias,
+            serde_json::to_string(&p.command)?
         ],
     )?;
     Ok(())

@@ -453,7 +453,10 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
     let picked_image = |r: &str| chosen == "custom" && v("image") == r;
     let vols = super::volumes::list(&st).await;
     let body = html! {
-        div.page-head { div { h1 { "Nouveau projet" } p.lead { "Le modèle choisit l'image Docker de base (les outils déjà installés). Le dépôt Git, optionnel, est cloné dans " code { "/workspace" } " au premier démarrage." } } }
+        div.page-head {
+            div { h1 { "Nouveau projet" } p.lead { "Le modèle choisit l'image Docker de base (les outils déjà installés). Le dépôt Git, optionnel, est cloné dans " code { "/workspace" } " au premier démarrage." } }
+            div.acts { a.btn href="/projects/import" { (icon("layers")) "Importer un docker-compose.yml" } }
+        }
         (flash(&q))
         form #new-project method="post" action="/projects" {
             div.split {
@@ -607,4 +610,97 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
         crumbs: vec![("DevHub".into(), Some("/".into())), ("Projets".into(), Some("/projects".into())), ("Nouveau".into(), None)],
         actions: html! {},
     }, body))
+}
+
+
+/// Import of a docker-compose.yml: the file, then what it will create (one project per
+/// service, linked together), then the creation.
+pub async fn import_page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, Response> {
+    let ctx = ctx_admin(&st, &jar)?;
+    Ok(import_render(&ctx, "", "", None, None))
+}
+
+#[derive(serde::Deserialize)]
+pub struct ImportForm {
+    stack: String,
+    yaml: String,
+    go: Option<String>,
+}
+
+pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<ImportForm>) -> Result<Response, Response> {
+    let ctx = ctx_admin(&st, &jar)?;
+    let plan = match crate::compose::parse(&f.yaml, &f.stack) {
+        Ok(p) => p,
+        Err(e) => return Ok(import_render(&ctx, &f.stack, &f.yaml, None, Some(e)).into_response()),
+    };
+    if f.go.is_none() {
+        return Ok(import_render(&ctx, &f.stack, &f.yaml, Some(&plan), None).into_response());
+    }
+    match crate::compose::import(&st, &plan, &ctx.profile.actor()).await {
+        Ok(made) => Ok(axum::response::Redirect::to(&crate::with_param("/projects", "ok", &format!("{} projets créés et liés : {}", made.len(), made.join(", ")))).into_response()),
+        Err(e) => Ok(import_render(&ctx, &f.stack, &f.yaml, Some(&plan), Some(e)).into_response()),
+    }
+}
+
+fn import_render(ctx: &Ctx, stack: &str, yaml: &str, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
+    let body = html! {
+        div.page-head { div { h1 { "Importer un docker-compose.yml" } p.lead { "Chaque service devient un projet " code { "<pile>-<service>" } ", lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (" code { "db:5432" } ")." } } }
+        @if let Some(e) = &err { div.flash { (alert("err", html! { (e) })) } }
+        form.compose-form method="post" action="/projects/import" {
+            div.split {
+                div.stack {
+                    div.card {
+                        div.card-h { div.step-h { span.step-n { "1" } h3 { "Le fichier" } } }
+                        div.card-b {
+                            label.field {
+                                span.lbl { "Nom de la pile" }
+                                input.mono-input name="stack" required maxlength="20" pattern="[a-zA-Z0-9-]{1,20}" placeholder="boutique" value=(stack) style="max-width:260px" autocomplete="off";
+                                p.help { "Début du nom des projets : " code { "boutique-web" } ", " code { "boutique-db" } "…" }
+                            }
+                            div.field {
+                                span.lbl { "docker-compose.yml" }
+                                input #compose-file type="file" accept=".yml,.yaml,text/yaml" style="margin-bottom:10px";
+                                textarea.mono-input name="yaml" required rows="16" spellcheck="false" placeholder="services:\n  web:\n    image: ghcr.io/moi/app:latest\n    ports: [\"3000\"]\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: secret" { (yaml) }
+                                p.help { "Pris en compte : " code { "image" } ", " code { "ports" } ", " code { "environment" } ", " code { "command" } ", les volumes nommés. Une image à construire (" code { "build" } ") ou un dossier du serveur ne peuvent pas l'être : ils sont signalés avant de créer quoi que ce soit." }
+                            }
+                            button.btn { "Analyser le fichier" }
+                        }
+                    }
+                }
+                @if let Some(p) = plan {
+                    div.card style="position:sticky;top:84px" {
+                        div.card-h { h3 { "À créer" } span.sub { (p.services.len()) " projet" @if p.services.len() > 1 { "s" } } }
+                        div.card-b {
+                            ul.compose-plan {
+                                @for s in &p.services {
+                                    li {
+                                        b.mono { (s.project) }
+                                        span.dim.mono { (s.image) }
+                                        span.help {
+                                            "nom sur le réseau : " code { (s.service) }
+                                            @for port in &s.ports { " · " @if port.udp { "UDP " (port.container) " public" } @else { "site web :" (port.container) } }
+                                            @if s.ports.is_empty() { " · aucun port public" }
+                                            @if !s.volumes.is_empty() { " · " (s.volumes.len()) " volume" @if s.volumes.len() > 1 { "s" } }
+                                            @if !s.env.is_empty() { " · " (s.env.len()) " variable" @if s.env.len() > 1 { "s" } }
+                                        }
+                                    }
+                                }
+                            }
+                            @if !p.warnings.is_empty() {
+                                (alert("warn", html! { b { "Laissé de côté" } ul.compose-warn { @for w in &p.warnings { li { (w) } } } }))
+                            }
+                            p.help { "Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet." }
+                            button.btn.primary.block name="go" value="1" { "Créer les " (p.services.len()) " projets" }
+                        }
+                    }
+                }
+            }
+        }
+        script { (PreEscaped(r#"
+(()=>{const f=document.getElementById('compose-file');if(!f||f.dataset.ready)return;f.dataset.ready=1;
+f.addEventListener('change',async()=>{const file=f.files[0];if(!file)return;const t=f.form.querySelector('textarea[name=yaml]');t.value=await file.text();
+const s=f.form.querySelector('input[name=stack]');if(!s.value){const m=file.name.match(/^(.*?)(docker-)?compose/i);if(m&&m[1])s.value=m[1].replace(/[^a-z0-9-]/gi,'-').replace(/-+$/,'').toLowerCase();}});})();
+"#)) }
+    };
+    render(ctx, Shell { title: "Importer un docker-compose.yml", nav: Nav::Projects, crumbs: vec![("Projets".into(), Some("/projects".into())), ("Nouveau projet".into(), Some("/projects/new".into())), ("Importer".into(), None)], actions: html! {} }, body)
 }

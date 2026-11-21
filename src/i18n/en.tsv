@@ -21,6 +21,7 @@
  : Réglages → Connecteurs → Ajouter un connecteur personnalisé.	: Settings → Connectors → Add custom connector.
  : active le mode développeur, puis crée un connecteur avec cette URL (authentification OAuth).	: turn on developer mode, then create a connector with this URL (OAuth authentication).
  : ajoute-le d'abord dans ses ports	: add it to its ports first
+ : choisis un autre nom de pile	: choose another stack name
  : image non retéléchargée, version locale gardée : 	: image not downloaded again, local version kept: 
  : le domaine est-il sur ce compte, et le jeton a-t-il Zone › DNS › Modifier sur ce domaine ?	: is the domain on this account, and does the token have Zone › DNS › Edit on this domain?
  : le mot de passe circule en clair	: the password travels in clear text
@@ -120,6 +121,7 @@
  et peut piloter tout le serveur.	 and can control the whole server.
  et ports à part, sans toucher aux projets d'ici. Le code d'installation s'affiche dans les Journaux.	 and separate ports, without touching the projects here. The installation code shows in the Logs.
  existe déjà	 already exists
+ gardé sur le réseau privé (base de données)	 kept on the private network (database)
  h sur les 24 dernières heures	 h over the last 24 hours
  hors de DevHub.	 outside DevHub.
  impossible : 	 impossible: 
@@ -137,6 +139,7 @@
  ne se résout pas encore : crée l'enregistrement A vers 	 doesn't resolve yet: create the A record to 
  ne sert plus : vérifie que tout va bien, puis supprime-le sur le serveur.	 isn't used anymore: check that everything is fine, then delete it on the server.
  non détecté	 not detected
+ non pris en charge, ignoré	 not supported, ignored
  nouveauté	 new feature
  ou clique pour parcourir	 or click to browse
  pointe ailleurs que 	 points somewhere other than 
@@ -154,6 +157,7 @@
  projet : 	 project: 
  projet sur 	 project out of 
  projets : 	 projects: 
+ projets créés et liés : 	 projects created and linked: 
  projets sur 	 projects out of 
  recréé.	 recreated.
  redémarré.	 restarted.
@@ -218,6 +222,7 @@
 ) : ses ressources ne peuvent pas être limitées depuis le panel.	): its resources can't be limited from the panel.
 ) et un certificat sans avertissement. Tes projets et tes réglages sont gardés : DevHub redémarre en quelques secondes, puis tu crées ton passkey sur le domaine.	) and a certificate without warning. Your projects and settings are kept: DevHub restarts in a few seconds, then you create your passkey on the domain.
 ) ou ChatGPT (connecteur personnalisé, mode développeur), colle cette URL :	) or ChatGPT (custom connector, developer mode), paste this URL:
+) ou un dossier du serveur ne peuvent pas l'être : ils sont signalés avant de créer quoi que ce soit.	) or a folder of the server can't be: they are listed before anything is created.
 ) sont proposés, privés compris.	) are offered, private ones included.
 ), et la connexion par mot de passe (les passkeys exigent un domaine).	), and password sign-in (passkeys need a domain).
 ), puis te ramène ici.	), then brings you back here.
@@ -233,6 +238,8 @@
 , et 	, and 
 , et plugins 	, and plugins 
 , le total réservé (	, the total reserved (
+, les volumes nommés. Une image à construire (	, named volumes. An image to build (
+, lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (	, linked to the file's other services: they reach each other by their service name, as with compose (
 , noms 	, names 
 , proxy Cloudflare	, Cloudflare proxy
 , puis redémarre. 	, then restart. 
@@ -325,6 +332,7 @@ Ajouter un port	Add a port
 Ajouter une image	Add an image
 Ajouté le 	Added on 
 Allocation de la RAM	RAM allocation
+Analyser le fichier	Analyze the file
 Annuler	Cancel
 Annuler la sélection	Clear the selection
 Aperçu	Overview
@@ -426,9 +434,11 @@ Chaque assistant devra être réautorisé avec ton passkey.	Each assistant will 
 Chaque ligne s'exécute dans 	Each line runs in 
 Chaque nouvelle version est installée une vingtaine de secondes après sa publication.	Each new version is installed about twenty seconds after it's published.
 Chaque projet crée le sien à sa création.	Each project creates its own when it's created.
+Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet.	Each project is private and linked to all the others of the stack. Everything is then set project by project.
 Chaque projet reçoit ces limites, sauf si tu en choisis d'autres pour lui. Modifiable ensuite dans Ressources.	Each project gets these limits, unless you choose others for it. Can be changed later in Resources.
 Chaque projet reçoit son certificat à sa première visite (quelques secondes d'attente).	Each project gets its certificate on its first visit (a few seconds' wait).
 Chaque push sur 	Each push to 
+Chaque service devient un projet 	Each service becomes a project 
 Chez Cloudflare, laisse-les en « DNS only » (nuage gris). Ils sont pris en compte en quelques secondes à quelques minutes.	At Cloudflare, leave them “DNS only” (grey cloud). They take effect within seconds to minutes.
 Chez ton fournisseur de domaine, crée ces deux enregistrements :	At your domain provider, create these two records:
 Choisir une image	Choose an image
@@ -499,6 +509,7 @@ Créer et terminer	Create and finish
 Créer le jeton ↗	Create the token ↗
 Créer le premier projet	Create the first project
 Créer le projet	Create the project
+Créer les 	Create the 
 Créer mon compte	Create my account
 Créer mon passkey	Create my passkey
 Créer un jeton (classic) ↗	Create a token (classic) ↗
@@ -571,6 +582,7 @@ Dossier à garder	Folder to keep
 Dossiers gardés	Kept folders
 Dossiers gardés enregistrés, conteneur redémarré.	Kept folders saved, container restarted.
 Dossiers à garder 	Folders to keep 
+Début du nom des projets : 	Start of the projects' names: 
 Décimales possibles, ex. 0.5	Decimals allowed, e.g. 0.5
 Décimales possibles, ex. 1.5 · défaut : 	Decimals allowed, e.g. 1.5 · default: 
 Déconnecter	Disconnect
@@ -662,6 +674,8 @@ Image DevHub détectée. 	DevHub image detected.
 Image Docker personnalisée 	Custom Docker image 
 Image perso…	Custom image…
 Images privées	Private images
+Importer	Import
+Importer un docker-compose.yml	Import a docker-compose.yml
 Impossible de retirer ton dernier passkey : tu ne pourrais plus te connecter.	You can't remove your last passkey: you could no longer sign in.
 Indique ton domaine.	Enter your domain.
 Indique un chemin absolu, par ex. /data.	Enter an absolute path, e.g. /data.
@@ -705,6 +719,7 @@ La zone 	The zone
 Laisse Claude ou ChatGPT créer, configurer et dépanner tes projets, avec les droits du profil qui les autorise.	Let Claude or ChatGPT create, set up and troubleshoot your projects, with the rights of the profile that allows them.
 Laisse vide pour ne pas limiter DevHub.	Leave empty not to limit DevHub.
 Laisse vide pour revenir au défaut.	Leave empty to go back to the default.
+Laissé de côté	Left out
 Lancement	Startup
 Lancer la commande de l'image (service)	Run the image's command (service)
 Le DNS ne pointe pas (encore) vers le serveur. 	The DNS doesn't point to the server (yet). 
@@ -728,6 +743,7 @@ Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Les volume
 Le contenu ne change pas.	The content doesn't change.
 Le disque du serveur est plein : le téléchargement de la nouvelle image a été coupé. Libère de la place (images inutilisées, volumes orphelins) puis réessaie.	The server's disk is full: downloading the new image was cut off. Free some space (unused images, orphan volumes) then try again.
 Le dossier et tout son contenu sont supprimés pour de bon : il n'y a pas de corbeille.	The folder and all its content are deleted for good: there is no trash.
+Le fichier	The file
 Le fichier est supprimé pour de bon : il n'y a pas de corbeille.	The file is deleted for good: there is no trash.
 Le modèle choisit l'image Docker de base (les outils déjà installés). Le dépôt Git, optionnel, est cloné dans 	The template picks the base Docker image (the tools already installed). The Git repository, optional, is cloned into 
 Le panel redémarre en quelques secondes ; tes projets continuent de tourner.	The panel restarts in a few seconds; your projects keep running.
@@ -808,6 +824,7 @@ Nom affiché	Display name
 Nom d'hôte	Hostname
 Nom de domaine	Domain name
 Nom de l'appareil	Device name
+Nom de la pile	Stack name
 Nom de variable invalide : lettres, chiffres et _ (sans commencer par un chiffre).	Invalid variable name: letters, digits and _ (not starting with a digit).
 Nom du projet	Project name
 Nom du sous-domaine	Subdomain name
@@ -887,6 +904,7 @@ Pour un serveur, un bot ou une app prête à l'emploi : la console du projet éc
 Pourquoi	Why
 Premier projet	First project
 Presque terminé…	Almost done…
+Pris en compte : 	Taken into account: 
 Privé	Private
 Privé : connexion à DevHub obligatoire pour toutes ces adresses	Private: signing in to DevHub required for all these addresses
 Privé : passkey obligatoire pour toutes ces adresses	Private: passkey required for all these addresses
@@ -1157,6 +1175,8 @@ aucun	none
 aucun passkey enregistré	no passkey registered
 aucun port	no port
 aucun port libre au-dessus de 	no free port above 
+aucun port public	no public port
+aucune section « services » dans le fichier	no “services” section in the file
 aucune zone Cloudflare ne contient 	no Cloudflare zone contains 
 autre DevHub · 	other DevHub · 
 avant la création	before creation
@@ -1233,6 +1253,7 @@ erreur inconnue	unknown error
 et tape ce code pour créer ton compte.	and type this code to create your account.
 example.com est un exemple : mets ton propre domaine	example.com is an example: use your own domain
 fermé	closed
+fichier illisible : 	unreadable file: 
 flux actif	live stream
 format non pris en charge : PNG, JPEG, WebP ou GIF	unsupported format: PNG, JPEG, WebP or GIF
 fr-FR	en-GB
@@ -1275,6 +1296,7 @@ la page se met à jour toute seule, même pendant le redémarrage	the page updat
 la whitelist du jeu décide qui entre.	the game's whitelist decides who gets in.
 lancé	ran
 le dossier 	the folder 
+le fichier doit avoir entre 1 et 12 services	the file must have between 1 and 12 services
 le panel : interface, proxy des sous-domaines, terminaux, mises à jour	the panel: interface, subdomain proxy, terminals, updates
 le port	the port
 le port 	port 
@@ -1310,10 +1332,12 @@ n'importe quelle image	any image
 n'importe quelle image Docker, téléchargée tout de suite	any Docker image, downloaded right away
 ne démarre pas	doesn't start
 ne répond pas	doesn't respond
+nom de la pile invalide (a-z, 0-9 et tirets, 20 caractères max)	invalid stack name (a-z, 0-9 and hyphens, 20 characters max)
 nom de volume invalide : 	invalid volume name: 
 nom invalide	invalid name
 nom invalide (a-z, 0-9, -, 32 caractères max)	invalid name (a-z, 0-9, -, 32 characters max)
 nom manquant	name missing
+nom sur le réseau : 	name on the network: 
 nom, apparence et démarrage	name, look and startup
 non trouvée	not found
 nouvelle version	new version
@@ -1371,6 +1395,7 @@ réseau du serveur	server's network
 réseau privé : seuls les projets liés la joignent	private network: only linked projects reach it
 sans limite	no limit
 sans nom · 	unnamed · 
+site web :	website :
 sous-domaine invalide : indique seulement le nom, par ex. « new » pour new.	invalid subdomain: give only the name, e.g. “new” for new.
 supprimé	deleted
 sur demande	on demand
@@ -1406,6 +1431,7 @@ whitelist add Pseudo	whitelist add Name
 « 	“
 · chaque projet reçoit son propre volume pour chacun	· each project gets its own volume for each
 · démarré 	· started 
+À créer	To create
 À donner aux joueurs	To give to players
 À jour	Up to date
 À quoi sert ce projet ?	What is this project for?
