@@ -10,7 +10,7 @@ use bollard::container::{
 use bollard::exec::{CreateExecOptions, StartExecResults};
 use bollard::image::CreateImageOptions;
 use bollard::models::{HostConfig, Mount, MountTypeEnum, PortBinding, RestartPolicy, RestartPolicyNameEnum};
-use bollard::network::{ConnectNetworkOptions, CreateNetworkOptions};
+use bollard::network::{ConnectNetworkOptions, CreateNetworkOptions, DisconnectNetworkOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -25,6 +25,9 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("base", "buildpack-deps:bookworm", "Debian + outils de build (git, curl)"),
     ("minecraft", "itzg/minecraft-server", "Serveur Minecraft Java (Paper par défaut)"),
     ("pocketmine", "ghcr.io/pmmp/pocketmine-mp", "Serveur Minecraft Bedrock (PocketMine-MP, UDP 19132)"),
+    ("postgres", "postgres:17-alpine", "Base de données PostgreSQL 17, joignable par les projets liés"),
+    ("redis", "redis:7-alpine", "Redis 7 (cache, files d'attente), joignable par les projets liés"),
+    ("mariadb", "mariadb:11", "Base de données MariaDB 11 (MySQL), joignable par les projets liés"),
 ];
 
 pub fn image_for(template: &str) -> Option<&'static str> {
@@ -311,17 +314,7 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         .await;
 
     let net = network_name(&p.name);
-    if docker.inspect_network::<String>(&net, None).await.is_err() {
-        let created = docker
-            .create_network(CreateNetworkOptions { name: net.clone(), driver: "bridge".into(), ..Default::default() })
-            .await;
-        // Two builds of the same project can race here (e.g. a rebuild during the initial build).
-        if let Err(e) = created {
-            if docker.inspect_network::<String>(&net, None).await.is_err() {
-                return Err(e.into());
-            }
-        }
-    }
+    ensure_network(docker, &net).await?;
     if let (Some(me), false) = (&lim.self_container, lim.host_network) {
         join_network(docker, &net, me).await;
     }
@@ -357,6 +350,10 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         // Both images keep the world in /data: same volume, so the Files tab shows it.
         mounts.push(vol("/data", p.main_volume()));
     }
+    if let Some(dir) = p.data_dir() {
+        // A database keeps its files in its volume, seen in the Files tab under /workspace.
+        mounts.push(vol(dir, p.main_volume()));
+    }
     for m in &p.mounts {
         mounts.push(vol(&m.path, m.volume.clone()));
     }
@@ -370,6 +367,10 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     }
 
     let labels = HashMap::from([("devhub.project".to_string(), p.name.clone())]);
+    // On its own network, the project also answers to its bare name: a linked project
+    // reaches "ma-base:5432".
+    let endpoint = bollard::models::EndpointSettings { aliases: Some(vec![p.name.clone()]), ..Default::default() };
+    let networking = bollard::container::NetworkingConfig { endpoints_config: HashMap::from([(net.clone(), endpoint)]) };
 
     let cfg = Config {
         image: Some(p.image.clone()),
@@ -400,8 +401,9 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         env: Some(env),
         labels: Some(labels),
         exposed_ports: Some(exposed),
+        networking_config: Some(networking),
         host_config: Some(HostConfig {
-            network_mode: Some(net),
+            network_mode: Some(net.clone()),
             port_bindings: Some(bindings),
             memory: Some(memory_bytes(p, lim)),
             nano_cpus: Some(nano_cpus(p, lim)),
@@ -418,8 +420,47 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     docker
         .create_container(Some(CreateContainerOptions { name: name.clone(), platform: None }), cfg)
         .await?;
+    for target in &p.links {
+        if let Err(e) = link(docker, &p.name, target).await {
+            tracing::warn!("{} : liaison à {target} impossible ({e:#})", p.name);
+        }
+    }
     docker.start_container::<String>(&name, None).await?;
     Ok(())
+}
+
+async fn ensure_network(docker: &Docker, net: &str) -> anyhow::Result<()> {
+    if docker.inspect_network::<String>(net, None).await.is_err() {
+        let created = docker
+            .create_network(CreateNetworkOptions { name: net.to_string(), driver: "bridge".into(), ..Default::default() })
+            .await;
+        // Two builds of the same project can race here (e.g. a rebuild during the initial build).
+        if let Err(e) = created {
+            if docker.inspect_network::<String>(net, None).await.is_err() {
+                return Err(e.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Puts `project`'s container on `target`'s network: it reaches `target` by its name, and
+/// nothing else of the other projects. Works on a running container. The target's network
+/// is made if the target has no container yet.
+pub async fn link(docker: &Docker, project: &str, target: &str) -> anyhow::Result<()> {
+    let net = network_name(target);
+    ensure_network(docker, &net).await?;
+    match docker.connect_network(&net, ConnectNetworkOptions { container: container_name(project), ..Default::default() }).await {
+        // Already on it.
+        Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
+        r => Ok(r?),
+    }
+}
+
+/// Takes `project`'s container off `target`'s network.
+pub async fn unlink(docker: &Docker, project: &str, target: &str) {
+    let opts = DisconnectNetworkOptions { container: container_name(project), force: true };
+    let _ = docker.disconnect_network(&network_name(target), opts).await;
 }
 
 fn memory_bytes(p: &Project, lim: &Limits) -> i64 {
@@ -501,7 +542,16 @@ pub async fn destroy(d: &Docker, p: &str, volume: Option<&str>) -> anyhow::Resul
         Ok(()) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
         Err(e) => anyhow::bail!("conteneur impossible à supprimer : {e}"),
     }
-    let _ = d.remove_network(&network_name(p)).await;
+    // Projects linked to it (and DevHub) are on its network: they leave it, so it can go.
+    let net = network_name(p);
+    if let Ok(n) = d.inspect_network::<String>(&net, None).await {
+        for (_, c) in n.containers.unwrap_or_default() {
+            if let Some(name) = c.name {
+                let _ = d.disconnect_network(&net, DisconnectNetworkOptions { container: name, force: true }).await;
+            }
+        }
+    }
+    let _ = d.remove_network(&net).await;
     if let Some(v) = volume {
         let _ = d.remove_volume(v, None).await;
     }

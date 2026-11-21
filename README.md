@@ -31,6 +31,9 @@ Dans ce README, `dev.example.com` est le domaine du panel et `example.com` son d
 - **Volumes en plus** de `/workspace`, à la création ou dans Paramètres : un nouveau volume pour un dossier de l'image (ex. `/var/lib/postgresql/data`), ou un volume existant, comme les données d'un projet supprimé. Les images du catalogue peuvent proposer leurs dossiers par défaut.
 - **Serveurs Minecraft** : Java (`itzg/minecraft-server`, Paper, port `25565/tcp`) et Bedrock (`ghcr.io/pmmp/pocketmine-mp`, port `19132/udp`). Joueurs en ligne, console, monde et plugins dans l'onglet Fichiers. La mémoire Java suit la limite RAM du projet. Ouvre le port dans le pare-feu (`ufw allow 19132/udp`).
 
+- **Bases de données** : modèles PostgreSQL 17, Redis 7 et MariaDB 11, avec leurs données dans le volume du projet, un mot de passe généré et aucun port ouvert. L'Aperçu montre comment s'y connecter (hôte, port, utilisateur, mot de passe, URL).
+- **Projets liés** : un projet en rejoint d'autres par leur nom sur un réseau privé (`ma-base:5432`), à la création (« Lier à ») ou dans son onglet Réseau, sans redémarrage. Pour une base, `DATABASE_URL` ou `REDIS_URL` est ajouté à ses variables. Les autres projets restent isolés ; renommer ou supprimer une base met les liaisons à jour.
+
 ### Réseau
 - **Sous-domaines automatiques** : `projet.dev.example.com` pointe vers le premier port web, `projet-5173.dev.example.com` vers un port précis. Les WebSockets passent (HMR de Vite/Next).
 - **Privé par défaut** : un projet ne s'ouvre qu'aux profils connectés qui y ont accès. Un clic le rend public. Le cookie DevHub n'est jamais transmis aux projets.

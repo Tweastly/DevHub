@@ -527,6 +527,9 @@ struct NewProject {
     service: Option<String>,
     volumes: Option<String>,
     web_port: Option<String>,
+    /// "link:<project>" boxes checked: the projects to link it to.
+    #[serde(flatten)]
+    rest: HashMap<String, String>,
 }
 
 fn bad(msg: impl Into<String>) -> Response {
@@ -551,7 +554,7 @@ async fn create_project(State(st): State<AppState>, jar: CookieJar, Form(f): For
     };
     let ports = ops::parse_ports(f.ports.as_deref().unwrap_or("")).map_err(back)?;
     let web_port = opt_num::<u16>(f.web_port.as_deref().unwrap_or("")).map_err(back)?;
-    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port };
+    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect() };
     let p = ops::create(&st, np, &who.actor()).await.map_err(back)?;
     Ok(Redirect::to(&format!("/projects/{}", p.name)).into_response())
 }
@@ -675,6 +678,16 @@ async fn project_action(
         "docker-access" if !who.is_owner() => return Ok(fail("Seul le propriétaire peut donner accès à Docker du serveur.".into())),
         "docker-access" => ops::Change::DockerAccess(field("on") == "1"),
         "launch" => ops::Change::Launch { service: field("mode") == "service" },
+        // Linking gives this project access to the other one's ports: it must be one the
+        // profile sees.
+        "link" => {
+            let target = field("target").trim().to_string();
+            if !who.sees(&target) {
+                return Ok(fail("projet introuvable".into()));
+            }
+            ops::Change::Link { target, env: field("env") == "1" }
+        }
+        "unlink" => ops::Change::Unlink(field("target").trim().to_string()),
         "unpin" => ops::Change::Pin(false),
         "ports" => ops::Change::Ports(ops::parse_ports(field("ports")).map_err(|e| fail(e).into_response())?),
         // One port at a time from the Réseau tab: added to / removed from the current list.

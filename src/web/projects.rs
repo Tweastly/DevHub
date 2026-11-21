@@ -403,6 +403,7 @@ fn tpl_icon(key: &str) -> &'static str {
         "go" => "go",
         "base" => "terminal",
         "minecraft" | "pocketmine" => "cube",
+        "postgres" | "redis" | "mariadb" => "database",
         _ => "plus-hex",
     }
 }
@@ -417,6 +418,9 @@ fn tpl_label(key: &str) -> (&'static str, &'static str) {
         "base" => ("Debian + outils", "git, curl, build-essential"),
         "minecraft" => ("Minecraft Java", "Paper · 25565/tcp"),
         "pocketmine" => ("Minecraft Bedrock", "PocketMine · 19132/udp"),
+        "postgres" => ("PostgreSQL", "base de données · 5432"),
+        "redis" => ("Redis", "cache · 6379"),
+        "mariadb" => ("MariaDB", "MySQL · 3306"),
         _ => ("Image perso…", "n'importe quelle image"),
     }
 }
@@ -541,6 +545,24 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
                                 span.lbl { "Ports à exposer" }
                                 input.mono-input name="ports" placeholder="3000, 5173" value=(v("ports"));
                                 p.help { "Séparés par des virgules. " code { "3000" } " = site web via sous-domaine HTTPS, " code { "25565/tcp" } " ou " code { "19132/udp" } " = port TCP ou UDP public (jeux). « Page web » utilise 8000, « Minecraft Java » 25565/tcp, « Minecraft Bedrock » 19132/udp par défaut." }
+                                p.help data-show-for="db" hidden { "Une base de données n'a besoin d'aucun port : les projets liés la joignent sur le réseau interne. Un port ici l'ouvre à tout Internet." }
+                            }
+                        }
+                        @if !ctx.projects.is_empty() {
+                            div.card-b style="border-top:1px solid var(--border)" {
+                                div.field {
+                                    span.lbl { "Lier à " span.dim { "— optionnel" } }
+                                    div.links-pick {
+                                        @for p in ctx.projects.iter().filter(|p| p.is_database()).chain(ctx.projects.iter().filter(|p| !p.is_database())) {
+                                            label.row.tight {
+                                                input type="checkbox" name={"link:" (p.name)} value="1" checked[q.contains_key(&format!("link:{}", p.name))];
+                                                span.mono { (p.name) }
+                                                @if let Some((key, _, port)) = p.connection() { span.dim { "· " (tpl_label(&p.template).0) " · " code { (key) } " ajouté" } span.dim.mono { " :" (port) } }
+                                            }
+                                        }
+                                    }
+                                    p.help { "Le projet joint ceux qui sont cochés par leur nom, sur un réseau privé (ex. " code { "ma-base:5432" } "). Pour une base de données, son URL de connexion est ajoutée aux variables." }
+                                }
                             }
                         }
                         div.card-b style="border-top:1px solid var(--border)" {

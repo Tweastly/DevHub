@@ -265,6 +265,48 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
 
 // ---------- Aperçu ----------
 
+/// A database's Aperçu: how the projects linked to it connect. The password only for those
+/// who may change the project (as in Variables).
+fn database_card(p: &db::Project, secrets: bool, linked_by: &[String]) -> Markup {
+    let copy = |v: &str, label: &str| html! { button.btn.sm type="button" data-copy=(v) aria-label={"Copier " (label)} { (icon_c("copy", "sm")) "Copier" } };
+    let Some((key, url, port)) = p.connection() else { return html! {} };
+    let (user, pass, base) = match p.template.as_str() {
+        "postgres" => (Some(p.env.get("POSTGRES_USER").cloned().unwrap_or_else(|| "postgres".into())), p.env.get("POSTGRES_PASSWORD").cloned(), p.env.get("POSTGRES_DB").or(p.env.get("POSTGRES_USER")).cloned().or(Some("postgres".into()))),
+        "mariadb" => (Some("root".to_string()), p.env.get("MARIADB_ROOT_PASSWORD").cloned(), p.env.get("MARIADB_DATABASE").cloned()),
+        _ => (None, None, None),
+    };
+    let field = |k: &str, v: &str, c: Option<Markup>| html! { div.nfield { div { span.k { (k) } span.v { (v) } } @if let Some(c) = c { (c) } } };
+    html! {
+        div.net style="margin-bottom:24px" {
+            section.card.nhero {
+                div.nhero-h {
+                    h3 { "Connexion" }
+                    span.muted { "réseau privé : seuls les projets liés la joignent" }
+                }
+                div.nfields.dbfields {
+                    (field("Hôte", &p.name, Some(copy(&p.name, "l'hôte"))))
+                    (field("Port", &port.to_string(), None))
+                    @if let Some(u) = &user { (field("Utilisateur", u, None)) }
+                    @if let Some(b) = base.as_ref().filter(|b| !b.is_empty()) { (field("Base", b, None)) }
+                    @if secrets {
+                        @if let Some(pw) = &pass { (field("Mot de passe", "••••••••••••", Some(copy(pw, "le mot de passe")))) }
+                        (field(key, &url.replace(pass.as_deref().filter(|p| !p.is_empty()).unwrap_or("\u{0}"), "••••"), Some(copy(&url, "l'URL"))))
+                    }
+                }
+                p.help {
+                    @if linked_by.is_empty() {
+                        "Aucun projet lié. Dans l'onglet Réseau de ton app : « Lier un projet » → " b.mono { (p.name) } ", et " code { (key) } " est ajouté à ses variables."
+                    } @else {
+                        "Liée à : "
+                        @for (i, o) in linked_by.iter().enumerate() { @if i > 0 { ", " } a.link href={"/projects/" (o)} { (o) } }
+                        ". Le mot de passe se change dans Paramètres → Variables, avant la première utilisation (la base le garde ensuite)."
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
@@ -292,11 +334,13 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let mcp_url = format!("{}/mcp/{}", st.cfg.origin, x.p.mcp_token);
     let minecraft = if x.p.is_game() { Some(minecraft_card(&st, &x).await) } else { None };
     let base = format!("/projects/{n}");
+    let linked_by: Vec<String> = ctx.projects.iter().filter(|o| o.links.contains(n)).map(|o| o.name.clone()).collect();
 
     let body = html! {
         @if minecraft.is_none() { (flash(&q)) }
         @if x.s.state == "absent" { div.card.card-b style="margin-bottom:24px" { (build_note(&ctx, n)) } }
         @if let Some(m) = minecraft { (m) }
+        @if x.p.is_database() { (database_card(&x.p, ctx.profile.manages(n), &linked_by)) }
         // CPU, memory and availability in one band, each part centred in the band's height.
         div.card.vitals {
             div.vseg {
@@ -405,6 +449,61 @@ async fn dns_status(apps: &str) -> Option<String> {
 
 /// Réseau, address first: what to open (a site) or to type in the game (address and port
 /// apart), then the ports with their state, then the subdomains when there is a site.
+/// Projets liés: the ones this project reaches (by name, on their network), the ones that
+/// reach it, and linking another one.
+fn links_section(ctx: &Ctx, p: &db::Project, base: &str, here: &str, manages: bool) -> Markup {
+    let by_name = |n: &str| ctx.projects.iter().find(|o| o.name == n);
+    let port_of = |o: &db::Project| o.connection().map(|c| c.2).or_else(|| o.ports.first().map(|m| m.container));
+    let incoming: Vec<&str> = ctx.projects.iter().filter(|o| o.links.contains(&p.name)).map(|o| o.name.as_str()).collect();
+    let candidates: Vec<&db::Project> = ctx.projects.iter().filter(|o| o.name != p.name && !p.links.contains(&o.name)).collect();
+    html! {
+        section.card.card-b.nlinks {
+            div.nhero-h {
+                h3 { "Projets liés" }
+                span.muted { "joints par leur nom sur un réseau privé, rien d'autre des autres projets" }
+            }
+            @if p.links.is_empty() {
+                p.muted style="margin:12px 0 0" { "Aucun. Lie une base de données (PostgreSQL, Redis, MariaDB) ou un autre projet pour le joindre depuis celui-ci." }
+            } @else {
+                div.lk-list {
+                    @for t in &p.links {
+                        div.lk-row {
+                            span.ic { (icon_c(if by_name(t).is_some_and(|o| o.is_database()) { "database" } else { "box" }, "sm")) }
+                            a.mono href={"/projects/" (t)} { (t) }
+                            span.mono.muted { @if let Some(port) = by_name(t).and_then(port_of) { (t) ":" (port) } }
+                            @if manages {
+                                form.inline method="post" action={(base) "/unlink"} data-confirm={"Délier " (t) " ?"} data-confirm-body={"Ce projet ne joindra plus " (t) ". Ses variables restent telles quelles."} data-tone="neutral" data-confirm-ok="Délier" {
+                                    input type="hidden" name="back" value=(here);
+                                    input type="hidden" name="target" value=(t);
+                                    button.icon-btn.sm.bare type="submit" title="Délier" aria-label={"Délier " (t)} { (icon_c("x", "sm")) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            @if !incoming.is_empty() {
+                p.help style="margin:10px 0 0" {
+                    "Joint par : " @for (i, o) in incoming.iter().enumerate() { @if i > 0 { ", " } a.link href={"/projects/" (o)} { (o) } } "."
+                }
+            }
+            @if manages && !candidates.is_empty() {
+                form.row.lk-add method="post" action={(base) "/link"} {
+                    input type="hidden" name="back" value=(here);
+                    select.sel name="target" aria-label="Projet à lier" required {
+                        option value="" { "Lier un projet…" }
+                        @for o in candidates.iter().filter(|o| o.is_database()).chain(candidates.iter().filter(|o| !o.is_database())) {
+                            option value=(o.name) { (o.name) @if o.is_database() { " · " (o.template) } }
+                        }
+                    }
+                    label.row.tight style="font-size:13px" { input type="checkbox" name="env" value="1" checked; span { "Ajouter son URL de connexion aux variables (bases de données)" } }
+                    button.btn { "Lier" }
+                }
+            }
+        }
+    }
+}
+
 pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
@@ -591,6 +690,9 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                     }
                 }
             }
+
+            // ---- Links: the projects this one reaches by their name on their private network ----
+            (links_section(&ctx, &x.p, &base, &here, manages))
 
             // ---- Subdomains (sites only); without a domain name for DevHub, the project's own ----
             @if first_http.is_some() {

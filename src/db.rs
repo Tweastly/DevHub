@@ -64,6 +64,8 @@ pub struct Project {
     pub auto_domain: bool,
     /// The server's Docker socket is mounted in the container (owner only): it controls the server.
     pub docker_access: bool,
+    /// Projects this one reaches on their private network, by their name (a database…).
+    pub links: Vec<String>,
 }
 
 /// A Docker volume mounted at `path` in a project's container.
@@ -91,7 +93,33 @@ impl Project {
     }
     /// Images that run their own command (game servers) instead of DevHub's idle shell.
     pub fn is_service(&self) -> bool {
-        self.service || self.is_game()
+        self.service || self.is_game() || self.is_database()
+    }
+    /// A database template: PostgreSQL, Redis or MariaDB. A service, its data in its volume,
+    /// reachable only by the projects linked to it.
+    pub fn is_database(&self) -> bool {
+        self.data_dir().is_some()
+    }
+    /// Where a database keeps its data: the project's volume is mounted there.
+    pub fn data_dir(&self) -> Option<&'static str> {
+        match self.template.as_str() {
+            "postgres" => Some("/var/lib/postgresql/data"),
+            "redis" => Some("/data"),
+            "mariadb" => Some("/var/lib/mysql"),
+            _ => None,
+        }
+    }
+    /// How a linked project connects to this database: the variable it usually reads, the
+    /// URL (host = this project's name on its network), and the port.
+    pub fn connection(&self) -> Option<(&'static str, String, u16)> {
+        let e = |k: &str, d: &str| self.env.get(k).cloned().unwrap_or_else(|| d.to_string());
+        let n = &self.name;
+        match self.template.as_str() {
+            "postgres" => Some(("DATABASE_URL", format!("postgres://{}:{}@{n}:5432/{}", e("POSTGRES_USER", "postgres"), e("POSTGRES_PASSWORD", ""), e("POSTGRES_DB", &e("POSTGRES_USER", "postgres"))), 5432)),
+            "mariadb" => Some(("DATABASE_URL", format!("mysql://root:{}@{n}:3306/{}", e("MARIADB_ROOT_PASSWORD", ""), e("MARIADB_DATABASE", "")), 3306)),
+            "redis" => Some(("REDIS_URL", format!("redis://{n}:6379"), 6379)),
+            _ => None,
+        }
     }
     /// Minecraft servers: Java (itzg/minecraft-server) or Bedrock (PocketMine-MP).
     pub fn is_game(&self) -> bool {
@@ -138,6 +166,7 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     let _ = c.execute("ALTER TABLE projects ADD COLUMN autostart INTEGER NOT NULL DEFAULT 1", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN auto_domain INTEGER NOT NULL DEFAULT 1", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN docker_access INTEGER NOT NULL DEFAULT 0", []);
+    let _ = c.execute("ALTER TABLE projects ADD COLUMN links TEXT NOT NULL DEFAULT '[]'", []);
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
@@ -360,10 +389,11 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         autostart: r.get::<_, i64>(17)? != 0,
         auto_domain: r.get::<_, i64>(18)? != 0,
         docker_access: r.get::<_, i64>(19)? != 0,
+        links: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
     })
 }
 
-const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access";
+const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links";
 
 pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
     let mut s = c.prepare(&format!("SELECT {COLS} FROM projects ORDER BY name"))?;
@@ -383,8 +413,8 @@ pub fn project_by_token(c: &Connection, token: &str) -> anyhow::Result<Option<Pr
 
 pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
         params![
             p.name,
             p.template,
@@ -405,7 +435,8 @@ pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
             p.volume,
             p.autostart as i64,
             p.auto_domain as i64,
-            p.docker_access as i64
+            p.docker_access as i64,
+            serde_json::to_string(&p.links)?
         ],
     )?;
     Ok(())
@@ -430,6 +461,25 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     tx.commit()?;
     rename_in_profiles(c, old, Some(new));
     Ok(())
+}
+
+/// The projects linked to `old` now point to `new` (a rename), or no more (None, a
+/// deletion). Returns the projects that were linked to it.
+pub fn retarget_links(c: &Connection, old: &str, new: Option<&str>) -> Vec<String> {
+    let mut changed = Vec::new();
+    for mut p in list_projects(c).unwrap_or_default() {
+        if !p.links.iter().any(|l| l == old) {
+            continue;
+        }
+        p.links.retain(|l| l != old);
+        if let Some(n) = new {
+            p.links.push(n.to_string());
+        }
+        if save_project(c, &p).is_ok() {
+            changed.push(p.name);
+        }
+    }
+    changed
 }
 
 pub fn set_color(c: &Connection, name: &str, hue: i64) -> anyhow::Result<()> {

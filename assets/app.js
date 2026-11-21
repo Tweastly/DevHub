@@ -693,8 +693,9 @@
         const custom = tile && tile.value === 'custom';
         np.image.disabled = !custom;
         const t = tile ? tile.value : '';
-        if (np.ports) np.ports.placeholder = { site: '8000', minecraft: '25565/tcp', pocketmine: '19132/udp' }[t] || '3000, 5173';
-        const show = t === 'minecraft' || t === 'pocketmine' ? t : 'other';
+        const db = ['postgres', 'redis', 'mariadb'].includes(t);
+        if (np.ports) np.ports.placeholder = db ? 'aucun' : { site: '8000', minecraft: '25565/tcp', pocketmine: '19132/udp' }[t] || '3000, 5173';
+        const show = t === 'minecraft' || t === 'pocketmine' ? t : db ? 'db' : 'other';
         $$('[data-show-for]', np).forEach(e => { e.hidden = e.dataset.showFor !== show; });
         // A game server has no site: its port of the IP is neither checked nor sent.
         if (np.web_port) np.web_port.disabled = show !== 'other';

@@ -65,6 +65,7 @@
  absent : les projets n'auront pas d'adresse tant qu'il manque (tu peux l'ajouter après)	 missing: projects won't have an address while it's missing (you can add it afterwards)
  absent : sans lui, les projets n'ont pas d'adresse	 missing: without it, projects have no address
  absent · facultatif, pour les domaines perso	 missing · optional, for custom domains
+ ajouté	 added
  arrêté.	 stopped.
  au premier démarrage.	 on first start.
  aujourd'hui	 today
@@ -99,9 +100,11 @@
  en moyenne	 on average
  en tout	 in total
  est actif : chaque nouveau projet est en HTTPS tout de suite, et un nom inconnu affiche la page 404 de DevHub.	 is active: each new project is on HTTPS right away, and an unknown name shows DevHub's 404 page.
+ est ajouté à ses variables.	 is added to its variables.
  est conservé).	 is kept).
  est déjà gardé.	 is already kept.
  est déjà géré automatiquement (sous-domaine de 	 is already handled automatically (subdomain of 
+ est déjà lié à 	 is already linked to 
  est déjà monté	 is already mounted
  est déjà utilisé par le projet 	 is already used by project 
  est en ligne environ 1 min après.	 is online about 1 min later.
@@ -219,6 +222,7 @@
 ), et la connexion par mot de passe (les passkeys exigent un domaine).	), and password sign-in (passkeys need a domain).
 ), puis te ramène ici.	), then brings you back here.
 ). La RAM utilisée dépasse peut-être la nouvelle limite : arrête le projet ou choisis plus haut.	). The RAM in use may be over the new limit: stop the project or choose higher.
+). Pour une base de données, son URL de connexion est ajoutée aux variables.	). For a database, its connection URL is added to the variables.
 + /dossier	+ /folder
 , HTTPS créé à la première visite	, HTTPS created on first visit
 , avant de connecter 	, before connecting 
@@ -226,6 +230,7 @@
 , chaque projet web sur son port (	, each web project on its port (
 , créé	, created
 , depuis 	, since 
+, et 	, and 
 , et plugins 	, and plugins 
 , le total réservé (	, the total reserved (
 , noms 	, names 
@@ -242,11 +247,13 @@
 . DevHub trouve la zone du domaine et crée (ou corrige) les deux enregistrements, en « DNS only ». Le jeton ne sert qu'à ça : il n'est gardé nulle part. 	. DevHub finds the domain's zone and creates (or fixes) both records, as “DNS only”. The token is used only for that: it isn't kept anywhere. 
 . Il peut passer dans des volumes Docker : sa base et ses certificats sont copiés, ses réglages repris, et le dossier ne sert plus. En cas d'échec, l'installation actuelle est remise en route.	. It can move into Docker volumes: its database and certificates are copied, its settings kept, and the folder isn't used anymore. If it fails, the current installation is started again.
 . La console exécute des commandes bash.	. The console runs bash commands.
+. Le mot de passe se change dans Paramètres → Variables, avant la première utilisation (la base le garde ensuite).	. The password is changed in Settings → Variables, before first use (the database keeps it afterwards).
 . Les assistants IA n'ont aucun accès à cette page.	. AI assistants have no access to this page.
 . Les clés contenant SECRET, KEY, TOKEN ou PASSWORD sont masquées à l'affichage.	. Keys containing SECRET, KEY, TOKEN or PASSWORD are hidden on display.
 . Les jetons fine-grained marchent pour les dépôts, pas pour les images ghcr.io.	. Fine-grained tokens work for repositories, not for ghcr.io images.
 . Ouvre-le dans quelques secondes : le navigateur peut avertir du certificat la première fois, tu peux continuer.	. Open it in a few seconds: the browser may warn about the certificate the first time, you can go on.
 . Sans domaine, DevHub reste sur l'adresse IP du serveur. Tu pourras changer plus tard.	. Without a domain, DevHub stays on the server's IP address. You can change later.
+. Ses variables restent telles quelles.	. Its variables stay as they are.
 . Tout s'applique à chaud, sans redémarrage.	. Everything applies live, without a restart.
 . Tu pourras la rajouter plus tard.	 anymore. You can add it back later.
 . Voici ce que DevHub a vérifié.	. Here is what DevHub checked.
@@ -310,6 +317,7 @@ Ajouter dans Cloudflare	Add in Cloudflare
 Ajouter le port	Add the port
 Ajouter les 2 enregistrements	Add the 2 records
 Ajouter maintenant	Add now
+Ajouter son URL de connexion aux variables (bases de données)	Add its connection URL to the variables (databases)
 Ajouter un dossier	Add a folder
 Ajouter un logo	Add a logo
 Ajouter un passkey	Add a passkey
@@ -349,10 +357,12 @@ Aucun port exposé. Ajoute-en un dans 	No exposed port. Add one in
 Aucun port public : ajoute 	No public port: add 
 Aucun projet	No project
 Aucun projet ici	No project here
+Aucun projet lié. Dans l'onglet Réseau de ton app : « Lier un projet » → 	No linked project. In your app's Network tab: “Link a project” → 
 Aucun projet ne correspond à « 	No project matches “
 Aucun projet sélectionné.	No project selected.
 Aucun sous-domaine.	No subdomain.
 Aucun volume	No volume
+Aucun. Lie une base de données (PostgreSQL, Redis, MariaDB) ou un autre projet pour le joindre depuis celui-ci.	None. Link a database (PostgreSQL, Redis, MariaDB) or another project to reach it from this one.
 Aucune action	No action
 Aucune adresse : l'adresse automatique est désactivée et le projet n'a pas de domaine personnalisé. Ajoute un sous-domaine plus bas, ou réactive l'adresse automatique.	No address: the automatic address is off and the project has no custom domain. Add a subdomain below, or turn the automatic address back on.
 Aucune connexion enregistrée.	No sign-in recorded.
@@ -365,6 +375,9 @@ Autres profils : seulement leurs projets, selon leurs droits (terminal et fichie
 Avec les droits du profil qui l'autorise : tout le panel pour un administrateur, ses projets pour les autres.	With the rights of the profile that allows it: the whole panel for an administrator, their projects for others.
 Avec un domaine, tu te connectes par passkey et chaque projet a son adresse, 	With a domain, you sign in with a passkey and each project has its address, 
 Avec un nom de domaine : passkeys, une adresse par projet (	With a domain name: passkeys, one address per project (
+Base	Database
+Base de données MariaDB 11 (MySQL), joignable par les projets liés	MariaDB 11 (MySQL) database, reachable by linked projects
+Base de données PostgreSQL 17, joignable par les projets liés	PostgreSQL 17 database, reachable by linked projects
 Bienvenue sur DevHub	Welcome to DevHub
 Binaire ou plus de 2 Mo.	Binary or over 2 MB.
 C'est fait, masquer	Done, hide
@@ -388,6 +401,7 @@ Ce lien de connexion n'est plus valable. Recharge la page du projet.	This sign-i
 Ce projet a accès à Docker du serveur	This project has access to the server's Docker
 Ce projet est introuvable	This project can't be found
 Ce projet n'existe pas, ou ton profil ne peut pas le voir.	This project doesn't exist, or your profile can't see it.
+Ce projet ne joindra plus 	This project won't reach 
 Ce que DevHub et tes projets ont le droit d'utiliser sur 	What DevHub and your projects are allowed to use on 
 Ce que font les assistants	What the assistants do
 Ce que les assistants peuvent et ne peuvent pas faire	What assistants can and can't do
@@ -564,6 +578,8 @@ Déconnecter GitHub ?	Disconnect GitHub?
 Déconnexion	Sign out
 Défaut : 	Default: 
 Défaut enregistré, mais Docker refuse la nouvelle limite pour 	Default saved, but Docker refuses the new limit for 
+Délier	Unlink
+Délier 	Unlink 
 Démarrage automatique	Automatic start
 Démarrage automatique activé.	Automatic start on.
 Démarrage automatique désactivé.	Automatic start off.
@@ -637,6 +653,7 @@ HTTPS créé à la première visite	HTTPS created on first visit
 HTTPS sur 	HTTPS on 
 Historique	History
 Hors DevHub	Outside DevHub
+Hôte	Host
 Identifiant	ID
 Identité	Identity
 Il faut que le domaine soit chez Cloudflare, et un jeton 	The domain must be on Cloudflare, with a token 
@@ -660,6 +677,7 @@ Jeton Cloudflare	Cloudflare token
 Jeton GitHub	GitHub token
 Jeton d'API Cloudflare	Cloudflare API token
 Joignable · 	Reachable · 
+Joint par : 	Reached by: 
 Joker	Wildcard
 Journal	Log
 Journal d'audit	Audit log
@@ -717,6 +735,7 @@ Le port 	Port
 Le port doit être autorisé dans le pare-feu du VPS (	The port must be allowed in the VPS firewall (
 Le port où ton application écoute, dans son conteneur	The port your application listens on, inside its container
 Le projet a déjà son volume, monté sur 	The project already has its volume, mounted on 
+Le projet joint ceux qui sont cochés par leur nom, sur un réseau privé (ex. 	The project reaches the checked ones by their name, on a private network (e.g. 
 Le projet n'aura plus aucune adresse web tant que tu n'ajoutes pas de domaine personnalisé. Les adresses <nom>-<port> s'arrêtent aussi.	The project won't have any web address until you add a custom domain. The <name>-<port> addresses stop too.
 Le projet n'aura plus aucune adresse web tant que tu ne lui donnes pas de nom de domaine. Ses autres ports web s'arrêtent aussi.	The project won't have any web address until you give it a domain name. Its other web ports stop too.
 Le projet reçoit 	The project gets 
@@ -745,8 +764,12 @@ Leurs conteneurs, réseaux, adresses et URL MCP disparaissent. Les volumes suive
 Leurs données sont effacées pour de bon.	Their data is erased for good.
 Libère 	Frees 
 Lien expiré	Link expired
+Lier	Link
+Lier un projet…	Link a project…
+Lier à 	Link to 
 Lire tous les volumes, donc les données des autres projets	Read every volume, so other projects' data
 Liste	List
+Liée à : 	Linked to: 
 Logo enregistré.	Logo saved.
 Logo retiré.	Logo removed.
 Me prévenir	Notify me
@@ -872,9 +895,11 @@ Projet	Project
 Projet arrêté	Project stopped
 Projet privé	Private project
 Projet renommé en 	Project renamed to 
+Projet à lier	Project to link
 Projets	Projects
 Projets : limites par défaut	Projects: default limits
 Projets en ligne	Projects online
+Projets liés	Linked projects
 Projets web sur 	Web projects on 
 Projets épinglés	Pinned projects
 Proposer cette image à la création d'un projet	Offer this image when creating a project
@@ -899,6 +924,7 @@ Recréer le conteneur	Recreate the container
 Recréer le conteneur (dernière version de l'image, les volumes restent)	Recreate the container (latest image version, volumes stay)
 Recréer le conteneur de 	Recreate the container of 
 Recréer les conteneurs sélectionnés ?	Recreate the selected containers?
+Redis 7 (cache, files d'attente), joignable par les projets liés	Redis 7 (cache, queues), reachable by linked projects
 Redémarrage	Restart policy
 Redémarrage de DevHub sur la nouvelle version	Restarting DevHub on the new version
 Redémarrage de DevHub, certificat HTTPS…	Restarting DevHub, HTTPS certificate…
@@ -1078,8 +1104,10 @@ Un passkey ne peut pas être hameçonné : il ne fonctionne que sur 	A passkey c
 Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub. Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without signing in to DevHub. The container is recreated, files are kept.
 Un port TCP ou UDP est ouvert à tout Internet, sans passkey. Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without a passkey. The container is recreated, files are kept.
 Un volume orphelin n'est monté par aucun projet (projet supprimé en gardant ses données, volume retiré). Pour retrouver ses données, choisis-le dans « Volumes » en créant un projet, ou dans les Paramètres d'un projet. Recréer un projet du même nom réutilise aussi son volume principal.	An orphan volume isn't mounted by any project (project deleted keeping its data, volume removed). To get its data back, choose it in “Volumes” when creating a project, or in a project's Settings. Recreating a project with the same name also reuses its main volume.
+Une base de données n'a besoin d'aucun port : les projets liés la joignent sur le réseau interne. Un port ici l'ouvre à tout Internet.	A database needs no port: linked projects reach it on the internal network. A port here opens it to the whole Internet.
 Une phrase, affichée sous le nom (140 caractères).	One sentence, shown under the name (140 characters).
 Une variable par ligne : 	One variable per line: 
+Utilisateur	User
 Utilisation	Usage
 Utilise ton passkey pour continuer.	Use your passkey to continue.
 Utilisée 	Used 
@@ -1125,12 +1153,14 @@ appliquées à chaud, sans redémarrage	applied live, without a restart
 arrêté	stopped
 arrêté le conteneur	stopped the container
 attente de l'image GitHub	waiting for the GitHub image
+aucun	none
 aucun passkey enregistré	no passkey registered
 aucun port	no port
 aucun port libre au-dessus de 	no free port above 
 aucune zone Cloudflare ne contient 	no Cloudflare zone contains 
 autre DevHub · 	other DevHub · 
 avant la création	before creation
+base de données · 5432	database · 5432
 bash, avec couleurs, éditeurs et raccourcis	bash, with colors, editors and shortcuts
 c'est l'application qui gère l'accès.	the application handles access.
 ce conteneur est celui de DevHub : il ne se pilote pas d'ici	this container is DevHub's: it isn't controlled from here
@@ -1145,6 +1175,7 @@ changé les ressources de	changed the resources of
 chemin de volume invalide : « 	invalid volume path: “
 chemin invalide	invalid path
 chemin manquant	missing path
+choisis un projet	choose a project
 choisis une image	choose an image
 client, redirect_uri ou code_verifier incorrect	wrong client, redirect_uri or code_verifier
 clique pour l'attacher, puis choisis son dossier	click to attach it, then choose its folder
@@ -1236,6 +1267,7 @@ jamais utilisé	never used
 jamais utilisée	never used
 jetable : Recréer, changer d'image, de port ou de nom repart de zéro	disposable: Recreate, changing image, port or name starts from scratch
 jeton fine-grained	fine-grained token
+joints par leur nom sur un réseau privé, rien d'autre des autres projets	reached by their name on a private network, nothing else of other projects
 l'adresse	the address
 l'image de départ, tu pourras tout installer ensuite	the starting image, you can install everything afterwards
 la commande de l'image tourne (serveur, bot, app)	the image's command runs (server, bot, app)
@@ -1336,6 +1368,7 @@ réglage inconnu	unknown setting
 répond	responds
 réponse illisible de Cloudflare (	unreadable answer from Cloudflare (
 réseau du serveur	server's network
+réseau privé : seuls les projets liés la joignent	private network: only linked projects reach it
 sans limite	no limit
 sans nom · 	unnamed · 
 sous-domaine invalide : indique seulement le nom, par ex. « new » pour new.	invalid subdomain: give only the name, e.g. “new” for new.
@@ -1355,6 +1388,7 @@ téléphone	phone
 un autre enregistrement (souvent un CNAME) porte déjà ce nom : supprime-le dans Cloudflare, puis réessaie. (	another record (often a CNAME) already has this name: delete it in Cloudflare, then try again. (
 un changement de réglages est déjà en cours	a settings change is already running
 un enregistrement A vers 	an A record to 
+un projet ne peut pas se lier à lui-même	a project can't link to itself
 une URL secrète par projet, sans connexion	a secret URL per project, no sign-in
 une mise à jour est déjà en cours	an update is already running
 une mise à jour est en cours : réessaie dans une minute	an update is running: try again in a minute
@@ -1390,6 +1424,7 @@ whitelist add Pseudo	whitelist add Name
 échec	failed
 échec — 	failed — 
 étape inconnue	unknown step
+— optionnel	— optional
 — seulement avec « Image perso »	— only with “Custom image”
 …) se tapent dans la console ci-dessous, ou dans l'onglet 	…) are typed in the console below, or in the tab 
 ← Plus récent	← Newer

@@ -69,6 +69,9 @@ pub struct NewProject {
     pub volumes: String,
     /// Without a domain name: the port of the IP for its first web port (else the next free).
     pub web_port: Option<u16>,
+    /// Projects to reach by their name (databases…); a database's connection URL is added to
+    /// the variables (DATABASE_URL, REDIS_URL) unless already set.
+    pub links: Vec<String>,
 }
 
 pub enum Change {
@@ -100,6 +103,10 @@ pub enum Change {
     Pin(bool),
     /// Service (image's command) or dev container; recreates the container.
     Launch { service: bool },
+    /// Reach `target` by its name on its private network; `env`: add its connection URL
+    /// (DATABASE_URL, REDIS_URL) to the variables.
+    Link { target: String, env: bool },
+    Unlink(String),
 }
 
 impl Change {
@@ -126,6 +133,8 @@ impl Change {
             Change::Resources { .. } => "resources",
             Change::Pin(_) => "pin",
             Change::Launch { .. } => "launch",
+            Change::Link { .. } => "link",
+            Change::Unlink(_) => "unlink",
         }
     }
 }
@@ -309,6 +318,23 @@ fn valid_name(name: &str) -> R<()> {
     Ok(())
 }
 
+/// Links asked for: existing projects, other than itself, each once.
+fn check_links(st: &AppState, name: &str, wanted: &[String]) -> R<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for t in wanted.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        if t == name {
+            return Err("un projet ne peut pas se lier à lui-même".into());
+        }
+        if db::get_project(&st.db.lock().unwrap(), t).map_err(internal)?.is_none() {
+            return Err(format!("projet introuvable : {t}"));
+        }
+        if !out.iter().any(|o| o == t) {
+            out.push(t.to_string());
+        }
+    }
+    Ok(out)
+}
+
 pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project> {
     let name = np.name.trim().to_string();
     valid_name(&name)?;
@@ -328,11 +354,12 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         }
     }
     let mut wanted = np.ports;
-    // Game servers don't serve the web: a bare "19132" / "25565" means the game's protocol.
+    // Game servers and databases don't serve the web: a bare "19132" / "25565" / "5432"
+    // means their own protocol, open to the Internet.
     for w in wanted.iter_mut().filter(|w| !w.tcp && !w.udp) {
         match np.template.as_str() {
             "pocketmine" => w.udp = true,
-            "minecraft" => w.tcp = true,
+            "minecraft" | "postgres" | "redis" | "mariadb" => w.tcp = true,
             _ => {}
         }
     }
@@ -353,6 +380,24 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         }
         env.insert("MOTD".into(), format!("{name} · hébergé avec DevHub"));
     }
+    // Databases start with a generated password, shown in their Aperçu tab. Letters and
+    // digits only: it goes into a URL as it is.
+    match np.template.as_str() {
+        "postgres" => {
+            env.insert("POSTGRES_PASSWORD".into(), random_token(24).replace(['-', '_'], "x"));
+        }
+        "mariadb" => {
+            env.insert("MARIADB_ROOT_PASSWORD".into(), random_token(24).replace(['-', '_'], "x"));
+            env.insert("MARIADB_DATABASE".into(), "app".into());
+        }
+        _ => {}
+    }
+    let links = check_links(st, &name, &np.links)?;
+    for target in &links {
+        if let Some((key, url, _)) = load(st, target)?.connection() {
+            env.entry(key.to_string()).or_insert(url);
+        }
+    }
     let mounts = parse_volumes(&np.volumes, &name, reserved_paths(matches!(np.template.as_str(), "minecraft" | "pocketmine")))?;
     check_volumes(st, &name, &mounts).await?;
     if let Some(want) = np.web_port.filter(|_| st.cfg.ip_mode) {
@@ -369,7 +414,8 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
             ports[i].host = want;
         }
     }
-    // Only custom images choose; templates are dev containers, game servers always services.
+    // Only custom images choose; templates are dev containers, game servers and databases
+    // always services.
     let service = np.service && np.template == "custom";
     let p = db::Project {
         name,
@@ -392,6 +438,7 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         autostart: true,
         auto_domain: true,
         docker_access: false,
+        links,
     };
     {
         let c = st.db.lock().unwrap();
@@ -566,6 +613,33 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             detail = format!("{name} → {new}");
             let p = load(st, &new)?;
             docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            // Projects linked to it follow it on its new network, and the connection URL they
+            // were given (DATABASE_URL…) to its new name: their container is then recreated.
+            let old_url = db::Project { name: name.to_string(), ..p.clone() }.connection().map(|c| c.1);
+            let new_url = load(st, &new)?.connection().map(|c| c.1);
+            let linked = db::retarget_links(&st.db.lock().unwrap(), name, Some(&new));
+            for other in linked {
+                let Ok(mut o) = load(st, &other) else { continue };
+                let mut changed = false;
+                if let (Some(old), Some(nu)) = (&old_url, &new_url) {
+                    for v in o.env.values_mut().filter(|v| *v == old) {
+                        *v = nu.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let _ = db::save_project(&st.db.lock().unwrap(), &o);
+                    let before = docker::state(d, &other).await;
+                    if before != "absent" {
+                        let _ = docker::create(d, &o, &st.limits()).await;
+                        if before != "running" {
+                            let _ = docker::stop(d, &other).await;
+                        }
+                    }
+                } else {
+                    let _ = docker::link(d, &other, &new).await;
+                }
+            }
             if !was_running {
                 let _ = docker::stop(d, &new).await;
             }
@@ -674,8 +748,40 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             // Pins are a UI preference: not worth an audit entry.
             return Ok(());
         }
+        Change::Link { target, env } => {
+            let target = check_links(st, name, &[target])?.pop().ok_or("choisis un projet")?;
+            if p.links.contains(&target) {
+                return Err(format!("{name} est déjà lié à {target}"));
+            }
+            p.links.push(target.clone());
+            detail = format!("{name} → {target}");
+            let mut recreate = false;
+            if let (true, Some((key, url, _))) = (env, load(st, &target)?.connection()) {
+                if !p.env.contains_key(key) {
+                    p.env.insert(key.to_string(), url);
+                    recreate = true;
+                }
+            }
+            db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
+            // A new variable needs a new container; otherwise it joins the network live.
+            match docker::state(d, name).await.as_str() {
+                "absent" => {}
+                _ if recreate => docker::create(d, &p, &st.limits()).await.map_err(internal)?,
+                _ => docker::link(d, name, &target).await.map_err(internal)?,
+            }
+        }
+        Change::Unlink(target) => {
+            if !p.links.contains(&target) {
+                return Ok(());
+            }
+            p.links.retain(|l| *l != target);
+            detail = format!("{name} ✕ {target}");
+            db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
+            docker::unlink(d, name, &target).await;
+        }
         Change::Delete { keep_data } => {
             docker::destroy(d, name, None).await.map_err(internal)?;
+            db::retarget_links(&st.db.lock().unwrap(), name, None);
             if !keep_data {
                 // Its volumes go too, unless another project still mounts them.
                 let others = db::list_projects(&st.db.lock().unwrap()).map_err(internal)?;

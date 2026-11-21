@@ -13,6 +13,10 @@
 - Avec un domaine : passkeys, un sous-domaine par projet (`caddy/Caddyfile`).
 - Sans domaine, mode « IP seule » (`DEVHUB_DOMAIN` = une IP, `cfg.ip_mode`) : connexion par mot de passe (les passkeys refusent une IP), un port par projet web (`https://IP:20000`…), `caddy/Caddyfile.ip` (DevHub calcule `DEVHUB_IP_SITES`). Un projet peut quand même avoir son propre nom de domaine (onglet Réseau, nom complet) : Caddy le sert sur le 443 avec un certificat à la première visite (bloc `https://` de `Caddyfile.ip`). `docker-compose.ip.yml` ne reste que pour les anciens `.env` qui le citent.
 
+## Projets liés et bases de données
+- Chaque projet a son réseau (`devhub-net-<nom>`) où il répond aussi à son nom (alias). `Project.links` : les projets dont il rejoint le réseau (`docker::link`, à chaud ; refait à chaque `docker::create`). Pas de réseau commun à tous les projets : l'isolement reste la règle.
+- Modèles `postgres`, `redis`, `mariadb` (`Project::is_database`, `data_dir`, `connection`) : services, volume du projet monté sur leur dossier de données, mot de passe généré dans les variables. Renommer ou supprimer un projet met à jour les liaisons des autres (`db::retarget_links`) et l'URL de connexion qu'ils ont reçue.
+
 ## Langue (français / anglais)
 - Le panel est écrit en français dans le code. Avec le cookie `lang=en` (lien « English » du menu du profil, de `/menu`, de la connexion et du guide → `/lang/en`), DevHub traduit ses propres réponses avant de les envoyer : pages HTML, réponses JSON du guide (`/setup/…`) et `/live/stats`, messages `ok`/`err` des redirections, `app.js` (`?lang=en`). Voir `src/i18n.rs`.
 - Dictionnaire : `src/i18n/en.tsv` (une ligne `français<TAB>English`, plus long d'abord, mots entiers ; `>` devant un mot court = nœud de texte entier). **Tout nouveau texte visible ajoute sa ligne dans `en.tsv`**, en gardant le texte français tel qu'il est dans le code (morceaux de `format!` compris). Une phrase dont l'ordre des mots change (« Tu as créé ») se construit dans chaque langue avec `i18n::en()`, comme les dates (`timefmt.rs`).

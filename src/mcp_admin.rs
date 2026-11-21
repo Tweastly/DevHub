@@ -339,6 +339,7 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     service: a["service"].as_bool().unwrap_or(true),
                     volumes: a["volumes"].as_str().unwrap_or("").to_string(),
                     web_port: None,
+                    links: a["links"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
                 };
                 let p = ops::create(st, np, actor).await?;
                 let addr = match (p.first_http(), p.public_ports().next()) {
