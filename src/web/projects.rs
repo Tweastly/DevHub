@@ -485,7 +485,7 @@ fn tpl_icon(key: &str) -> &'static str {
     }
 }
 
-fn tpl_label(key: &str) -> (&'static str, &'static str) {
+pub(super) fn tpl_label(key: &str) -> (&'static str, &'static str) {
     match key {
         "site" => ("Page web", "prête · port 8000"),
         "node" => ("Node.js 22", "node:22-bookworm"),

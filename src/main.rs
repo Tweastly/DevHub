@@ -396,6 +396,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/stacks/{name}/volumes", get(web::stack::volumes))
         .route("/stacks/{name}/terminal", get(web::stack::terminal))
         .route("/stacks/{name}/{action}", post(web::stacks::action))
+        .route("/stacks/{name}/add", get(web::stack_add::page).post(web::stack_add::add))
+        .route("/projects/{name}/add-container", get(web::stack_add::page_from))
         .route("/live/stats", get(live::stats))
         .route("/_caddy/ask", get(proxy::caddy_ask))
         .route("/_health", get(updater::health))
