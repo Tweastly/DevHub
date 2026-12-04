@@ -1831,6 +1831,7 @@ body.setup-page { min-height: 100vh; display: grid; place-items: center; padding
 .sadd-res summary::-webkit-details-marker { display: none; }
 .sadd-res .grid2 { gap: 12px; margin-top: 12px; }
 .sadd-res .help { margin-top: 8px; }
+.sadd-raise p { margin: 8px 0 0; }
 @media (max-width: 1180px) { .sadd-side { position: static; } }
 @media (max-width: 640px) {
   .sadd .hide-m { display: none !important; }

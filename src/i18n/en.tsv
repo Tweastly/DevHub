@@ -1959,3 +1959,15 @@ Tout le serveur →	Whole server →
 les visiteurs entrent par DevHub ou par un port direct ; chaque projet reste sur son réseau	visitors come in through DevHub or a direct port; each project stays on its network
 les visiteurs entrent par DevHub ou par un port direct ; le reste passe par les réseaux privés	visitors come in through DevHub or a direct port; the rest goes through private networks
 survole un conteneur : en vert ce qu'il joint, en jaune ce qui le joint	hover a container: in green what it reaches, in yellow what reaches it
+Relever le plafond et ajouter	Raise the ceiling and add
+C'est plus que le plafond du projet. 	That's more than the project's ceiling. 
+ le passe à 	 raises it to 
+ Mo de RAM	 MB of RAM
+, juste ce qu'il faut. Ou baisse la limite du conteneur.	, just what it needs. Or lower the container's limit.
+ : même en relevant le plafond, ce ne serait pas assez. Baisse la limite du conteneur.	: even with a higher ceiling, it wouldn't be enough. Lower the container's limit.
+Le serveur n'a que 	The server only has 
+le serveur n'a que 	the server only has 
+ Mo de RAM : il en faudrait 	 MB of RAM: the project would need 
+ vCPU : il en faudrait 	 vCPU: the project would need 
+ au projet. Baisse la limite d'un conteneur.	. Lower a container's limit.
+ Plafond du projet relevé à 	 Project ceiling raised to 

@@ -47,6 +47,48 @@ pub fn check_caps(st: &AppState, stack: &str, container: &str, memory_mb: Option
     Ok(())
 }
 
+/// A project's ceilings: RAM in MB, CPUs (None = no ceiling).
+pub type Caps = (Option<i64>, Option<f64>);
+
+/// The ceilings just high enough for the project's containers to add up to `need`
+/// (RAM in MB, CPUs): a ceiling already high enough, or none, stays as it is. Refused past
+/// what the server has (`host`: RAM in MB, CPUs; 0 = unknown).
+pub fn raised(cap: Caps, need: (i64, f64), host: (i64, i64)) -> R<Caps> {
+    // In tenths of a CPU, rounded up: 0.1 + 0.2 asks for 0.3, not 0.30000000000000004.
+    let need_cpu = ((need.1 * 10.0) - 1e-6).ceil() / 10.0;
+    let mem_up = cap.0.is_some_and(|c| need.0 > c);
+    let cpu_up = cap.1.is_some_and(|c| need.1 > c + 1e-9);
+    // Only a ceiling that moves is checked against the server: one set higher before stays.
+    if mem_up && host.0 > 0 && need.0 > host.0 {
+        return Err(format!("le serveur n'a que {} Mo de RAM : il en faudrait {} au projet. Baisse la limite d'un conteneur.", host.0, need.0));
+    }
+    if cpu_up && host.1 > 0 && need_cpu > host.1 as f64 + 1e-9 {
+        return Err(format!("le serveur n'a que {} vCPU : il en faudrait {need_cpu} au projet. Baisse la limite d'un conteneur.", host.1));
+    }
+    Ok((if mem_up { Some(need.0) } else { cap.0 }, if cpu_up { Some(need_cpu) } else { cap.1 }))
+}
+
+/// Raises the project's ceilings just enough for `container` (new, or one of its
+/// containers) to get these limits (None = the default). Returns the ceilings before (to
+/// put them back if what needed the room fails) and after, or None when they were enough.
+pub fn raise_caps(st: &AppState, stack: &str, container: &str, memory_mb: Option<i64>, cpus: Option<f64>, actor: &str) -> R<Option<(Caps, Caps)>> {
+    let (s, members) = load(st, stack)?;
+    let others: Vec<db::Project> = members.into_iter().filter(|m| m.name != container).collect();
+    let (mem, cpu) = allotted(st, &others);
+    let need = (mem + memory_mb.unwrap_or_else(|| st.default_mb()), cpu + cpus.unwrap_or_else(|| st.default_cpus()));
+    let host = {
+        let h = st.host.lock().unwrap();
+        (h.mem_total_mb, h.ncpu)
+    };
+    let before = (s.memory_mb, s.cpus);
+    let after = raised(before, need, host)?;
+    if after == before {
+        return Ok(None);
+    }
+    set_caps(st, stack, after.0, after.1, actor)?;
+    Ok(Some((before, after)))
+}
+
 /// Makes a project of several containers from existing containers (projects of one container,
 /// a stack imported from a docker-compose.yml before projects held several). Nothing is
 /// recreated: each container joins the project's network live, under its short name.
@@ -385,6 +427,26 @@ mod tests {
             networks: Vec::new(),
             taken_from: None,
         }
+    }
+
+    #[test]
+    fn ceilings_are_raised_just_enough() {
+        let host = (8192, 4);
+        // 448 MB and 2 vCPU for 384 MB and 1: both raised to what is needed, no more.
+        assert_eq!(super::raised((Some(384), Some(1.0)), (448, 2.0), host), Ok((Some(448), Some(2.0))));
+        // Only the ceiling that is over moves; no ceiling stays no ceiling.
+        assert_eq!(super::raised((Some(1024), Some(1.0)), (448, 1.5), host), Ok((Some(1024), Some(1.5))));
+        assert_eq!(super::raised((None, Some(1.0)), (9000, 1.0), host), Ok((None, Some(1.0))));
+        // CPUs in tenths, rounded up, without float noise.
+        assert_eq!(super::raised((None, Some(0.2)), (0, 0.1 + 0.2), host), Ok((None, Some(0.3))));
+        assert_eq!(super::raised((None, Some(1.0)), (0, 1.25), host), Ok((None, Some(1.3))));
+        // Never past what the server has.
+        assert!(super::raised((Some(4096), None), (9000, 0.0), host).unwrap_err().contains("8192 Mo"));
+        assert!(super::raised((None, Some(2.0)), (0, 4.5), host).unwrap_err().contains("4 vCPU"));
+        // A ceiling already above the server, not raised: left alone.
+        assert_eq!(super::raised((Some(9000), Some(1.0)), (448, 2.0), host), Ok((Some(9000), Some(2.0))));
+        // Server size unknown: not checked.
+        assert_eq!(super::raised((Some(64), None), (9000, 0.0), (0, 0)), Ok((Some(9000), None)));
     }
 
     #[test]
