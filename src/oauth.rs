@@ -65,11 +65,29 @@ fn redirect_ok(u: &str) -> bool {
     }
 }
 
+/// The host an approval is sent to (a redirect address already checked by `redirect_ok`).
+pub fn redirect_host(uri: &str) -> String {
+    url::Url::parse(uri).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).unwrap_or_default()
+}
+
+/// The assistants' own addresses, and apps on the person's computer (loopback): anyone can
+/// register a client named "Claude", so the consent page warns about any other address.
+pub fn known_host(host: &str) -> bool {
+    const KNOWN: [&str; 4] = ["claude.ai", "claude.com", "chatgpt.com", "openai.com"];
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || KNOWN.iter().any(|k| host == *k || host.ends_with(&format!(".{k}")))
+}
+
+/// Registrations nobody authorized yet, at most: anyone may register a client.
+const PENDING_CLIENTS: i64 = 200;
+
 /// Dynamic client registration (RFC 7591), public clients only.
 pub async fn register(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
     let uris: Vec<String> = b["redirect_uris"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
     if uris.is_empty() || uris.len() > 10 || !uris.iter().all(|u| redirect_ok(u)) {
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", "redirect_uris : https (ou http://localhost) requis");
+    }
+    if db::pending_oauth_clients(&st.db.lock().unwrap()) >= PENDING_CLIENTS {
+        return oauth_error(StatusCode::TOO_MANY_REQUESTS, "temporarily_unavailable", "trop d'applications en attente : réessaie demain");
     }
     let name: String = b["client_name"].as_str().unwrap_or("Client MCP").chars().take(60).collect();
     let id = random_token(24);
@@ -145,7 +163,8 @@ pub async fn authorize(State(st): State<AppState>, jar: CookieJar, Query(q): Que
         return Redirect::to(&login).into_response();
     };
     let enabled = mcp_admin::enabled(&st);
-    Html(crate::web::auth::oauth_consent(&client.name, &profile, enabled, &q_fields(&q), crate::proxy::base_host(&st)).into_string()).into_response()
+    let dest = redirect_host(&q.redirect_uri);
+    Html(crate::web::auth::oauth_consent(&client.name, &dest, known_host(&dest), &profile, enabled, &q_fields(&q), crate::proxy::base_host(&st)).into_string()).into_response()
 }
 
 /// The consent form posts back every parameter plus the decision.
@@ -259,4 +278,16 @@ pub async fn revoke(State(st): State<AppState>, jar: CookieJar, axum::extract::P
     db::revoke_oauth(&c, id.parse().ok());
     db::audit(&c, &who.actor(), "claude.revoke", if id == "all" { "toutes les connexions" } else { &id });
     Ok(Redirect::to("/ia"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn consent_names_where_the_access_goes() {
+        use super::{known_host, redirect_host};
+        assert_eq!(redirect_host("https://claude.ai/api/mcp/auth_callback"), "claude.ai");
+        assert_eq!(redirect_host("http://[::1]:3000/cb"), "[::1]");
+        assert!(known_host("claude.ai") && known_host("localhost") && known_host("127.0.0.1") && known_host("[::1]"));
+        assert!(!known_host("claude.ai.evil.example") && !known_host("evilclaude.ai") && !known_host("example.com"));
+    }
 }

@@ -42,6 +42,11 @@
 - DevHub a la main sur le VPS depuis son conteneur, pour piloter les projets (socket Docker) et lire les statistiques du serveur (CPU, mémoire, disque, durée de fonctionnement…).
 - Le MCP (assistants IA) n'a pas cet accès à l'hôte : ses outils restent limités aux projets et aux réglages de DevHub. Pas de commande, de fichier ni de contrôle sur le VPS lui-même par le MCP.
 
+## Sécurité
+- Domaine personnalisé d'un projet privé : la connexion passe par un code (`proxy::handoff`) envoyé seulement si le domaine mène à ce serveur (`proxy::points_here`, DNS comparé à celui de DevHub), et la session ouverte ne vaut que pour ce domaine (colonne `sessions.host`, `db::session_profile_on`), jamais pour le tableau de bord.
+- Accord OAuth (`/oauth/authorize`) : la page affiche le domaine où part l'accès et avertit quand ce n'est pas celui d'un assistant connu (`oauth::known_host`) ; enregistrements en attente plafonnés.
+- Jeton GitHub : jamais dans le conteneur d'un projet. Le clone d'un dépôt passe par un conteneur temporaire `docker:cli` qui monte le volume du projet (`imagebuild::clone_into`), l'adresse après `--`.
+
 ## Façon de travailler
 - Répondre à l'utilisateur en français.
 - Commits : auteur `TT Royal <78960032+TTRoyal@users.noreply.github.com>`, sans lignes `Co-Authored-By` ni `Claude-Session`, sans identifiant de modèle.

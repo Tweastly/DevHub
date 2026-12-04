@@ -195,9 +195,21 @@ pub async fn handoff(State(st): State<AppState>, jar: CookieJar, Query(q): Query
     let Some(target) = resolve_custom(&st, &host) else {
         return (StatusCode::BAD_REQUEST, "domaine inconnu").into_response();
     };
+    // The code travels in the address: never in clear when DevHub itself is on https.
+    if st.cfg.origin.starts_with("https") && u.scheme() != "https" {
+        return (StatusCode::BAD_REQUEST, "next invalide").into_response();
+    }
     let profile = auth::current_profile(&st, &jar);
     if profile.as_ref().is_some_and(|p| !p.sees(&target.project.name)) {
         return error_page(&st, StatusCode::FORBIDDEN, "Accès refusé", "Ton profil n'a pas accès à ce projet.", None, None);
+    }
+    // The code goes wherever the domain's DNS sends the browser: only to this server. A
+    // domain that expired, was mistyped or points elsewhere would hand the code to a stranger.
+    if !points_here(&st, &host).await {
+        let name = maud::html! { (host.split(':').next().unwrap_or("")) }.into_string();
+        return error_page(&st, StatusCode::FORBIDDEN, "Domaine non relié",
+            &format!("<b>{name}</b> ne mène pas à ce serveur : DevHub n'y envoie pas de connexion. \
+                      Fais pointer son DNS vers ce serveur (enregistrement A, sans proxy), puis recharge la page."), None, None);
     }
     if profile.is_none() && !q.contains_key("again") {
         // Coming from the project's domain is a cross-site navigation: the browser holds back
@@ -236,6 +248,40 @@ pub async fn handoff(State(st): State<AppState>, jar: CookieJar, Query(q): Query
     axum::response::Redirect::to(&target.map(|u| u.to_string()).unwrap_or_default()).into_response()
 }
 
+/// Addresses `host` ("name" or "name:port") resolves to, its port left out.
+async fn addresses(host: &str) -> std::collections::HashSet<std::net::IpAddr> {
+    let name = if host.parse::<std::net::IpAddr>().is_ok() {
+        host
+    } else if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(rest)
+    } else {
+        host.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(host, |x| x.0)
+    };
+    if let Ok(ip) = name.parse::<std::net::IpAddr>() {
+        return std::iter::once(ip).collect();
+    }
+    let look = tokio::time::timeout(std::time::Duration::from_secs(5), tokio::net::lookup_host((name, 443))).await;
+    match look {
+        Ok(Ok(it)) => it.map(|a| a.ip()).collect(),
+        _ => Default::default(),
+    }
+}
+
+/// `host` leads to this server: every address its DNS gives is one of DevHub's own (those
+/// of its domain, of DEVHUB_PUBLIC_HOST, or its IP without a domain).
+pub async fn points_here(st: &AppState, host: &str) -> bool {
+    let theirs = addresses(host).await;
+    if theirs.is_empty() {
+        return false;
+    }
+    let mut ours = addresses(base_host(st)).await;
+    let public = public_host(st);
+    if public != st.cfg.domain {
+        ours.extend(addresses(&public).await);
+    }
+    theirs.is_subset(&ours)
+}
+
 /// Custom-domain side: trades the code for a session cookie scoped to this host only.
 fn handoff_finish(st: &AppState, host: &str, req: &Request) -> Response {
     let q: HashMap<String, String> = url::form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).into_owned().collect();
@@ -249,7 +295,7 @@ fn handoff_finish(st: &AppState, host: &str, req: &Request) -> Response {
         return error_page(st, StatusCode::FORBIDDEN, "Lien expiré", "Ce lien de connexion n'est plus valable. Recharge la page du projet.", None, None);
     };
     let token = crate::random_token(32);
-    if db::create_session_from(&st.db.lock().unwrap(), &token, 7 * 24 * 3600, who.passkey, who.profile, Some(&who.parent)).is_err() {
+    if db::create_session_from(&st.db.lock().unwrap(), &token, 7 * 24 * 3600, who.passkey, who.profile, Some((&who.parent, host))).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let next = q.get("next").filter(|n| n.starts_with('/') && !n.starts_with("//") && !n.contains('\\')).cloned().unwrap_or_else(|| "/".into());
@@ -305,7 +351,8 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
     };
     // Private projects: a signed-in profile that may see this project. Others get the private page
     // (whose login link also lets them switch to a profile that can).
-    let viewer = auth::current_profile(&st, &CookieJar::from_headers(req.headers()));
+    // The dashboard's sessions, and on a project's own domain the one opened for it only.
+    let viewer = CookieJar::from_headers(req.headers()).get(auth::COOKIE).and_then(|c| db::session_profile_on(&st.db.lock().unwrap(), c.value(), Some(&host)));
     if !t.project.public && !viewer.as_ref().is_some_and(|p| p.sees(&t.project.name)) {
         // Arriving from another site, the browser holds back DevHub's SameSite=Strict cookie
         // (the one of the IP and of the subdomains): a signed-in profile would see the private
@@ -354,7 +401,7 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
     // A DevHub run as a project names its session cookie like this one: drop only the
     // cookies that are sessions here, so it keeps its own and the admin session stays out.
     let nested = docker::is_devhub_image(&t.project.image);
-    let ours = |v: &str| !nested || db::session_profile(&st.db.lock().unwrap(), v).is_some();
+    let ours = |v: &str| !nested || db::session_profile_on(&st.db.lock().unwrap(), v, Some(&host)).is_some();
     match forward(req, stream, &host, st.cfg.origin.starts_with("https"), &ours).await {
         Ok(mut r) => {
             r.extensions_mut().insert(crate::i18n::Untouched);
@@ -469,6 +516,16 @@ pub async fn caddy_ask(State(st): State<AppState>, Query(q): Query<HashMap<Strin
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn addresses_of_an_ip_and_its_port() {
+        let one = |s: &str| std::iter::once(s.parse::<std::net::IpAddr>().unwrap()).collect::<std::collections::HashSet<_>>();
+        assert_eq!(super::addresses("203.0.113.7").await, one("203.0.113.7"));
+        assert_eq!(super::addresses("203.0.113.7:8443").await, one("203.0.113.7"));
+        assert_eq!(super::addresses("2001:db8::1").await, one("2001:db8::1"));
+        assert_eq!(super::addresses("[2001:db8::1]:443").await, one("2001:db8::1"));
+        assert!(super::addresses("nothing.invalid").await.is_empty());
+    }
+
     fn cache(ty: &str, cc: Option<&str>) -> Option<String> {
         let mut r = axum::response::Response::new(axum::body::Body::empty());
         r.headers_mut().insert(super::header::CONTENT_TYPE, ty.parse().unwrap());
