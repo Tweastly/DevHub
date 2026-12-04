@@ -428,11 +428,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/oauth/token", post(oauth::token))
         .route("/ia/connections/{id}/revoke", post(oauth::revoke))
         .fallback(|State(st): State<AppState>, jar: CookieJar| async move { web::Oops::page().response(&st, &jar) })
+        // After an action of the panel, the next page lists the server's containers again.
+        .layer(axum::middleware::from_fn(forget_listing_after_action))
         // Inner layer: only dashboard requests reach it, project hosts are proxied before.
         .layer(axum::middleware::from_fn_with_state(st.clone(), auth::guard))
         .layer(axum::middleware::from_fn_with_state(st.clone(), proxy::middleware))
         // Outermost: English pages when asked (the proxy marks project answers untouched).
         .layer(axum::middleware::from_fn(i18n::layer))
+        // The symbols of the icons each page uses (web::icon_c).
+        .layer(axum::middleware::from_fn(web::icons_layer))
         .with_state(st);
 
     let addr = env("DEVHUB_LISTEN", "0.0.0.0:8080");
@@ -569,6 +573,17 @@ struct NewProject {
     /// "link:<project>" boxes checked: the projects to link it to.
     #[serde(flatten)]
     rest: HashMap<String, String>,
+}
+
+/// The containers listed before an action (start, stop, follow, take over…) may have
+/// changed: the page it leads to lists them again (`docker::others`).
+async fn forget_listing_after_action(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let action = !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
+    let res = next.run(req).await;
+    if action {
+        docker::forget_listing();
+    }
+    res
 }
 
 fn bad(msg: impl Into<String>) -> Response {

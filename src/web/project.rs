@@ -1473,8 +1473,7 @@ pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     let base = format!("/projects/{}", x.p.name);
-    let vols = super::volumes::list(&st).await;
-    let image_vols = crate::docker::image_volumes(&st.docker, &x.p.image).await;
+    let (vols, image_vols) = tokio::join!(super::volumes::list(&st), crate::docker::image_volumes(&st.docker, &x.p.image));
     let body = html! {
         (flash(&q))
         (super::volumes::kept_card(&x.p, &vols, &ctx.projects, &image_vols, &base, &format!("{base}/volumes")))

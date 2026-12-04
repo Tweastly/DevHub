@@ -108,8 +108,20 @@ pub fn icon(name: &str) -> Markup {
     icon_c(name, "")
 }
 
+/// An icon: a reference to its symbol in the page's sprite (`icons_layer` adds the symbols
+/// the page uses). A card's menu holds some thirty icons: drawn each time, they made most
+/// of a page's weight. Their strokes come from app.css (`svg.i`).
 pub fn icon_c(name: &str, class: &str) -> Markup {
-    let d = match name {
+    let key = if icon_paths(name).is_some() { name } else { "_" };
+    let cls = if class.is_empty() { "i".to_string() } else { format!("i {class}") };
+    html! {
+        svg.(cls) viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" { use href={"#i-" (key)} {} }
+    }
+}
+
+/// The strokes of an icon, by name (`_`: the fallback, for a name it doesn't know).
+fn icon_paths(name: &str) -> Option<&'static str> {
+    Some(match name {
         "grid" => r#"<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>"#,
         "box" => r#"<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>"#,
         "sparkles" => r#"<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>"#,
@@ -187,13 +199,59 @@ pub fn icon_c(name: &str, class: &str) -> Markup {
         "activity" => r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
         "mail" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6 8.5-6"/>"#,
         "plus-hex" => r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 9v6M9 12h6"/>"#,
-        _ => r#"<circle cx="12" cy="12" r="9"/>"#,
-    };
-    let cls = if class.is_empty() { "i".to_string() } else { format!("i {class}") };
-    html! {
-        svg.(cls) viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" { (PreEscaped(d)) }
+        "_" => r#"<circle cx="12" cy="12" r="9"/>"#,
+        _ => return None,
+    })
+}
+
+/// The symbols of the icons `html` uses (`href="#i-<name>"`), as a hidden sprite; None when
+/// it uses none.
+pub fn icon_sprite(html: &str) -> Option<String> {
+    const MARK: &str = "href=\"#i-";
+    let mut names = std::collections::BTreeSet::new();
+    let mut rest = html;
+    while let Some(i) = rest.find(MARK) {
+        rest = &rest[i + MARK.len()..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        names.insert(&rest[..end]);
+        rest = &rest[end..];
     }
+    let symbols: Vec<String> = names
+        .into_iter()
+        .filter_map(|n| Some(format!(r#"<symbol id="i-{n}" viewBox="0 0 24 24">{}</symbol>"#, icon_paths(n)?)))
+        .collect();
+    if symbols.is_empty() {
+        return None;
+    }
+    Some(format!(r#"<svg class="icons" style="display:none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">{}</svg>"#, symbols.concat()))
+}
+
+/// `html` with the sprite of its icons: at the start of its body, or before a fragment
+/// (what app.js fetches and puts in a page: it brings its own symbols).
+pub fn with_icon_sprite(html: &str) -> Option<String> {
+    let sprite = icon_sprite(html)?;
+    let at = html.find("<body").and_then(|b| html[b..].find('>').map(|e| b + e + 1)).unwrap_or(0);
+    Some(format!("{}{}{}", &html[..at], sprite, &html[at..]))
+}
+
+/// Outermost layer: adds the sprite of its icons to each HTML page of DevHub (never to what
+/// a project answers through the proxy).
+pub async fn icons_layer(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let res = next.run(req).await;
+    let html = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
+    if !html || res.extensions().get::<crate::i18n::Untouched>().is_some() {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 32 << 20).await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "page too large").into_response();
+    };
+    let body = match std::str::from_utf8(&bytes).ok().and_then(with_icon_sprite) {
+        Some(page) => axum::body::Body::from(page),
+        None => axum::body::Body::from(bytes),
+    };
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, body)
 }
 
 /// The mark: a traffic cone (a building site), in the accent colour.
@@ -703,6 +761,7 @@ pub fn render(ctx: &Ctx, sh: Shell, body: Markup) -> Markup {
         _ => sh.crumbs.len().checked_sub(2).and_then(|i| sh.crumbs[i].1.as_ref().filter(|l| *l != "/").map(|l| (l.clone(), sh.crumbs[i].0.clone()))),
     };
     let h = &ctx.host;
+    let grid = body.0.contains("data-icon-grid");
     html! {
         (DOCTYPE)
         html lang="fr" data-theme=[ctx.theme] {
@@ -742,6 +801,8 @@ pub fn render(ctx: &Ctx, sh: Shell, body: Markup) -> Markup {
                     }
                     (bottom_nav(sh.nav, ctx.profile.admin))
                 }
+                // Outside the part app.js swaps between pages: it adopts it once (adoptIcons).
+                @if grid { (ctxmenu::icon_grid()) }
             }
         }
     }

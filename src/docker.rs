@@ -974,15 +974,28 @@ fn absolute(path: &str) -> String {
 
 /// Folders the image asks to keep (its VOLUME lines), e.g. /var/lib/postgresql/data.
 pub async fn image_volumes(d: &Docker, image: &str) -> Vec<String> {
-    let mut v: Vec<String> = d
-        .inspect_image(&with_tag(image))
-        .await
-        .ok()
-        .and_then(|i| i.config)
+    // Inspecting an image takes some 50 ms with the containerd image store, on each visit
+    // of a project's Volumes tab: what it declares is kept a few minutes.
+    type Seen = std::sync::Mutex<HashMap<String, (std::time::Instant, Vec<String>)>>;
+    static SEEN: std::sync::OnceLock<Seen> = std::sync::OnceLock::new();
+    const KEPT: Duration = Duration::from_secs(300);
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some((at, v)) = seen.lock().unwrap().get(image) {
+        if at.elapsed() < KEPT {
+            return v.clone();
+        }
+    }
+    let Ok(info) = d.inspect_image(&with_tag(image)).await else {
+        // Not there (yet): asked again next time.
+        return Vec::new();
+    };
+    let mut v: Vec<String> = info
+        .config
         .and_then(|c| c.volumes)
         .map(|m| m.into_keys().map(|p| p.trim_end_matches('/').to_string()).filter(|p| !p.is_empty()).collect())
         .unwrap_or_default();
     v.sort();
+    seen.lock().unwrap().insert(image.to_string(), (std::time::Instant::now(), v.clone()));
     v
 }
 
@@ -1114,15 +1127,92 @@ pub fn other_kind(name: &str, labels: &HashMap<String, String>, image: &str, me:
     }
 }
 
+/// The server's containers as Docker listed them, shared. A listing is slow (100 ms and
+/// more with the containerd image store, more with many containers), and it was asked for
+/// by every page of the projects and the network, by every open page every 2 s (live
+/// stats) and by the collector: one listing now serves them all, and a page doesn't wait
+/// for the next one.
+struct Listing {
+    /// When this listing was asked for.
+    at: std::time::Instant,
+    generation: u64,
+    list: std::sync::Arc<Vec<bollard::models::ContainerSummary>>,
+}
+
+static LISTING: std::sync::Mutex<Option<Listing>> = std::sync::Mutex::new(None);
+/// Bumped by `forget_listing`: a listing asked for before is not used again.
+static LISTING_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// A listing being made in the background.
+static LISTING_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Younger than this, a listing serves as it is (the live stats ask every 2 s).
+const LISTING_FOR: Duration = Duration::from_millis(1500);
+/// Younger than this, it still serves while the next one is made in the background.
+const LISTING_STALE: Duration = Duration::from_secs(10);
+
+/// After an action of the panel (any POST): the next page lists the containers again.
+pub fn forget_listing() {
+    LISTING_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Every container of the server (`all`): the shared listing when it is recent (`fresh`:
+/// listed now). A listing older than LISTING_FOR still answers, and the next one is made
+/// in the background; one from before the last action never does.
+async fn listing(d: &Docker, fresh: bool) -> Option<std::sync::Arc<Vec<bollard::models::ContainerSummary>>> {
+    use std::sync::atomic::Ordering;
+    if !fresh {
+        let generation = LISTING_GENERATION.load(Ordering::SeqCst);
+        let kept = LISTING.lock().unwrap().as_ref().filter(|l| l.generation == generation).map(|l| (l.at.elapsed(), l.list.clone()));
+        match kept {
+            Some((age, list)) if age < LISTING_FOR => return Some(list),
+            Some((age, list)) if age < LISTING_STALE => {
+                if !LISTING_BUSY.swap(true, Ordering::SeqCst) {
+                    let d = d.clone();
+                    tokio::spawn(async move {
+                        list_now(&d).await;
+                        LISTING_BUSY.store(false, Ordering::SeqCst);
+                    });
+                }
+                return Some(list);
+            }
+            _ => {}
+        }
+    }
+    list_now(d).await
+}
+
+/// Lists the containers and keeps the listing (unless a newer one is already kept).
+async fn list_now(d: &Docker) -> Option<std::sync::Arc<Vec<bollard::models::ContainerSummary>>> {
+    let generation = LISTING_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    let at = std::time::Instant::now();
+    let list = std::sync::Arc::new(d.list_containers(Some(bollard::container::ListContainersOptions::<String> { all: true, ..Default::default() })).await.ok()?);
+    let mut held = LISTING.lock().unwrap();
+    if held.as_ref().map_or(true, |h| h.generation < generation || (h.generation == generation && h.at < at)) {
+        *held = Some(Listing { at, generation, list: list.clone() });
+    }
+    Some(list)
+}
+
 /// Every container of the server except this DevHub's projects (`projects`: their names),
-/// DevHub first, then by creation, newest first. `me`: DevHub's own container.
+/// DevHub first, then by creation, newest first. `me`: DevHub's own container. From the
+/// shared listing (`listing`: a few seconds old at most, never older than the last action
+/// of the panel).
 pub async fn others(d: &Docker, projects: &[String], me: Option<&str>) -> Vec<Other> {
+    others_from(d, projects, me, false).await
+}
+
+/// Same, listed just now: before an action that removes or remakes containers.
+pub async fn others_now(d: &Docker, projects: &[String], me: Option<&str>) -> Vec<Other> {
+    others_from(d, projects, me, true).await
+}
+
+async fn others_from(d: &Docker, projects: &[String], me: Option<&str>, fresh: bool) -> Vec<Other> {
     let ours: std::collections::HashSet<String> = projects.iter().map(|p| container_name(p)).collect();
-    let Ok(list) = d.list_containers(Some(bollard::container::ListContainersOptions::<String> { all: true, ..Default::default() })).await else {
+    let Some(list) = listing(d, fresh).await else {
         return Vec::new();
     };
     let mut out: Vec<Other> = list
-        .into_iter()
+        .iter()
+        .cloned()
         .filter_map(|c| {
             let name = c.names?.first()?.trim_start_matches('/').to_string();
             if ours.contains(&name) {

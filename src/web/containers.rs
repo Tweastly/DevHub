@@ -730,7 +730,7 @@ async fn take(st: &AppState, o: &Other, f: &HashMap<String, String>, actor: &str
     let (items, into) = if dest == "pile" {
         let OtherKind::Compose(pile) = &o.kind else { return Err("ce conteneur n'est pas dans une pile compose".into()) };
         let names: Vec<String> = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
-        let all = docker::others(&st.docker, &names, st.cfg.self_container.as_deref()).await;
+        let all = docker::others_now(&st.docker, &names, st.cfg.self_container.as_deref()).await;
         let mut items = Vec::new();
         for x in all.into_iter().filter(|x| x.attachable() && x.kind == o.kind) {
             let plan = takeover::plan(&takeover::seen(st, &x).await?);
