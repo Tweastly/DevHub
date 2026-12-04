@@ -9,6 +9,7 @@ mod files;
 mod github;
 mod host;
 mod i18n;
+mod imagebuild;
 mod install;
 mod live;
 mod mcp;
@@ -227,13 +228,10 @@ async fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
     let conn = db::open(&format!("{data_dir}/devhub.sqlite"))?;
     github::load(&conn);
-    // Until the owner can sign in: a password without a domain, a passkey with one (moving
-    // to a domain asks for the owner's passkey with a new installation code).
-    let needs_setup = if ip_mode {
-        !db::passwords(&conn).iter().any(|(id, _)| *id == db::OWNER)
-    } else {
-        !db::passkey_rows(&conn).iter().any(|k| k.profile_id == db::OWNER)
-    };
+    // Until the owner can sign in: a password without a domain, a passkey with one, or a
+    // password there too when chosen (moving to a domain without either asks for the
+    // owner's passkey with a new installation code).
+    let needs_setup = !auth::owner_ready(&conn, ip_mode);
 
     // An IP address can't be a passkey "relying party": WebAuthn is set up on a placeholder
     // and its routes refuse, sign-in goes through the password.
@@ -308,6 +306,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/auth/password/login", post(auth::password_login))
         .route("/auth/password/setup", post(auth::password_setup))
         .route("/auth/password/change", post(auth::password_change))
+        .route("/security/login-mode", post(auth::login_mode_set))
         .route("/address", get(web::address::page))
         .route("/address/ip", post(web::address::to_ip))
         .route("/setup", get(web::setup::page))
@@ -499,17 +498,20 @@ async fn login_page(
     if needs_setup {
         return Redirect::to("/setup").into_response();
     }
-    web::auth::login(needs_setup, st.cfg.ip_mode, next.as_deref(), proxy::base_host(&st)).into_response()
+    web::auth::login(needs_setup, auth::password_mode(&st), !st.cfg.ip_mode, next.as_deref(), proxy::base_host(&st)).into_response()
 }
 
-/// Your own passkeys (never the last one), or, for an administrator, those of another profile.
+/// Your own passkeys (never the last one, unless you sign in by password), or, for an administrator, those of another profile.
 /// The owner always keeps at least one.
 async fn delete_passkey(State(st): State<AppState>, jar: CookieJar, Path(id): Path<i64>) -> Result<Redirect, Response> {
     let Some(me) = auth::current_profile(&st, &jar) else { return Err(Redirect::to("/login").into_response()) };
+    let password_mode = auth::password_mode(&st);
     let c = st.db.lock().unwrap();
     let keys = db::passkey_rows(&c);
     let Some(k) = keys.iter().find(|k| k.id == id) else { return Ok(Redirect::to("/security")) };
-    let left = keys.iter().filter(|x| x.profile_id == k.profile_id).count();
+    // Signing in by password, with one set: the last passkey may go too.
+    let spare = usize::from(password_mode && db::password_updated(&c, k.profile_id).is_some());
+    let left = keys.iter().filter(|x| x.profile_id == k.profile_id).count() + spare;
     let mine = k.profile_id == me.id;
     let allowed = if mine || k.profile_id == db::OWNER { (mine || me.admin) && left > 1 } else { me.admin };
     if allowed {
@@ -556,7 +558,7 @@ async fn create_project(State(st): State<AppState>, jar: CookieJar, Form(f): For
     };
     let ports = ops::parse_ports(f.ports.as_deref().unwrap_or("")).map_err(back)?;
     let web_port = opt_num::<u16>(f.web_port.as_deref().unwrap_or("")).map_err(back)?;
-    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default() };
+    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None };
     let p = ops::create(&st, np, &who.actor()).await.map_err(back)?;
     Ok(Redirect::to(&format!("/projects/{}", p.name)).into_response())
 }
@@ -754,6 +756,7 @@ async fn project_action(
                 "start" => format!("{name} démarré."),
                 "stop" => format!("{name} arrêté."),
                 "restart" => format!("{name} redémarré."),
+                "rebuild" if ops::load(&st, &name).is_ok_and(|p| p.build.is_some()) => format!("{name} : reconstruction de l'image lancée."),
                 "rebuild" => format!("{name} recréé."),
                 "public" => format!("{name} est public."),
                 "private" => format!("{name} est privé."),

@@ -209,14 +209,54 @@ fn client_ip(h: &HeaderMap) -> String {
     h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).map(str::trim).unwrap_or("").to_string()
 }
 
-/// Until the owner has a passkey, DevHub is in first-setup mode (installation code in the logs).
-pub fn owner_has_passkey(st: &AppState) -> bool {
-    db::passkey_rows(&st.db.lock().unwrap()).iter().any(|k| k.profile_id == db::OWNER)
+/// Setting: "password" = sign in with a password even with a domain name. Passkeys
+/// already registered keep working, as a backup.
+pub const LOGIN_MODE: &str = "login_mode";
+
+/// Sign-in by password: always without a domain name, or when an administrator chose it.
+pub fn password_mode_in(c: &rusqlite::Connection, ip_mode: bool) -> bool {
+    ip_mode || db::setting(c, LOGIN_MODE).as_deref() == Some("password")
+}
+
+pub fn password_mode(st: &AppState) -> bool {
+    password_mode_in(&st.db.lock().unwrap(), st.cfg.ip_mode)
+}
+
+/// The owner can sign in: a passkey (with a domain name) or a password (when sign-in goes
+/// through it). Until then DevHub is in first-setup mode (installation code in the logs).
+pub fn owner_ready(c: &rusqlite::Connection, ip_mode: bool) -> bool {
+    let passkey = !ip_mode && db::passkey_rows(c).iter().any(|k| k.profile_id == db::OWNER);
+    passkey || (password_mode_in(c, ip_mode) && db::password_updated(c, db::OWNER).is_some())
+}
+
+fn owner_can_sign_in(st: &AppState) -> bool {
+    owner_ready(&st.db.lock().unwrap(), st.cfg.ip_mode)
+}
+
+/// Mon profil, administrators: sign in with a password instead of a passkey, or back. Each
+/// way needs what it signs in with first, so nobody locks themselves out.
+pub async fn login_mode_set(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<std::collections::HashMap<String, String>>) -> Result<Response, Response> {
+    let me = require_admin(&st, &jar)?;
+    let back = |kind: &str, msg: &str| Redirect::to(&crate::with_param("/security#login-mode", kind, msg)).into_response();
+    if st.cfg.ip_mode {
+        return Ok(back("err", "sans nom de domaine, la connexion se fait toujours par mot de passe"));
+    }
+    let password = f.get("mode").map(String::as_str) == Some("password");
+    let c = st.db.lock().unwrap();
+    if password && db::password_updated(&c, me.id).is_none() {
+        return Ok(back("err", "choisis d'abord ton mot de passe, juste en dessous"));
+    }
+    if !password && !db::passkey_rows(&c).iter().any(|k| k.profile_id == me.id) {
+        return Ok(back("err", "ajoute d'abord un passkey sur cet appareil"));
+    }
+    db::set_setting(&c, LOGIN_MODE, password.then_some("password")).map_err(|e| AppError(e).into_response())?;
+    db::audit(&c, &me.actor(), "login.mode", if password { "mot de passe" } else { "passkey" });
+    Ok(back("ok", if password { "Connexion par mot de passe activée. Tes passkeys restent utilisables en secours." } else { "Connexion par passkey rétablie." }))
 }
 
 const NO_PASSKEYS: &str = "pas de passkey sans nom de domaine : connecte-toi avec le mot de passe";
 
-// ---------- Passwords (servers without a domain name) ----------
+// ---------- Passwords (servers without a domain name, or by choice) ----------
 
 fn hash_blocking(password: String) -> impl std::future::Future<Output = anyhow::Result<String>> {
     async move { tokio::task::spawn_blocking(move || crate::password::hash(&password)).await? }
@@ -229,8 +269,8 @@ pub struct PasswordLogin {
 
 /// Sign-in by password: tries the profiles that have one (usually just the owner).
 pub async fn password_login(State(st): State<AppState>, jar: CookieJar, headers: HeaderMap, Json(b): Json<PasswordLogin>) -> Result<Response, AppError> {
-    if !st.cfg.ip_mode {
-        return Ok((StatusCode::NOT_FOUND, "connexion par mot de passe désactivée : DevHub a un nom de domaine, utilise ton passkey").into_response());
+    if !password_mode(&st) {
+        return Ok((StatusCode::NOT_FOUND, "connexion par mot de passe désactivée : utilise ton passkey").into_response());
     }
     let (ip, shown) = (client_ip(&headers), masked_ip(&headers));
     let now = db::now();
@@ -346,7 +386,7 @@ pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b):
             Some((pid, _)) => (pid, Some(t)),
             None => return Ok((StatusCode::FORBIDDEN, "invitation expirée ou déjà utilisée").into_response()),
         }
-    } else if !owner_has_passkey(&st) {
+    } else if !owner_can_sign_in(&st) {
         if !setup_code_ok(&st, b.setup_token.as_deref().unwrap_or("")) {
             return Ok((StatusCode::FORBIDDEN, "code d'installation invalide").into_response());
         }
@@ -381,7 +421,7 @@ pub async fn register_finish(State(st): State<AppState>, jar: CookieJar, Json(b)
     };
     let cred: RegisterPublicKeyCredential = serde_json::from_value(b.credential)?;
     let pk = st.webauthn.finish_passkey_registration(&cred, &state)?;
-    let first = profile_id == db::OWNER && !owner_has_passkey(&st);
+    let first = profile_id == db::OWNER && !owner_can_sign_in(&st);
     let id = {
         let c = st.db.lock().unwrap();
         if let Some(t) = &invite {
@@ -510,6 +550,28 @@ mod tests {
         assert!(c.chars().filter(|&x| x != '-').all(|x| CODE_CHARS.contains(&(x as u8))));
         assert_eq!(code_key("7kq2 xf9m"), code_key("7KQ2-XF9M"));
         assert_ne!(code_key("7KQ2-XF9N"), code_key("7KQ2-XF9M"));
+    }
+
+    #[test]
+    fn owner_ready_by_passkey_or_password() {
+        use crate::db;
+        let c = db::open(":memory:").unwrap();
+        // Nothing yet: first setup, whatever the address.
+        assert!(!super::owner_ready(&c, false) && !super::owner_ready(&c, true));
+        // A password alone: enough without a domain, not with one until password sign-in is chosen.
+        db::set_password(&c, db::OWNER, "h").unwrap();
+        assert!(super::owner_ready(&c, true));
+        assert!(!super::password_mode_in(&c, false) && !super::owner_ready(&c, false));
+        db::set_setting(&c, super::LOGIN_MODE, Some("password")).unwrap();
+        assert!(super::password_mode_in(&c, false) && super::owner_ready(&c, false));
+        // Back to passkeys: a passkey is needed again.
+        db::set_setting(&c, super::LOGIN_MODE, None).unwrap();
+        assert!(!super::owner_ready(&c, false));
+        db::add_passkey(&c, "Portable", "{}", db::OWNER).unwrap();
+        assert!(super::owner_ready(&c, false));
+        // Without a domain a passkey doesn't count, the password does.
+        c.execute("DELETE FROM passwords", []).unwrap();
+        assert!(!super::owner_ready(&c, true));
     }
 
     #[test]

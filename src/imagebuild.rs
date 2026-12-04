@@ -1,0 +1,244 @@
+//! Images built from a Git repository (a docker-compose.yml's `build:`). The build runs in a
+//! short-lived container of the official `docker:cli` image (git and buildx inside) with the
+//! server's Docker socket: it clones the repository, then `docker build`s the service's
+//! folder into the server's images. Nothing is installed on the server, and the container is
+//! removed afterwards. The recipe is kept on the project, so "Reconstruire" takes the
+//! repository's latest commit.
+
+use crate::AppState;
+use anyhow::Context;
+use bollard::container::{Config, CreateContainerOptions, LogsOptions, RemoveContainerOptions, WaitContainerOptions};
+use bollard::models::HostConfig;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The image the build runs in: Docker's CLI with git and buildx.
+pub const BUILDER_IMAGE: &str = "docker:cli";
+
+/// How to build a project's image.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BuildSpec {
+    /// https URL of the Git repository.
+    pub repo: String,
+    /// Branch or tag; None = the repository's default branch.
+    #[serde(default)]
+    pub git_ref: Option<String>,
+    /// Folder of the repository sent to the build ("" = its root).
+    #[serde(default)]
+    pub context: String,
+    /// Dockerfile, relative to `context`; None = "Dockerfile".
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub args: BTreeMap<String, String>,
+}
+
+/// The tag a project's image is built under (kept in `Project.image`).
+pub fn tag(project: &str) -> String {
+    format!("devhub-build/{project}:latest")
+}
+
+/// "https://host/repo.git#branch" → ("https://host/repo.git", Some("branch")).
+/// Only https: the build container has no SSH key.
+pub fn parse_repo(s: &str) -> Result<(String, Option<String>), String> {
+    let s = s.trim();
+    let (url, r) = match s.split_once('#') {
+        Some((u, r)) => (u, Some(r.trim()).filter(|r| !r.is_empty())),
+        None => (s, None),
+    };
+    if !url.starts_with("https://") || url.len() <= "https://".len() || url.chars().any(|c| c.is_whitespace() || c == '\'' || c == '"') {
+        return Err(format!("dépôt Git invalide : « {s} » (une adresse https://…, avec #branche en option)"));
+    }
+    if let Some(r) = r {
+        valid_ref(r)?;
+    }
+    Ok((url.to_string(), r.map(String::from)))
+}
+
+fn valid_ref(r: &str) -> Result<(), String> {
+    if r.starts_with('-') || r.contains("..") || !r.chars().all(|c| c.is_ascii_alphanumeric() || "./_-".contains(c)) {
+        return Err(format!("branche invalide : « {r} »"));
+    }
+    Ok(())
+}
+
+/// A path inside the repository: "./api/" → "api", "." → "". None when it leaves it
+/// ("../x", "/srv/app").
+pub fn inner_path(p: &str) -> Option<String> {
+    let p = p.trim();
+    if p.starts_with('/') || p.starts_with('~') || p.starts_with('-') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in p.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            x => parts.push(x),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The build container's command. Every value is a separate argument of `sh -c`, never part
+/// of the script: nothing in the compose file can run a command of its own.
+pub fn helper_cmd(spec: &BuildSpec, tag: &str) -> Vec<String> {
+    const SCRIPT: &str = r#"set -e
+repo=$1 ref=$2 ctx=$3 df=$4 tag=$5 target=$6
+shift 6
+echo "Clonage de $repo"
+git ${DEVHUB_GIT_AUTH:+-c "http.extraHeader=$DEVHUB_GIT_AUTH"} clone --quiet --depth 1 ${ref:+--branch "$ref"} -- "$repo" /src
+cd "/src/$ctx"
+git -C /src log -1 --format='Commit %h : %s'
+exec docker build --progress=plain -t "$tag" ${df:+-f "$df"} ${target:+--target "$target"} "$@" ."#;
+    let mut cmd = vec![
+        "sh".to_string(),
+        "-c".into(),
+        SCRIPT.into(),
+        "devhub-build".into(),
+        spec.repo.clone(),
+        spec.git_ref.clone().unwrap_or_default(),
+        spec.context.clone(),
+        spec.dockerfile.clone().unwrap_or_default(),
+        tag.to_string(),
+        spec.target.clone().unwrap_or_default(),
+    ];
+    for (k, v) in &spec.args {
+        cmd.push("--build-arg".into());
+        cmd.push(format!("{k}={v}"));
+    }
+    cmd
+}
+
+/// The build's last meaningful line, for the progress text: "#7 [3/5] RUN npm ci" → as is,
+/// the step numbers of BuildKit's plain output and blank lines skipped.
+pub fn step_line(line: &str) -> Option<String> {
+    let l = line.trim();
+    if l.is_empty() {
+        return None;
+    }
+    let l = match l.strip_prefix('#') {
+        Some(rest) => rest.split_once(' ').map(|(_, t)| t.trim()).unwrap_or(""),
+        None => l,
+    };
+    // Timing lines ("0.512 added 120 packages") keep only their text.
+    let l = match l.split_once(' ') {
+        Some((t, rest)) if t.parse::<f64>().is_ok() => rest.trim(),
+        _ => l,
+    };
+    if l.is_empty() || l == "DONE" || l.starts_with("DONE ") || l.starts_with("CACHED") {
+        return None;
+    }
+    Some(l.chars().take(120).collect())
+}
+
+/// Builds `spec` into `tag`, reporting progress lines. On failure, the end of the build's output.
+pub async fn run(st: &AppState, project: &str, spec: &BuildSpec, tag: &str, progress: impl Fn(String)) -> anyhow::Result<()> {
+    let d = &st.docker;
+    if d.inspect_image(BUILDER_IMAGE).await.is_err() {
+        progress(format!("Téléchargement de {BUILDER_IMAGE}"));
+        crate::docker::pull_with(d, BUILDER_IMAGE, |p| progress(format!("Téléchargement de {BUILDER_IMAGE} · {p}"))).await?;
+    }
+    // Project names have no dot: this one can't be a project's container.
+    let name = format!("{}-build.{project}", crate::docker::prefix());
+    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let socket = crate::updater::host_socket(st).await;
+    let env: Vec<String> = crate::github::git_auth(&spec.repo).map(|a| format!("DEVHUB_GIT_AUTH={a}")).into_iter().collect();
+    let cfg = Config {
+        image: Some(BUILDER_IMAGE.to_string()),
+        cmd: Some(helper_cmd(spec, tag)),
+        env: Some(env),
+        labels: Some(std::collections::HashMap::from([("devhub.role".to_string(), "build".to_string())])),
+        host_config: Some(HostConfig { binds: Some(vec![format!("{socket}:/var/run/docker.sock")]), ..Default::default() }),
+        ..Default::default()
+    };
+    d.create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), cfg).await.context("conteneur de construction")?;
+    let res = follow(st, &name, &progress).await;
+    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    res
+}
+
+async fn follow(st: &AppState, name: &str, progress: &impl Fn(String)) -> anyhow::Result<()> {
+    let d = &st.docker;
+    d.start_container::<String>(name, None).await?;
+    progress("Construction de l'image".into());
+    let mut tail: std::collections::VecDeque<String> = Default::default();
+    let mut logs = d.logs::<String>(name, Some(LogsOptions { follow: true, stdout: true, stderr: true, ..Default::default() }));
+    // A build that prints nothing for 30 minutes is stuck.
+    while let Ok(Some(chunk)) = tokio::time::timeout(std::time::Duration::from_secs(1800), logs.next()).await {
+        let Ok(chunk) = chunk else { break };
+        for line in chunk.to_string().lines() {
+            if let Some(l) = step_line(line) {
+                progress(format!("Construction de l'image · {l}"));
+            }
+            if tail.len() == 15 {
+                tail.pop_front();
+            }
+            tail.push_back(line.to_string());
+        }
+    }
+    let code = match d.wait_container(name, Some(WaitContainerOptions { condition: "not-running" })).next().await {
+        Some(Ok(r)) => r.status_code,
+        // bollard reports a non-zero exit as an error carrying the code.
+        Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
+        Some(Err(e)) => return Err(e.into()),
+        None => -1,
+    };
+    anyhow::ensure!(code == 0, "construction de l'image impossible :\n{}", tail.into_iter().collect::<Vec<_>>().join("\n"));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repositories_and_branches() {
+        assert_eq!(parse_repo(" https://github.com/example/app ").unwrap(), ("https://github.com/example/app".into(), None));
+        assert_eq!(parse_repo("https://github.com/example/app.git#dev").unwrap(), ("https://github.com/example/app.git".into(), Some("dev".into())));
+        assert!(parse_repo("git@github.com:example/app.git").is_err());
+        assert!(parse_repo("https://").is_err());
+        assert!(parse_repo("https://github.com/example/app#--upload-pack=x").is_err());
+    }
+
+    #[test]
+    fn paths_stay_in_the_repository() {
+        assert_eq!(inner_path(".").as_deref(), Some(""));
+        assert_eq!(inner_path("./api/").as_deref(), Some("api"));
+        assert_eq!(inner_path("apps/web").as_deref(), Some("apps/web"));
+        assert_eq!(inner_path("../other"), None);
+        assert_eq!(inner_path("api/../../x"), None);
+        assert_eq!(inner_path("/srv/app"), None);
+    }
+
+    #[test]
+    fn values_are_arguments_not_script() {
+        let spec = BuildSpec {
+            repo: "https://example.com/a.git".into(),
+            git_ref: Some("main".into()),
+            context: "api".into(),
+            dockerfile: Some("Dockerfile.prod".into()),
+            target: None,
+            args: BTreeMap::from([("NODE_ENV".into(), "production; rm -rf /".into())]),
+        };
+        let cmd = helper_cmd(&spec, &tag("shop-api"));
+        assert_eq!(&cmd[..2], ["sh", "-c"]);
+        assert!(!cmd[2].contains("example.com") && !cmd[2].contains("rm -rf"));
+        assert_eq!(&cmd[4..10], ["https://example.com/a.git", "main", "api", "Dockerfile.prod", "devhub-build/shop-api:latest", ""]);
+        assert_eq!(&cmd[10..], ["--build-arg", "NODE_ENV=production; rm -rf /"]);
+        assert_eq!(crate::web::images::reference(&tag("shop-api")).unwrap(), "devhub-build/shop-api:latest");
+    }
+
+    #[test]
+    fn progress_lines() {
+        assert_eq!(step_line("#7 [3/5] RUN npm ci").as_deref(), Some("[3/5] RUN npm ci"));
+        assert_eq!(step_line("#7 12.30 added 120 packages").as_deref(), Some("added 120 packages"));
+        assert_eq!(step_line("#7 DONE 3.1s"), None);
+        assert_eq!(step_line("#5 CACHED"), None);
+        assert_eq!(step_line("   "), None);
+        assert_eq!(step_line("Clonage de https://example.com/a.git").as_deref(), Some("Clonage de https://example.com/a.git"));
+    }
+}

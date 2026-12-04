@@ -1,9 +1,11 @@
 //! Import of a docker-compose.yml: each service becomes a DevHub project "<stack>-<service>",
 //! linked to the other services of the file and answering to its service name on its network,
-//! so "db:5432" works as it did with compose. What can't live in DevHub (an image to build,
-//! a folder of the server) is listed, never applied silently. An `env_file` can't be read from
-//! the server either: its content is pasted on the import page, next to the file.
+//! so "db:5432" works as it did with compose. An image to build (`build:`) is built from the
+//! Git repository the file comes from (see `imagebuild`). What can't live in DevHub (a folder
+//! of the server) is listed, never applied silently. An `env_file` can't be read from the server
+//! either: its content is pasted on the import page, next to the file.
 
+use crate::imagebuild::{self, BuildSpec};
 use crate::ops::{self, PortSpec};
 use crate::{db, docker, AppState};
 use serde_yaml::Value;
@@ -15,7 +17,10 @@ type R<T> = Result<T, String>;
 pub struct Service {
     pub service: String,
     pub project: String,
+    /// The image to pull; for a service built from Git, the tag it is built under.
     pub image: String,
+    /// Built from a Git repository instead of pulled.
+    pub build: Option<BuildSpec>,
     pub ports: Vec<PortSpec>,
     pub env: BTreeMap<String, String>,
     pub command: Vec<String>,
@@ -175,8 +180,93 @@ fn port_of(v: &Value) -> Option<(u16, Option<&'static str>)> {
     Some((container, match proto.as_deref() { Some("udp") => Some("udp"), Some("tcp") => Some("tcp"), _ => None }))
 }
 
-/// `files`: the content of the `env_file`s, by their path in the file (pasted on the page).
-pub fn parse(yaml: &str, stack: &str, files: &BTreeMap<String, String>) -> R<Plan> {
+/// "https://host/repo.git#ref:dir" (a Git URL as build context, Docker's syntax) → the spec.
+fn git_context(url: &str) -> R<BuildSpec> {
+    let (repo, frag) = match url.split_once('#') {
+        Some((r, f)) => (r, f),
+        None => (url, ""),
+    };
+    let (r, dir) = frag.split_once(':').unwrap_or((frag, ""));
+    let (repo, git_ref) = imagebuild::parse_repo(&if r.is_empty() { repo.to_string() } else { format!("{repo}#{r}") })?;
+    let context = imagebuild::inner_path(dir).ok_or_else(|| format!("dossier « {dir} » hors du dépôt"))?;
+    Ok(BuildSpec { repo, git_ref, context, ..Default::default() })
+}
+
+/// A service's `build:`, short ("./api") or long (context, dockerfile, target, args). A
+/// relative folder is taken in `repo`, the Git repository the file comes from.
+fn build_spec(service: &str, v: &Value, repo: Option<&(String, Option<String>)>, warnings: &mut Vec<String>) -> R<BuildSpec> {
+    let err = |m: String| format!("service « {service} » : {m}");
+    let context = match v {
+        Value::Mapping(m) => m.get("context").and_then(scalar).unwrap_or_else(|| ".".into()),
+        v => scalar(v).ok_or_else(|| err("« build » illisible".into()))?,
+    };
+    let mut spec = if context.starts_with("https://") || context.starts_with("git@") || context.starts_with("git://") {
+        git_context(&context).map_err(err)?
+    } else {
+        let Some((url, git_ref)) = repo else {
+            return Err(err(format!("l'image se construit depuis « {context} » : indique le dépôt Git qui contient ce fichier (champ « Dépôt Git »)")));
+        };
+        let context = imagebuild::inner_path(&context).ok_or_else(|| err(format!("dossier « {context} » hors du dépôt")))?;
+        BuildSpec { repo: url.clone(), git_ref: git_ref.clone(), context, ..Default::default() }
+    };
+    let Value::Mapping(m) = v else { return Ok(spec) };
+    if m.get("dockerfile_inline").is_some() {
+        return Err(err("« dockerfile_inline » non pris en charge : mets le Dockerfile dans le dépôt".into()));
+    }
+    if let Some(df) = m.get("dockerfile").and_then(scalar).filter(|s| !s.is_empty()) {
+        spec.dockerfile = Some(imagebuild::inner_path(&df).filter(|d| !d.is_empty()).ok_or_else(|| err(format!("Dockerfile « {df} » hors du dossier")))?);
+    }
+    if let Some(t) = m.get("target").and_then(scalar).filter(|s| !s.is_empty()) {
+        if t.starts_with('-') || t.contains(char::is_whitespace) {
+            return Err(err(format!("cible « {t} » invalide")));
+        }
+        spec.target = Some(t);
+    }
+    match m.get("args") {
+        Some(Value::Mapping(a)) => {
+            for (k, val) in a {
+                // "KEY:" alone means the value of the machine running compose: none here.
+                match (scalar(k), val) {
+                    (Some(k), Value::Null) => warnings.push(format!("{service} : argument de construction « {k} » sans valeur, ignoré")),
+                    (Some(k), val) => {
+                        if let Some(val) = scalar(val) {
+                            spec.args.insert(k, val);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(Value::Sequence(l)) => {
+            for e in l.iter().filter_map(scalar) {
+                match e.split_once('=') {
+                    Some((k, val)) => {
+                        spec.args.insert(k.to_string(), val.to_string());
+                    }
+                    None => warnings.push(format!("{service} : argument de construction « {e} » sans valeur, ignoré")),
+                }
+            }
+        }
+        _ => {}
+    }
+    if spec.args.keys().any(|k| !ops::valid_env_key(k)) {
+        return Err(err("nom d'argument de construction invalide".into()));
+    }
+    if spec.args.values().any(|v| v.contains("${")) {
+        warnings.push(format!("{service} : des arguments de construction utilisent ${{…}} : DevHub ne les remplace pas"));
+    }
+    for key in ["ssh", "secrets", "cache_from", "cache_to", "platforms", "additional_contexts", "network", "extra_hosts", "labels", "shm_size", "tags"] {
+        if m.get(key).is_some() {
+            warnings.push(format!("{service} : « build.{key} » non pris en charge, ignoré"));
+        }
+    }
+    Ok(spec)
+}
+
+/// `repo`: the Git repository the file comes from ("https://…#branche"), for `build:` with
+/// a relative folder; empty when none. `files`: the content of the `env_file`s, by their path
+/// in the file (pasted on the page).
+pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, String>) -> R<Plan> {
     let stack = slug(stack);
     if stack.is_empty() || stack.len() > 20 {
         return Err("nom de la pile invalide (a-z, 0-9 et tirets, 20 caractères max)".into());
@@ -186,6 +276,7 @@ pub fn parse(yaml: &str, stack: &str, files: &BTreeMap<String, String>) -> R<Pla
     if services.is_empty() || services.len() > 12 {
         return Err("le fichier doit avoir entre 1 et 12 services".into());
     }
+    let repo = Some(repo.trim()).filter(|r| !r.is_empty()).map(imagebuild::parse_repo).transpose()?;
     let mut plan = Plan { stack: stack.clone(), services: Vec::new(), volumes: Vec::new(), env_files: Vec::new(), warnings: Vec::new() };
     let named: Vec<String> = doc.get("volumes").and_then(Value::as_mapping).map(|m| m.keys().filter_map(scalar).collect()).unwrap_or_default();
     for (k, v) in services {
@@ -195,12 +286,16 @@ pub fn parse(yaml: &str, stack: &str, files: &BTreeMap<String, String>) -> R<Pla
         if sname.is_empty() || project.len() > 32 {
             return Err(format!("service « {service} » : nom trop long pour « {stack}-… » (32 caractères au total)"));
         }
-        let Some(image) = v.get("image").and_then(scalar).filter(|s| !s.is_empty()) else {
-            return Err(format!("service « {service} » : pas d'image. DevHub ne construit pas encore les images (build:) : publie-la (GitHub, Docker Hub) et indique « image: »."));
+        // An image to build wins over `image:` (compose would only name the result with it).
+        let build = match v.get("build") {
+            Some(b) => Some(build_spec(&service, b, repo.as_ref(), &mut plan.warnings)?),
+            None => None,
         };
-        if v.get("build").is_some() {
-            plan.warnings.push(format!("{service} : « build » ignoré, l'image {image} est utilisée telle quelle"));
-        }
+        let image = match (&build, v.get("image").and_then(scalar).filter(|s| !s.is_empty())) {
+            (Some(_), _) => imagebuild::tag(&project),
+            (None, Some(image)) => image,
+            (None, None) => return Err(format!("service « {service} » : ni « image » ni « build »")),
+        };
         for key in v.as_mapping().into_iter().flat_map(|m| m.keys()).filter_map(scalar).filter(|k| !HANDLED.contains(&k.as_str())) {
             plan.warnings.push(format!("{service} : « {key} » non pris en charge, ignoré"));
         }
@@ -310,7 +405,7 @@ pub fn parse(yaml: &str, stack: &str, files: &BTreeMap<String, String>) -> R<Pla
                 volumes.push(format!("{name}:{target}"));
             }
         }
-        plan.services.push(Service { service, project, image, ports, env, command, entrypoint, env_files, volumes });
+        plan.services.push(Service { service, project, image, build, ports, env, command, entrypoint, env_files, volumes });
     }
     let mut seen = std::collections::HashSet::new();
     if let Some(d) = plan.services.iter().find(|s| !seen.insert(s.project.clone())) {
@@ -374,6 +469,7 @@ async fn create_all(st: &AppState, plan: &Plan, actor: &str, made: &mut Vec<Stri
             entrypoint: s.entrypoint.clone(),
             batch: others,
             env: s.env.clone(),
+            build: s.build.clone(),
         };
         ops::create(st, np, actor).await.map_err(|e| format!("service {} : {e}", s.service))?;
         made.push(s.project.clone());
@@ -435,7 +531,7 @@ volumes:
 
     #[test]
     fn services_become_projects() {
-        let p = super::parse(FILE, "Shop", &none()).unwrap();
+        let p = super::parse(FILE, "Shop", "", &none()).unwrap();
         assert_eq!(p.stack, "shop");
         let names: Vec<_> = p.services.iter().map(|s| s.project.as_str()).collect();
         assert_eq!(names, ["shop-web", "shop-db", "shop-cache"]);
@@ -453,9 +549,55 @@ volumes:
 
     #[test]
     fn refuses_what_it_cant_run() {
-        assert!(super::parse("services:\n  app:\n    build: .\n", "x", &none()).err().unwrap().contains("build"));
-        assert!(super::parse("version: '3'\n", "x", &none()).is_err());
-        assert!(super::parse(FILE, "", &none()).is_err());
+        assert!(super::parse("services:\n  app:\n    build: .\n", "x", "", &none()).err().unwrap().contains("dépôt Git"));
+        assert!(super::parse("services:\n  app:\n    build: ../other\n", "x", "https://example.com/a.git", &none()).err().unwrap().contains("hors du dépôt"));
+        assert!(super::parse("services:\n  app:\n    build:\n      dockerfile_inline: FROM alpine\n", "x", "https://example.com/a.git", &none()).is_err());
+        assert!(super::parse("services:\n  app:\n    build: .\n", "x", "git@example.com:a.git", &none()).is_err());
+        assert!(super::parse("services:\n  app:\n    restart: always\n", "x", "", &none()).err().unwrap().contains("ni « image »"));
+        assert!(super::parse("version: '3'\n", "x", "", &none()).is_err());
+        assert!(super::parse(FILE, "", "", &none()).is_err());
+    }
+
+    const BUILT: &str = r#"
+services:
+  api:
+    build: ./api/
+    image: ghcr.io/example/api
+  web:
+    build:
+      context: apps/web
+      dockerfile: docker/Dockerfile.prod
+      target: runner
+      args:
+        NODE_ENV: production
+        FROM_HOST:
+      ssh: [default]
+    ports: ["3000:3000"]
+  worker:
+    build: https://example.com/worker.git#v2:src
+"#;
+
+    #[test]
+    fn services_are_built_from_git() {
+        let p = super::parse(BUILT, "app", "https://example.com/mono.git#main", &none()).unwrap();
+        let api = &p.services[0];
+        assert_eq!(api.image, "devhub-build/app-api:latest", "the built image wins over image:");
+        let b = api.build.as_ref().unwrap();
+        assert_eq!((b.repo.as_str(), b.git_ref.as_deref(), b.context.as_str()), ("https://example.com/mono.git", Some("main"), "api"));
+        let web = p.services[1].build.as_ref().unwrap();
+        assert_eq!(web.context, "apps/web");
+        assert_eq!(web.dockerfile.as_deref(), Some("docker/Dockerfile.prod"));
+        assert_eq!(web.target.as_deref(), Some("runner"));
+        assert_eq!(web.args.len(), 1);
+        assert_eq!(web.args["NODE_ENV"], "production");
+        assert!(p.warnings.iter().any(|w| w.contains("FROM_HOST")));
+        assert!(p.warnings.iter().any(|w| w.contains("build.ssh")));
+        assert_eq!(p.services[1].ports[0].container, 3000);
+        // A Git URL as context doesn't need the form's repository.
+        let worker = p.services[2].build.as_ref().unwrap();
+        assert_eq!((worker.repo.as_str(), worker.git_ref.as_deref(), worker.context.as_str()), ("https://example.com/worker.git", Some("v2"), "src"));
+        let alone = super::parse("services:\n  w:\n    build:\n      context: https://example.com/w.git\n", "x", "", &none()).unwrap();
+        assert_eq!(alone.services[0].build.as_ref().unwrap().context, "");
     }
 
     #[test]
@@ -465,12 +607,12 @@ volumes:
 
     #[test]
     fn depends_on_and_unknown_keys_are_reported() {
-        let p = super::parse(FILE, "shop", &none()).unwrap();
+        let p = super::parse(FILE, "shop", "", &none()).unwrap();
         let w = p.warnings.iter().find(|w| w.starts_with("web : « depends_on »")).expect("depends_on is reported");
         assert!(w.contains("db, cache"), "{w}");
         // Long form, and a key DevHub doesn't apply.
         let f = "services:\n  app:\n    image: nginx\n    depends_on:\n      db:\n        condition: service_healthy\n    healthcheck:\n      test: [CMD, true]\n    restart: always\n  db:\n    image: postgres\n";
-        let p = super::parse(f, "x", &none()).unwrap();
+        let p = super::parse(f, "x", "", &none()).unwrap();
         assert!(p.warnings.iter().any(|w| w.contains("depends_on") && w.contains(" db ")), "{:?}", p.warnings);
         assert!(p.warnings.iter().any(|w| w == "app : « healthcheck » non pris en charge, ignoré"));
         assert!(!p.warnings.iter().any(|w| w.contains("restart")), "restart is DevHub's own (autostart)");
@@ -480,7 +622,7 @@ volumes:
     #[test]
     fn entrypoint_is_kept() {
         let f = "services:\n  a:\n    image: alpine\n    entrypoint: /bin/sh -c\n    command: [\"echo hi\"]\n  b:\n    image: alpine\n    entrypoint: [\"tini\", \"--\"]\n  c:\n    image: alpine\n    entrypoint: \"\"\n  d:\n    image: alpine\n";
-        let p = super::parse(f, "x", &none()).unwrap();
+        let p = super::parse(f, "x", "", &none()).unwrap();
         assert_eq!(p.services[0].entrypoint, ["/bin/sh", "-c"]);
         assert_eq!(p.services[0].command, ["echo hi"]);
         assert_eq!(p.services[1].entrypoint, ["tini", "--"]);
@@ -493,7 +635,7 @@ volumes:
     fn env_file_is_read_from_the_page() {
         let f = "services:\n  web:\n    image: nginx\n    env_file: .env\n    environment:\n      MODE: prod\n  worker:\n    image: nginx\n    env_file:\n      - .env\n      - path: ./worker.env\n        required: false\n";
         // Nothing pasted yet: the files are asked for, the required one is reported.
-        let p = super::parse(f, "x", &none()).unwrap();
+        let p = super::parse(f, "x", "", &none()).unwrap();
         assert_eq!(p.env_files, [".env", "./worker.env"]);
         assert_eq!(p.services[1].env_files, [".env", "./worker.env"]);
         assert!(p.warnings.iter().any(|w| w.starts_with("web : colle le contenu de .env")));
@@ -504,7 +646,7 @@ volumes:
             (".env".to_string(), "# base\nMODE=dev\nexport TOKEN=\"a b\" \nURL=http://x # comment\nHOME\n".to_string()),
             ("./worker.env".to_string(), "TOKEN='c#d'\n".to_string()),
         ]);
-        let p = super::parse(f, "x", &files).unwrap();
+        let p = super::parse(f, "x", "", &files).unwrap();
         let web = &p.services[0].env;
         assert_eq!(web["MODE"], "prod");
         assert_eq!(web["TOKEN"], "a b");
@@ -529,7 +671,7 @@ volumes:
 
     #[test]
     fn warnings_in_english() {
-        let p = super::parse(FILE, "shop", &none()).unwrap();
+        let p = super::parse(FILE, "shop", "", &none()).unwrap();
         let w = p.warnings.iter().find(|w| w.contains("depends_on")).unwrap();
         assert_eq!(crate::i18n::dict().plain(w), "web : “depends_on” ignored, it starts at the same time as db, cache: it must wait for them to answer on its own (or be restarted)");
     }
@@ -577,7 +719,7 @@ volumes:
         docker.create_volume(opts).await.unwrap();
         // "b" can't be created (its image name is invalid) once "a" is.
         let f = "services:\n  a:\n    image: alpine\n    volumes: [fresh:/x, old:/y]\n  b:\n    image: not valid\n";
-        let plan = super::parse(f, "rbk", &none()).unwrap();
+        let plan = super::parse(f, "rbk", "", &none()).unwrap();
         let err = super::import(&st, &plan, "test").await.unwrap_err();
         assert!(err.contains("service b") && err.contains("projets supprimés : rbk-a"), "{err}");
         assert!(crate::db::list_projects(&st.db.lock().unwrap()).unwrap().is_empty());

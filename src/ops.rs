@@ -95,6 +95,8 @@ pub struct NewProject {
     pub batch: Vec<String>,
     /// Variables to start with (a docker-compose.yml's `environment`), over the defaults.
     pub env: BTreeMap<String, String>,
+    /// Its image is built from a Git repository (docker-compose `build:`) instead of pulled.
+    pub build: Option<crate::imagebuild::BuildSpec>,
 }
 
 pub enum Change {
@@ -369,7 +371,9 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
     if db::get_project(&st.db.lock().unwrap(), &name).map_err(internal)?.is_some() {
         return Err(format!("le projet {name} existe déjà"));
     }
-    let image = if np.template == "custom" {
+    let image = if np.build.is_some() {
+        crate::imagebuild::tag(&name)
+    } else if np.template == "custom" {
         let typed = np.image.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or("image requise")?;
         crate::web::images::reference(&typed)?
     } else {
@@ -472,6 +476,7 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         alias: np.alias.clone(),
         command: np.command.clone(),
         entrypoint: np.entrypoint.clone(),
+        build: np.build.clone(),
     };
     {
         let c = st.db.lock().unwrap();
@@ -493,7 +498,10 @@ async fn build(st: &AppState, p: &db::Project) -> anyhow::Result<()> {
         }
         _ => p,
     };
-    if st.docker.inspect_image(&p.image).await.is_err() {
+    if let Some(spec) = &p.build {
+        let (st2, name) = (st.clone(), p.name.clone());
+        crate::imagebuild::run(st, &p.name, spec, &p.image, move |step| set_step(&st2, &name, step)).await?;
+    } else if st.docker.inspect_image(&p.image).await.is_err() {
         set_step(st, &p.name, format!("Téléchargement de {}", p.image));
         let (st2, name, image) = (st.clone(), p.name.clone(), p.image.clone());
         docker::pull_with(&st.docker, &p.image, move |prog| set_step(&st2, &name, format!("Téléchargement de {image} · {prog}"))).await?;
@@ -553,6 +561,15 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             }
             spawn_build(st, p.clone());
             detail = format!("{name} (nouvelle tentative)");
+        }
+        Change::Rebuild if p.build.is_some() => {
+            // Built from Git: the latest commit, in the background (minutes). The container
+            // keeps running until the new image is ready, then is replaced.
+            if st.builds.lock().unwrap().get(name).is_some_and(|b| b.error.is_none()) {
+                return Err("construction déjà en cours".into());
+            }
+            spawn_build(st, p.clone());
+            detail = format!("{name} (reconstruction depuis Git)");
         }
         Change::Rebuild => {
             // Recréer takes the image's latest version. An image that only exists here (built
@@ -819,6 +836,10 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
         }
         Change::Delete { keep_data } => {
             docker::destroy(d, name, None).await.map_err(internal)?;
+            if p.build.is_some() {
+                // Its own image, built for it: nothing else uses it.
+                let _ = d.remove_image(&p.image, None, None).await;
+            }
             db::retarget_links(&st.db.lock().unwrap(), name, None);
             if !keep_data {
                 // Its volumes go too, unless another project still mounts them.

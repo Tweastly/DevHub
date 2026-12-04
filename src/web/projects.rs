@@ -617,13 +617,16 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
 /// service, linked together), then the creation.
 pub async fn import_page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    Ok(import_render(&ctx, "", "", &Default::default(), None, None))
+    Ok(import_render(&ctx, &ImportForm::default(), &Default::default(), None, None))
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default)]
 pub struct ImportForm {
     stack: String,
     yaml: String,
+    /// The Git repository the file comes from, for its `build:` (optional).
+    #[serde(default)]
+    repo: String,
     go: Option<String>,
     /// "envfile:<path>": the content of an `env_file` of the compose file, pasted on the page.
     #[serde(flatten)]
@@ -633,20 +636,21 @@ pub struct ImportForm {
 pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<ImportForm>) -> Result<Response, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let files: std::collections::BTreeMap<String, String> = f.rest.iter().filter_map(|(k, v)| Some((k.strip_prefix("envfile:")?.to_string(), v.clone()))).collect();
-    let plan = match crate::compose::parse(&f.yaml, &f.stack, &files) {
+    let plan = match crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files) {
         Ok(p) => p,
-        Err(e) => return Ok(import_render(&ctx, &f.stack, &f.yaml, &files, None, Some(e)).into_response()),
+        Err(e) => return Ok(import_render(&ctx, &f, &files, None, Some(e)).into_response()),
     };
     if f.go.is_none() {
-        return Ok(import_render(&ctx, &f.stack, &f.yaml, &files, Some(&plan), None).into_response());
+        return Ok(import_render(&ctx, &f, &files, Some(&plan), None).into_response());
     }
     match crate::compose::import(&st, &plan, &ctx.profile.actor()).await {
         Ok(made) => Ok(axum::response::Redirect::to(&crate::with_param("/projects", "ok", &format!("{} projets créés et liés : {}", made.len(), made.join(", ")))).into_response()),
-        Err(e) => Ok(import_render(&ctx, &f.stack, &f.yaml, &files, Some(&plan), Some(e)).into_response()),
+        Err(e) => Ok(import_render(&ctx, &f, &files, Some(&plan), Some(e)).into_response()),
     }
 }
 
-fn import_render(ctx: &Ctx, stack: &str, yaml: &str, files: &std::collections::BTreeMap<String, String>, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
+fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<String, String>, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
+    let (stack, yaml) = (&f.stack, &f.yaml);
     let body = html! {
         div.page-head { div { h1 { "Importer un docker-compose.yml" } p.lead { "Chaque service devient un projet " code { "<pile>-<service>" } ", lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (" code { "db:5432" } ")." } } }
         @if let Some(e) = &err { div.flash { (alert("err", html! { (e) })) } }
@@ -665,7 +669,12 @@ fn import_render(ctx: &Ctx, stack: &str, yaml: &str, files: &std::collections::B
                                 span.lbl { "docker-compose.yml" }
                                 input #compose-file type="file" accept=".yml,.yaml,text/yaml" style="margin-bottom:10px";
                                 textarea.mono-input name="yaml" required rows="16" spellcheck="false" placeholder="services:\n  web:\n    image: ghcr.io/moi/app:latest\n    ports: [\"3000\"]\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: secret" { (yaml) }
-                                p.help { "Pris en compte : " code { "image" } ", " code { "ports" } ", " code { "environment" } ", " code { "env_file" } ", " code { "command" } ", " code { "entrypoint" } ", les volumes nommés. Une image à construire (" code { "build" } ") ou un dossier du serveur ne peuvent pas l'être : ils sont signalés avant de créer quoi que ce soit." }
+                                p.help { "Pris en compte : " code { "image" } ", " code { "build" } ", " code { "ports" } ", " code { "environment" } ", " code { "env_file" } ", " code { "command" } ", " code { "entrypoint" } ", les volumes nommés. Un dossier du serveur ne peut pas l'être : il est signalé avant de créer quoi que ce soit." }
+                            }
+                            label.field {
+                                span.lbl { "Dépôt Git " span.dim { "(facultatif)" } }
+                                input.mono-input name="repo" type="url" maxlength="300" placeholder="https://github.com/moi/app#main" value=(f.repo) autocomplete="off";
+                                p.help { "Pour les services avec " code { "build" } " : le dépôt qui contient ce fichier, avec " code { "#branche" } " en option. DevHub le clone et construit l'image sur le serveur, dans un conteneur temporaire. Un dépôt GitHub privé passe par le compte connecté dans Mon profil." }
                             }
                             button.btn { "Analyser le fichier" }
                         }
@@ -694,7 +703,11 @@ fn import_render(ctx: &Ctx, stack: &str, yaml: &str, files: &std::collections::B
                                 @for s in &p.services {
                                     li {
                                         b.mono { (s.project) }
-                                        span.dim.mono { (s.image) }
+                                        @if let Some(b) = &s.build {
+                                            span.dim.mono { "construite depuis " (b.repo) @if let Some(r) = &b.git_ref { "#" (r) } @if !b.context.is_empty() { " · " (b.context) } }
+                                        } @else {
+                                            span.dim.mono { (s.image) }
+                                        }
                                         span.help {
                                             "nom sur le réseau : " code { (s.service) }
                                             @for port in &s.ports { " · " @if port.udp { "UDP " (port.container) " public" } @else { "site web :" (port.container) } }

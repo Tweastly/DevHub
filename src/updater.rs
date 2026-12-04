@@ -443,10 +443,14 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
         let res = async {
             let (wait, pull) = pull_when_built(&st, &image).await?;
             pre_log(&format!("image GitHub récupérée : {image} ({} s)", started.elapsed().as_secs()));
-            if let Some(last) = db::deploys(&st.db.lock().unwrap(), 1).into_iter().next() {
+            // One lock: a guard taken in an `if let` condition lives through its block, and
+            // locking again there froze DevHub for good (std Mutex, same thread).
+            {
                 let c = st.db.lock().unwrap();
-                db::deploy_timing(&c, last.id, "wait_s", wait);
-                db::deploy_timing(&c, last.id, "pull_s", pull);
+                if let Some(last) = db::deploys(&c, 1).into_iter().next() {
+                    db::deploy_timing(&c, last.id, "wait_s", wait);
+                    db::deploy_timing(&c, last.id, "pull_s", pull);
+                }
             }
             start_helper(&st, UPDATER, &image, Vec::new()).await
         }
@@ -456,8 +460,9 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
         if let Err(e) = res {
             pre_log(&format!("erreur : {e:#}"));
             st.update.lock().unwrap().running = false;
-            if let Some(last) = db::deploys(&st.db.lock().unwrap(), 1).into_iter().next() {
-                let _ = db::deploy_finish(&st.db.lock().unwrap(), last.id, db::now(), false, "image GitHub", &format!("{e:#}"));
+            let c = st.db.lock().unwrap();
+            if let Some(last) = db::deploys(&c, 1).into_iter().next() {
+                let _ = db::deploy_finish(&c, last.id, db::now(), false, "image GitHub", &format!("{e:#}"));
             }
         }
     });
@@ -506,19 +511,25 @@ async fn own_image(st: &AppState) -> anyhow::Result<String> {
     info.config.and_then(|c| c.image).context("image de DevHub inconnue")
 }
 
+/// The server's Docker socket, as DevHub's container mounts it: what a short-lived
+/// container (update, image build) mounts in turn.
+pub async fn host_socket(st: &AppState) -> String {
+    let Some(me) = &st.cfg.self_container else { return "/var/run/docker.sock".into() };
+    let info = st.docker.inspect_container(me, None::<InspectContainerOptions>).await.ok();
+    info.and_then(|i| i.mounts)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|m| m.destination.as_deref() == Some("/var/run/docker.sock"))
+        .and_then(|m| m.source)
+        .unwrap_or_else(|| "/var/run/docker.sock".into())
+}
+
 /// A short-lived container of `image` that runs `devhub deploy` on DevHub's container: it
 /// outlives DevHub, which it stops and replaces.
 async fn start_helper(st: &AppState, name: &str, image: &str, settings: Vec<String>) -> anyhow::Result<()> {
     let d = &st.docker;
     let me = st.cfg.self_container.clone().context("DevHub ne tourne pas dans Docker")?;
-    let info = d.inspect_container(&me, None::<InspectContainerOptions>).await?;
-    let socket = info
-        .mounts
-        .unwrap_or_default()
-        .into_iter()
-        .find(|m| m.destination.as_deref() == Some("/var/run/docker.sock"))
-        .and_then(|m| m.source)
-        .unwrap_or_else(|| "/var/run/docker.sock".into());
+    let socket = host_socket(st).await;
     let _ = d.remove_container(name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
     let mut cmd = vec!["devhub".to_string(), "deploy".into(), "--container".into(), me, "--image".into(), image.to_string()];
     // Started by the long docker run command, the container may not carry its address (the

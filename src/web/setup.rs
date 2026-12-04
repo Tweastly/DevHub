@@ -1095,8 +1095,10 @@ async fn move_to_domain(st: &AppState, apply: bool, raw: &str) -> Response {
         None
     } else {
         let c = st.db.lock().unwrap();
+        // A passkey can't come from the IP; a password goes along when sign-in uses one there too.
         let has_passkey = db::passkey_rows(&c).iter().any(|k| k.profile_id == db::OWNER);
-        Some(if has_passkey {
+        let has_password = auth::password_mode_in(&c, false) && db::password_updated(&c, db::OWNER).is_some();
+        Some(if has_passkey || has_password {
             format!("https://{domain}/login")
         } else {
             let code = db::setting(&c, auth::SETUP_CODE).unwrap_or_else(auth::new_setup_code);
@@ -1203,7 +1205,7 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
             if !FIRST_TEMPLATES.iter().any(|t| t.0 == template) {
                 Err("modèle inconnu".into())
             } else {
-                let np = ops::NewProject { name, template, image: None, git_url: None, ports: Vec::new(), service: false, volumes: String::new(), web_port: None, links: Vec::new(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default() };
+                let np = ops::NewProject { name, template, image: None, git_url: None, ports: Vec::new(), service: false, volumes: String::new(), web_port: None, links: Vec::new(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None };
                 ops::create(&st, np, &who.actor()).await.map(|p| format!("/setup?step=done&project={}", p.name))
             }
         }
