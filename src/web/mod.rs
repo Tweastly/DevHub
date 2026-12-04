@@ -179,6 +179,11 @@ pub fn icon_c(name: &str, class: &str) -> Markup {
         "go" => r#"<path d="M2 10h5M3 13h4M14 8a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/><path d="M14 12.5h4.5"/>"#,
         "cube" => r#"<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/><path d="M7.7 9.3v4.4M16.3 9.3v4.4" opacity=".6"/>"#,
         "players" => r#"<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6 6 0 0 1 3.5 6"/>"#,
+        "proxy" => r#"<path d="M3 7h13"/><path d="m13 4 3 3-3 3"/><path d="M21 17H8"/><path d="m11 14-3 3 3 3"/>"#,
+        "queue" => r#"<path d="M4 6h9M4 12h9M4 18h9"/><path d="m17 8 4 4-4 4"/>"#,
+        "bucket" => r#"<ellipse cx="12" cy="6" rx="8" ry="2.5"/><path d="M4 6l1.6 13.2a2 2 0 0 0 2 1.8h8.8a2 2 0 0 0 2-1.8L20 6"/>"#,
+        "activity" => r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
+        "mail" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6 8.5-6"/>"#,
         "plus-hex" => r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 9v6M9 12h6"/>"#,
         _ => r#"<circle cx="12" cy="12" r="9"/>"#,
     };
@@ -483,6 +488,8 @@ pub struct Ctx {
     pub colors: HashMap<String, i64>,
     /// Version of each project's logo, for the ones that have one.
     pub logos: HashMap<String, i64>,
+    /// Icon chosen for a container of a project, by container.
+    pub icons: HashMap<String, String>,
     /// Projects of several containers this profile sees (`projects` holds their containers).
     pub stacks: Vec<db::Stack>,
 }
@@ -545,6 +552,7 @@ pub fn ctx(st: &AppState, jar: &CookieJar) -> Result<Ctx, Response> {
     let mut stacks = db::list_stacks(&c);
     let colors = db::colors(&c, &projects.iter().map(|p| p.name.clone()).chain(stacks.iter().map(|s| s.name.clone())).collect::<Vec<_>>());
     let logos = db::logo_versions(&c);
+    let icons = db::container_icons(&c);
     projects.retain(|p| profile.sees(&p.name));
     stacks.retain(|s| profile.sees(&s.name));
     let passkey_count = db::passkey_rows(&c).iter().filter(|k| k.profile_id == profile.id).count();
@@ -563,6 +571,7 @@ pub fn ctx(st: &AppState, jar: &CookieJar) -> Result<Ctx, Response> {
         profile,
         colors,
         logos,
+        icons,
         stacks,
     })
 }
