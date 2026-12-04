@@ -1155,7 +1155,7 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
         section.card.stalk {
             div.card-h { h3 { "Qui parle à qui" } span.sub { "les visiteurs entrent par DevHub, le reste ne sort pas du réseau du projet" } }
             div.card-b {
-                div.flow {
+                div.flow data-flow {
                     div.node.edge-in { b { "Internet" } span { "visiteurs" } }
                     span.arrow.pub { "→" }
                     div.node { b { "DevHub" } span { "Caddy · HTTPS" } }
@@ -1166,7 +1166,8 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                             @for r in &v.rows {
                                 @let role = Role::of(&r.p, v.entry_name());
                                 @let public = r.p.first_http().is_some() && (v.entry_name() == Some(r.p.name.as_str()) || r.p.auto_domain || routes.iter().any(|x| x.project == r.p.name));
-                                div class={"node" @if public { " sel" }} {
+                                @let reach: Vec<&str> = wires.iter().filter(|w| w.from == r.p.name).map(|w| w.to.as_str()).collect();
+                                div class={"node" @if public { " sel" }} tabindex="0" data-name=(r.p.name) data-to=(reach.join(" ")) {
                                     b { span class={"dot " (r.s.state)} data-live={(r.p.name) ":dot"} {} (r.p.short_name()) }
                                     span { @if let Some(p) = net_port(&r.p) { ":" (p) " · " } (role.label()) @if public { " · public" } }
                                     @let to = dedup(wires.iter().filter(|w| w.from == r.p.name).map(|w| v.short_of(&w.to)));
