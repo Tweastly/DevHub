@@ -21,6 +21,7 @@ pub mod stack_add;
 pub mod update;
 pub mod volumes;
 pub mod images;
+pub mod network;
 
 use crate::db::{self, Project};
 use crate::docker::Status;
@@ -131,6 +132,8 @@ pub fn icon_c(name: &str, class: &str) -> Markup {
         "folder" => r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
         "file" => r#"<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>"#,
         "image" => r#"<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>"#,
+        "network" => r#"<rect x="9" y="2.5" width="6" height="5" rx="1"/><rect x="2.5" y="16.5" width="6" height="5" rx="1"/><rect x="15.5" y="16.5" width="6" height="5" rx="1"/><path d="M12 7.5V12M5.5 16.5V12h13v4.5"/>"#,
+        "plug" => r#"<path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/>"#,
         "link" => r#"<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>"#,
         "terminal" => r#"<path d="m5 7 5 5-5 5M12 17h7"/>"#,
         "sliders" => r#"<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>"#,
@@ -654,6 +657,8 @@ pub enum Nav<'a> {
     Menu,
     /// How DevHub is reached: domain name or the server's IP, and the move between them.
     Address,
+    /// Réseau: web addresses, open ports, private networks and links of every project.
+    Network,
 }
 
 pub struct Shell<'a> {
@@ -805,6 +810,7 @@ fn sidebar(ctx: &Ctx, nav: Nav) -> Markup {
                 nav.rnav aria-label="Sections" {
                     (item("/", nav == Nav::Overview, "grid", "Vue d'ensemble", html! {}))
                     (item("/projects", matches!(nav, Nav::Projects | Nav::Project(_)), "box", "Projets", html! { span.rend.mono { (ctx.project_count()) } }))
+                    (item("/network", nav == Nav::Network, "network", "Réseau", html! {}))
                     @if ctx.profile.admin {
                         (item("/images", nav == Nav::Images, "layers", "Images", html! {}))
                         (item("/volumes", nav == Nav::Volumes, "disk", "Volumes", html! {}))
@@ -872,6 +878,7 @@ fn bottom_nav(nav: Nav, admin: bool) -> Markup {
         nav.bottom-nav aria-label="Navigation" {
             a class=(on(nav == Nav::Overview)) href="/" { (icon("grid")) "Accueil" }
             a class=(on(matches!(nav, Nav::Projects | Nav::Project(_)))) href="/projects" { (icon("box")) "Projets" }
+            a class=(on(nav == Nav::Network)) href="/network" { (icon("network")) "Réseau" }
             @if admin {
                 a class=(on(nav == Nav::Images)) href="/images" { (icon("layers")) "Images" }
                 a class=(on(nav == Nav::Volumes)) href="/volumes" { (icon("disk")) "Volumes" }
