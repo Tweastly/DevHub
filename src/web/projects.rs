@@ -690,20 +690,33 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
 }
 
 
-/// Import of a docker-compose.yml: the file, then what it will create (one project per
-/// service, linked together), then the creation.
-pub async fn import_page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, Response> {
+/// Import of a docker-compose.yml: the file, then what it will create (one project, a
+/// container per service), then the creation. `?stack=<projet>`: the services go into that
+/// existing project instead.
+pub async fn import_page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    Ok(import_render(&ctx, &ImportForm::default(), &Default::default(), None, None))
+    let into = q.get("stack").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(s) = &into {
+        if db::get_stack(&st.db.lock().unwrap(), s).is_none() {
+            return Err(axum::response::Redirect::to(&crate::with_param("/projects", "err", &format!("projet introuvable : {s}"))).into_response());
+        }
+    }
+    let f = ImportForm { stack: into.clone().unwrap_or_default(), into: into.unwrap_or_default(), ..Default::default() };
+    Ok(import_render(&ctx, &f, &Default::default(), None, None))
 }
 
 #[derive(serde::Deserialize, Default)]
 pub struct ImportForm {
+    /// The new project's name (absent when the services go `into` an existing one).
+    #[serde(default)]
     stack: String,
     yaml: String,
     /// The Git repository the file comes from, for its `build:` (optional).
     #[serde(default)]
     repo: String,
+    /// An existing project of several containers the services go into (empty = a new one).
+    #[serde(default)]
+    into: String,
     go: Option<String>,
     /// "envfile:<path>": the content of an `env_file` of the compose file, pasted on the page.
     #[serde(flatten)]
@@ -713,34 +726,60 @@ pub struct ImportForm {
 pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<ImportForm>) -> Result<Response, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let files: std::collections::BTreeMap<String, String> = f.rest.iter().filter_map(|(k, v)| Some((k.strip_prefix("envfile:")?.to_string(), v.clone()))).collect();
-    let plan = match crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files) {
+    let parsed = if f.into.is_empty() {
+        crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files)
+    } else {
+        crate::compose::parse_into(&f.yaml, &f.into, &f.repo, &files)
+    };
+    let plan = match parsed {
         Ok(p) => p,
         Err(e) => return Ok(import_render(&ctx, &f, &files, None, Some(e)).into_response()),
     };
+    // Names already taken: said before the creation is offered.
+    if let Err(e) = crate::compose::check_names(&st.db.lock().unwrap(), &plan) {
+        return Ok(import_render(&ctx, &f, &files, Some(&plan), Some(e)).into_response());
+    }
     if f.go.is_none() {
         return Ok(import_render(&ctx, &f, &files, Some(&plan), None).into_response());
     }
     match crate::compose::import(&st, &plan, &ctx.profile.actor()).await {
-        Ok(made) => Ok(axum::response::Redirect::to(&crate::with_param("/projects", "ok", &format!("{} projets créés et liés : {}", made.len(), made.join(", ")))).into_response()),
+        Ok(made) => {
+            let msg = if plan.into {
+                format!("{} conteneurs ajoutés à {} ({})", made.len(), plan.stack, made.join(", "))
+            } else {
+                format!("Projet {} créé : {} conteneurs ({})", plan.stack, made.len(), made.join(", "))
+            };
+            Ok(axum::response::Redirect::to(&crate::with_param(&format!("/stacks/{}", plan.stack), "ok", &msg)).into_response())
+        }
         Err(e) => Ok(import_render(&ctx, &f, &files, Some(&plan), Some(e)).into_response()),
     }
 }
 
 fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<String, String>, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
     let (stack, yaml) = (&f.stack, &f.yaml);
+    let into = Some(f.into.as_str()).filter(|i| !i.is_empty());
     let body = html! {
-        div.page-head { div { h1 { "Importer un docker-compose.yml" } p.lead { "Chaque service devient un projet " code { "<pile>-<service>" } ", lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (" code { "db:5432" } ")." } } }
+        div.page-head { div { h1 { "Importer un docker-compose.yml" } p.lead {
+            @if let Some(i) = into {
+                "Dans " b { (i) } " : un conteneur par service, sur le réseau privé du projet. Ses conteneurs déjà là continuent de tourner."
+            } @else {
+                "Le fichier devient un projet, avec un conteneur par service. Ils se joignent par leur nom de service sur le réseau privé du projet, comme avec compose (" code { "db:5432" } ")."
+            }
+        } } }
         @if let Some(e) = &err { div.flash { (alert("err", html! { (e) })) } }
         form.compose-form method="post" action="/projects/import" {
+            input type="hidden" name="into" value=(f.into);
             div.split {
                 div.stack {
                     div.card {
                         div.card-h { div.step-h { span.step-n { "1" } h3 { "Le fichier" } } }
                         div.card-b {
-                            label.field {
-                                span.lbl { "Nom de la pile" }
-                                input.mono-input name="stack" required maxlength="20" pattern="[a-zA-Z0-9-]{1,20}" placeholder="boutique" value=(stack) style="max-width:260px" autocomplete="off";
-                                p.help { "Début du nom des projets : " code { "boutique-web" } ", " code { "boutique-db" } "…" }
+                            @if into.is_none() {
+                                label.field {
+                                    span.lbl { "Nom du projet" }
+                                    input.mono-input name="stack" required maxlength="20" pattern="[a-zA-Z0-9-]{1,20}" placeholder="boutique" value=(stack) style="max-width:260px" autocomplete="off";
+                                    p.help { "Ses conteneurs s'appellent " code { "boutique-web" } ", " code { "boutique-db" } "…" }
+                                }
                             }
                             div.field {
                                 span.lbl { "docker-compose.yml" }
@@ -774,7 +813,13 @@ fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<S
                 }
                 @if let Some(p) = plan {
                     div.card style="position:sticky;top:84px" {
-                        div.card-h { h3 { "À créer" } span.sub { (p.services.len()) " projet" @if p.services.len() > 1 { "s" } } }
+                        div.card-h {
+                            h3 { "À créer" }
+                            span.sub {
+                                @if !p.into { "1 projet · " }
+                                (p.services.len()) " conteneur" @if p.services.len() > 1 { "s" }
+                            }
+                        }
                         div.card-b {
                             ul.compose-plan {
                                 @for s in &p.services {
@@ -800,8 +845,11 @@ fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<S
                             @if !p.warnings.is_empty() {
                                 (alert("warn", html! { b { "Laissé de côté" } ul.compose-warn { @for w in &p.warnings { li { (w) } } } }))
                             }
-                            p.help { "Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet. Si un service ne peut pas être créé, rien n'est gardé." }
-                            button.btn.primary.block name="go" value="1" { "Créer les " (p.services.len()) " projets" }
+                            p.help { "Les conteneurs sont privés et se joignent sur le réseau du projet. Tout se règle ensuite conteneur par conteneur. Si un service ne peut pas être créé, rien n'est gardé." }
+                            button.btn.primary.block name="go" value="1" {
+                                @if p.into { "Ajouter à " (p.stack) }
+                                @else { "Créer le projet " (p.stack) }
+                            }
                         }
                     }
                 }
@@ -810,7 +858,7 @@ fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<S
         script { (PreEscaped(r#"
 (()=>{const f=document.getElementById('compose-file');if(!f||f.dataset.ready)return;f.dataset.ready=1;
 f.addEventListener('change',async()=>{const file=f.files[0];if(!file)return;const t=f.form.querySelector('textarea[name=yaml]');t.value=await file.text();
-const s=f.form.querySelector('input[name=stack]');if(!s.value){const m=file.name.match(/^(.*?)(docker-)?compose/i);if(m&&m[1])s.value=m[1].replace(/[^a-z0-9-]/gi,'-').replace(/-+$/,'').toLowerCase();}});})();
+const s=f.form.querySelector('input[name=stack]');if(s&&!s.value){const m=file.name.match(/^(.*?)(docker-)?compose/i);if(m&&m[1])s.value=m[1].replace(/[^a-z0-9-]/gi,'-').replace(/-+$/,'').toLowerCase();}});})();
 "#)) }
     };
     render(ctx, Shell { title: "Importer un docker-compose.yml", nav: Nav::Projects, crumbs: vec![("Projets".into(), Some("/projects".into())), ("Nouveau projet".into(), Some("/projects/new".into())), ("Importer".into(), None)], actions: html! {} }, body)

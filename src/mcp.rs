@@ -34,7 +34,8 @@ pub async fn handle(State(st): State<AppState>, Path(token): Path<String>, Json(
             "serverInfo": { "name": format!("devhub-{}", p.name), "version": env!("CARGO_PKG_VERSION") },
             "instructions": format!(
                 "Tu travailles dans le conteneur Docker isolé du projet '{}'. Le code est dans /workspace. \
-                 Tu n'as accès qu'à ce conteneur. Utilise project_info pour connaître les ports exposés.", p.name)
+                 Tu n'as accès qu'à ce conteneur. Utilise project_info pour connaître les ports exposés.{}", p.name,
+                p.stack.as_ref().map(|s| format!(" Il fait partie du projet {s}, avec d'autres conteneurs : project_info donne leurs noms sur son réseau.")).unwrap_or_default())
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
@@ -93,6 +94,12 @@ pub fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
+}
+
+/// project_info's line for a container of a project of several containers.
+fn stack_line(stack: &str, short: &str, others: &[String]) -> String {
+    let others = if others.is_empty() { "aucun".to_string() } else { others.join(", ") };
+    format!("dans le projet de plusieurs conteneurs: {stack} (nom sur son réseau: {short} ; autres conteneurs, joignables par ce nom: {others})\n")
 }
 
 pub fn text(s: impl Into<String>, is_error: bool) -> Value {
@@ -172,10 +179,16 @@ pub async fn project_tool(st: &AppState, p: &db::Project, name: &str, a: &Value,
                     })
                     .collect();
                 let env: Vec<&String> = p.env.keys().collect();
+                // A container of a project of several containers: the others, by the name
+                // it reaches them with.
+                let stack = p.stack.as_ref().map(|s| {
+                    let others: Vec<String> = db::stack_members(&st.db.lock().unwrap(), s).iter().filter(|m| m.name != p.name).map(|m| m.short_name().to_string()).collect();
+                    stack_line(s, p.short_name(), &others)
+                });
                 text(
                     format!(
-                        "projet: {}\nimage: {}\ngit: {}\naccès: {}\nports (conteneur -> URL publique):\n  {}\nenv: {:?}\nPense à écouter sur 0.0.0.0 dans le conteneur.{}",
-                        p.name, p.image, p.git_url.clone().unwrap_or_default(),
+                        "projet: {}\n{}image: {}\ngit: {}\naccès: {}\nports (conteneur -> URL publique):\n  {}\nenv: {:?}\nPense à écouter sur 0.0.0.0 dans le conteneur.{}",
+                        p.name, stack.unwrap_or_default(), p.image, p.git_url.clone().unwrap_or_default(),
                         if p.public { "public" } else { "privé (passkey requis)" },
                         ports.join("\n  "), env,
                         if p.template == "minecraft" { "\nServeur Minecraft (image itzg/minecraft-server) : le monde est dans /data, la console via `rcon-cli <commande>`." } else { "" }
@@ -188,4 +201,14 @@ pub async fn project_tool(st: &AppState, p: &db::Project, name: &str, a: &Value,
     }
     .await;
     r.unwrap_or_else(|e| text(format!("erreur: {e:#}"), true))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_member_names_its_project() {
+        let l = super::stack_line("boutique", "api", &["web".into(), "db".into()]);
+        assert_eq!(l, "dans le projet de plusieurs conteneurs: boutique (nom sur son réseau: api ; autres conteneurs, joignables par ce nom: web, db)\n");
+        assert!(super::stack_line("solo", "solo", &[]).contains("autres conteneurs, joignables par ce nom: aucun"));
+    }
 }

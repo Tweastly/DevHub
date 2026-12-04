@@ -489,12 +489,6 @@ pub async fn join_stack(docker: &Docker, p: &Project, stack: &str) -> anyhow::Re
     }
 }
 
-/// Takes a container off its project's network (it leaves the project).
-pub async fn leave_stack(docker: &Docker, project: &str, stack: &str) {
-    let opts = DisconnectNetworkOptions { container: container_name(project), force: true };
-    let _ = docker.disconnect_network(&stack_network(stack), opts).await;
-}
-
 /// Removes a project's network, once the project is gone (its containers leave it first).
 pub async fn remove_stack_network(d: &Docker, stack: &str) {
     let net = stack_network(stack);
