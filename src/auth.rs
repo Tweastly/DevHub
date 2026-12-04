@@ -113,7 +113,7 @@ pub fn current_profile(st: &AppState, jar: &CookieJar) -> Option<db::Profile> {
     jar.get(COOKIE).and_then(|c| db::session_profile(&st.db.lock().unwrap(), c.value()))
 }
 
-fn forbidden(st: &AppState, jar: &CookieJar) -> Response {
+pub fn forbidden(st: &AppState, jar: &CookieJar) -> Response {
     crate::web::Oops::forbidden().response(st, jar)
 }
 

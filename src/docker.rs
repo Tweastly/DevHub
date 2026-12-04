@@ -440,8 +440,15 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         join_stack(docker, p, stack).await?;
     }
     for x in &p.networks {
+        // A shared network deleted meanwhile is made again rather than left behind.
+        let aliases = if lan_name(&x.network).is_some() {
+            let _ = ensure_network(docker, &x.network).await;
+            lan_aliases(p)
+        } else {
+            x.aliases.clone()
+        };
         // A compose network removed since (`docker compose down`): nothing to reach there.
-        if let Err(e) = join_named(docker, &name, &x.network, &x.aliases).await {
+        if let Err(e) = join_named(docker, &name, &x.network, &aliases).await {
             tracing::warn!("{} : réseau {} non rejoint ({e:#})", p.name, x.network);
         }
     }
@@ -511,9 +518,31 @@ pub async fn leave_named(docker: &Docker, container: &str, net: &str) {
     let _ = docker.disconnect_network(net, DisconnectNetworkOptions { container: container.to_string(), force: true }).await;
 }
 
-/// One of the networks this DevHub makes for its projects (`devhub-net-…`, `devhub-stack-…`).
+/// One of the networks this DevHub makes for its projects (`devhub-net-…`, `devhub-stack-…`,
+/// and the shared ones made from the Réseau page, `devhub-lan-…`).
 pub fn is_devhub_network(net: &str) -> bool {
-    net.strip_prefix(prefix()).is_some_and(|r| r.starts_with("-net-") || r.starts_with("-stack-"))
+    net.strip_prefix(prefix()).is_some_and(|r| r.starts_with("-net-") || r.starts_with("-stack-") || r.starts_with("-lan-"))
+}
+
+/// A shared network made from the Réseau page: the projects chosen join it (`Project.networks`)
+/// and reach each other there by their names.
+pub fn lan_network(name: &str) -> String {
+    format!("{}-lan-{name}", prefix())
+}
+
+/// The name given to a shared network ("devhub-lan-backend" → "backend").
+pub fn lan_name(net: &str) -> Option<&str> {
+    net.strip_prefix(prefix())?.strip_prefix("-lan-")
+}
+
+/// The names a project answers to on a shared network: its name, and its short name in its
+/// project. Computed, so a renamed project answers to its new name.
+pub fn lan_aliases(p: &Project) -> Vec<String> {
+    let mut v = vec![p.name.clone()];
+    if p.short_name() != p.name {
+        v.push(p.short_name().to_string());
+    }
+    v
 }
 
 /// Removes a project's network, once the project is gone (its containers leave it first).

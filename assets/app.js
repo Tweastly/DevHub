@@ -941,10 +941,13 @@
       const nodes = $$('.node[data-name]', f);
       const show = n => {
         const me = n.dataset.name, to = (n.dataset.to || '').split(' ').filter(Boolean);
+        // On a shared network together: each reaches the other.
+        const lans = (n.dataset.lan || '').split(' ').filter(Boolean);
+        const peer = x => x !== n && (x.dataset.lan || '').split(' ').some(l => lans.includes(l));
         f.classList.add('tracing');
         nodes.forEach(x => {
           x.classList.toggle('lit', x === n);
-          x.classList.toggle('out', to.includes(x.dataset.name));
+          x.classList.toggle('out', to.includes(x.dataset.name) || peer(x));
           x.classList.toggle('in', (x.dataset.to || '').split(' ').includes(me));
         });
       };
