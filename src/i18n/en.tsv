@@ -2163,3 +2163,48 @@ Confirmer avec un passkey	Confirm with a passkey
 Ajouter un passkey demande une connexion récente.	Adding a passkey needs a recent sign-in.
 Confirmer que c'est moi	Confirm it's me
 reconnecte-toi d'abord : ajouter un passkey demande une connexion de moins de 15 minutes	sign in again first: adding a passkey needs a sign-in less than 15 minutes old
+Choisis un projet : qui peut l'ouvrir depuis Internet, et à quels projets il parle.	Pick a project: who can open it from the Internet, and which projects it talks to.
+Tout le serveur d'un coup d'œil : les visiteurs entrent par DevHub ou par un port direct, et chaque projet reste sur son réseau.	The whole server at a glance: visitors come in through DevHub or a direct port, and each project stays on its own network.
+Un réseau partagé est un réseau local privé commun à plusieurs projets : tous ceux que tu y mets se joignent par leur nom, et restent isolés des autres.	A shared network is a private local network common to several projects: all those you put on it reach each other by name, and stay isolated from the others.
+conteneurs créés en dehors de DevHub	containers created outside DevHub
+des ports ouverts à tous, que DevHub ne règle pas	ports open to all, which DevHub doesn't set
+des ports ouverts à tous, sans connexion à DevHub	ports open to all, without signing in to DevHub
+Page du projet →	Project page →
+qui entre, par où, et à qui ce projet parle	who comes in, which way, and who this project talks to
+Ton serveur	Your server
+Visiteurs	Visitors
+tout Internet	the whole Internet
+la porte d'entrée	the front door
+vérifie qui entre	checks who comes in
+entrée directe	direct entrance
+sans vérification	no check
+port ouvert à tous	port open to all
+ouvert à tous	open to all
+connexion demandée	sign-in required
+invisible d'Internet	hidden from the Internet
+rien n'entre : ni adresse, ni port ouvert	nothing comes in: no address, no open port
+il faut être connecté à DevHub	you must be signed in to DevHub
+liaison : un projet en joint un autre par son nom	link: one project reaches another by its name
+réseau partagé : tous s'y joignent	shared network: all reach each other
+réseau privé : invisible des autres projets	private network: hidden from the other projects
+allumé : ouvert à tous · éteint : il faut être connecté à DevHub	on: open to all · off: you must be signed in to DevHub
+Rien n'est joignable depuis Internet : ni adresse web, ni port ouvert.	Nothing can be reached from the Internet: no web address, no open port.
+Ouvrir un port	Open a port
+Ouvrir le port	Open the port
+une liaison branche ce projet sur le réseau privé d'un autre : il le joint par son nom, sans passer par Internet	a link plugs this project into another one's private network: it reaches it by its name, without going through the Internet
+Ses conteneurs se joignent déjà entre eux par leur nom court.	Its containers already reach each other by their short name.
+Ce projet ne parle à aucun autre : il est seul sur son réseau privé.	This project talks to no other: it is alone on its private network.
+Lier à un projet	Link to a project
+Ajouter à un réseau partagé	Add to a shared network
+Détails Docker	Docker details
+noms, sous-réseaux, adresses IP	names, subnets, IP addresses
+Plus rarement utile :	Needed less often:
+Schéma « Qui parle à qui »	Diagram "Who talks to whom"
+Adresse de DevHub	DevHub's address
+Autres pages du réseau	Other network pages
+Un nom de domaine à toi, qui mène à un site de ce projet.	A domain name of yours, leading to a site of this project.
+Un site web reçoit une adresse HTTPS. Un port TCP ou UDP (jeux) est ouvert à tout Internet, sans connexion à DevHub.	A website gets an HTTPS address. A TCP or UDP port (games) is open to the whole Internet, without signing in to DevHub.
+Le conteneur est recréé, les fichiers sont gardés.	The container is recreated, the files are kept.
+Il le joindra par son nom, sur le réseau privé de l'autre projet. L'autre ne le joint pas en retour.	It will reach it by its name, on the other project's private network. The other one doesn't reach it back.
+Conteneur qui joint	Container that reaches
+chaque cadre est le réseau privé d'un projet	each box is a project's private network
