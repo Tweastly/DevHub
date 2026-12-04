@@ -38,7 +38,7 @@ fn github_card(st: &AppState) -> Markup {
                             button.btn.sm { "Déconnecter" }
                         }
                     }
-                    @if !c.scopes.is_empty() && !c.scopes.contains("read:packages") {
+                    @if !c.can_read_packages() {
                         div style="margin-top:14px" { (alert("warn", html! { "Ce jeton n'a pas la permission " code { "read:packages" } " : les images ghcr.io privées ne pourront pas être téléchargées." })) }
                     }
                 }
