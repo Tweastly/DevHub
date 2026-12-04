@@ -617,7 +617,7 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
 /// service, linked together), then the creation.
 pub async fn import_page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    Ok(import_render(&ctx, &ImportForm::default(), None, None))
+    Ok(import_render(&ctx, &ImportForm::default(), &Default::default(), None, None))
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -628,24 +628,28 @@ pub struct ImportForm {
     #[serde(default)]
     repo: String,
     go: Option<String>,
+    /// "envfile:<path>": the content of an `env_file` of the compose file, pasted on the page.
+    #[serde(flatten)]
+    rest: std::collections::HashMap<String, String>,
 }
 
 pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<ImportForm>) -> Result<Response, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    let plan = match crate::compose::parse(&f.yaml, &f.stack, &f.repo) {
+    let files: std::collections::BTreeMap<String, String> = f.rest.iter().filter_map(|(k, v)| Some((k.strip_prefix("envfile:")?.to_string(), v.clone()))).collect();
+    let plan = match crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files) {
         Ok(p) => p,
-        Err(e) => return Ok(import_render(&ctx, &f, None, Some(e)).into_response()),
+        Err(e) => return Ok(import_render(&ctx, &f, &files, None, Some(e)).into_response()),
     };
     if f.go.is_none() {
-        return Ok(import_render(&ctx, &f, Some(&plan), None).into_response());
+        return Ok(import_render(&ctx, &f, &files, Some(&plan), None).into_response());
     }
     match crate::compose::import(&st, &plan, &ctx.profile.actor()).await {
         Ok(made) => Ok(axum::response::Redirect::to(&crate::with_param("/projects", "ok", &format!("{} projets créés et liés : {}", made.len(), made.join(", ")))).into_response()),
-        Err(e) => Ok(import_render(&ctx, &f, Some(&plan), Some(e)).into_response()),
+        Err(e) => Ok(import_render(&ctx, &f, &files, Some(&plan), Some(e)).into_response()),
     }
 }
 
-fn import_render(ctx: &Ctx, f: &ImportForm, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
+fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<String, String>, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
     let (stack, yaml) = (&f.stack, &f.yaml);
     let body = html! {
         div.page-head { div { h1 { "Importer un docker-compose.yml" } p.lead { "Chaque service devient un projet " code { "<pile>-<service>" } ", lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (" code { "db:5432" } ")." } } }
@@ -665,7 +669,7 @@ fn import_render(ctx: &Ctx, f: &ImportForm, plan: Option<&crate::compose::Plan>,
                                 span.lbl { "docker-compose.yml" }
                                 input #compose-file type="file" accept=".yml,.yaml,text/yaml" style="margin-bottom:10px";
                                 textarea.mono-input name="yaml" required rows="16" spellcheck="false" placeholder="services:\n  web:\n    image: ghcr.io/moi/app:latest\n    ports: [\"3000\"]\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: secret" { (yaml) }
-                                p.help { "Pris en compte : " code { "image" } ", " code { "build" } ", " code { "ports" } ", " code { "environment" } ", " code { "command" } ", les volumes nommés. Un dossier du serveur ne peut pas l'être : il est signalé avant de créer quoi que ce soit." }
+                                p.help { "Pris en compte : " code { "image" } ", " code { "build" } ", " code { "ports" } ", " code { "environment" } ", " code { "env_file" } ", " code { "command" } ", " code { "entrypoint" } ", les volumes nommés. Un dossier du serveur ne peut pas l'être : il est signalé avant de créer quoi que ce soit." }
                             }
                             label.field {
                                 span.lbl { "Dépôt Git " span.dim { "(facultatif)" } }
@@ -673,6 +677,21 @@ fn import_render(ctx: &Ctx, f: &ImportForm, plan: Option<&crate::compose::Plan>,
                                 p.help { "Pour les services avec " code { "build" } " : le dépôt qui contient ce fichier, avec " code { "#branche" } " en option. DevHub le clone et construit l'image sur le serveur, dans un conteneur temporaire. Un dépôt GitHub privé passe par le compte connecté dans Mon profil." }
                             }
                             button.btn { "Analyser le fichier" }
+                        }
+                    }
+                    @if let Some(p) = plan.filter(|p| !p.env_files.is_empty()) {
+                        div.card {
+                            div.card-h { div.step-h { span.step-n { "2" } h3 { "Les fichiers env_file" } } }
+                            div.card-b {
+                                p.help { "DevHub ne lit aucun fichier du serveur : colle ici le contenu de chaque fichier (" code { "CLE=valeur" } ", une par ligne). Les variables de " code { "environment" } " passent par-dessus, comme avec compose." }
+                                @for path in &p.env_files {
+                                    label.field {
+                                        span.lbl.mono { (path) }
+                                        textarea.mono-input name={ "envfile:" (path) } rows="5" spellcheck="false" placeholder="CLE=valeur" { (files.get(path).map(String::as_str).unwrap_or("")) }
+                                    }
+                                }
+                                button.btn { "Analyser à nouveau" }
+                            }
                         }
                     }
                 }
@@ -695,6 +714,8 @@ fn import_render(ctx: &Ctx, f: &ImportForm, plan: Option<&crate::compose::Plan>,
                                             @if s.ports.is_empty() { " · aucun port public" }
                                             @if !s.volumes.is_empty() { " · " (s.volumes.len()) " volume" @if s.volumes.len() > 1 { "s" } }
                                             @if !s.env.is_empty() { " · " (s.env.len()) " variable" @if s.env.len() > 1 { "s" } }
+                                            @for f in &s.env_files { " · " code { (f) } }
+                                            @if !s.entrypoint.is_empty() { " · entrypoint " code { (s.entrypoint.join(" ")) } }
                                         }
                                     }
                                 }
@@ -702,7 +723,7 @@ fn import_render(ctx: &Ctx, f: &ImportForm, plan: Option<&crate::compose::Plan>,
                             @if !p.warnings.is_empty() {
                                 (alert("warn", html! { b { "Laissé de côté" } ul.compose-warn { @for w in &p.warnings { li { (w) } } } }))
                             }
-                            p.help { "Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet." }
+                            p.help { "Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet. Si un service ne peut pas être créé, rien n'est gardé." }
                             button.btn.primary.block name="go" value="1" { "Créer les " (p.services.len()) " projets" }
                         }
                     }

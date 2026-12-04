@@ -23,7 +23,11 @@
  : ajoute-le d'abord dans ses ports	: add it to its ports first
  : argument de construction « 	: build argument “
  : choisis un autre nom de pile	: choose another stack name
+ : colle le contenu de 	 : paste the content of 
  : des arguments de construction utilisent ${…} : DevHub ne les remplace pas	: some build arguments use ${…}: DevHub doesn't replace them
+ : des variables utilisent ${…} : DevHub ne les remplace pas, vérifie-les dans Paramètres → Variables	: some variables use ${…}: DevHub doesn't replace them, check them in Settings → Variables
+ : dossier du serveur « 	 : server folder “
+ : il doit savoir attendre qu'ils répondent (ou être redémarré)	: it must wait for them to answer on its own (or be restarted)
  : image non retéléchargée, version locale gardée : 	: image not downloaded again, local version kept: 
  : le domaine est-il sur ce compte, et le jeton a-t-il Zone › DNS › Modifier sur ce domaine ?	: is the domain on this account, and does the token have Zone › DNS › Edit on this domain?
  : le dépôt qui contient ce fichier, avec 	: the repository holding this file, with 
@@ -38,6 +42,7 @@
  : seul le premier a été corrigé, supprime les autres.	: only the first one was fixed, delete the others.
  : supprime-le dans Cloudflare, puis réessaie.	: delete it in Cloudflare, then try again.
  : « build.	: “build.
+ : « depends_on » ignoré, il démarre en même temps que 	 : “depends_on” ignored, it starts at the same time as 
  = port TCP ou UDP public (jeux). « Page web » utilise 8000, « Minecraft Java » 25565/tcp, « Minecraft Bedrock » 19132/udp par défaut.	 = public TCP or UDP port (games). “Web page” uses 8000, “Minecraft Java” 25565/tcp, “Minecraft Bedrock” 19132/udp by default.
  = site web via sous-domaine HTTPS, 	 = website via HTTPS subdomain, 
  Ajoute le port 	 Add port 
@@ -81,6 +86,7 @@
  bloqué depuis 5 min (réseau ou registre)	 stuck for 5 min (network or registry)
  caractères minimum	 characters minimum
  caractères minimum. Les autres appareils connectés par mot de passe seront déconnectés.	 characters minimum. Other devices signed in by password will be signed out.
+ ci-dessous, sinon ses variables manqueront	 below, otherwise its variables will be missing
  connexions ?	 connections?
  conteneur	 container
  conteneurs sur 	 containers out of 
@@ -127,6 +133,7 @@
  et peut piloter tout le serveur.	 and can control the whole server.
  et ports à part, sans toucher aux projets d'ici. Le code d'installation s'affiche dans les Journaux.	 and separate ports, without touching the projects here. The installation code shows in the Logs.
  existe déjà	 already exists
+ existe déjà : choisis un autre nom de pile	 already exists: choose another stack name
  gardé sur le réseau privé (base de données)	 kept on the private network (database)
  h sur les 24 dernières heures	 h over the last 24 hours
  hors de DevHub.	 outside DevHub.
@@ -148,6 +155,7 @@
  non pris en charge, ignoré	 not supported, ignored
  nouveauté	 new feature
  ou clique pour parcourir	 or click to browse
+ passent par-dessus, comme avec compose.	 take precedence, as with compose.
  pointe ailleurs que 	 points somewhere other than 
  pointe vers ce serveur	 points to this server
  pointe vers ce serveur dans Cloudflare (le serveur le verra d'ici quelques minutes)	 points to this server in Cloudflare (the server will see it within a few minutes)
@@ -167,6 +175,7 @@
  projets sur 	 projects out of 
  recréé.	 recreated.
  redémarré.	 restarted.
+ restera vide) : mets son contenu dans le volume du projet	 will stay empty): put its content in the project's volume
  retiré des épinglés.	 unpinned.
  résultat(s) pour « 	 result(s) for “
  sera ouvert sur Internet pour que les joueurs Bedrock (mobile, console, Windows) se connectent. Pense à l'autoriser dans le pare-feu du VPS : 	 will be opened on the Internet so Bedrock players (mobile, console, Windows) can connect. Remember to allow it in the VPS firewall: 
@@ -207,6 +216,7 @@
  » (un seul nom, sans espace, ex. nginx:latest)	” (a single name, no space, e.g. nginx:latest)
  » (une adresse https://…, avec #branche en option)	” (an https://… address, with an optional #branch)
  » : indique le dépôt Git qui contient ce fichier (champ « Dépôt Git »)	”: give the Git repository holding this file (“Git repository” field)
+ » absent de la section « volumes », créé quand même	” missing from the “volumes” section, created anyway
  » ajouté. Tu peux maintenant te connecter depuis cet appareil.	” added. You can now sign in from this device.
  » ajoutée au catalogue	” added to the catalog
  » enregistrée.	” saved.
@@ -215,12 +225,15 @@
  » est réservé, choisis un autre nom	” is reserved, choose another name
  » hors du dossier	” outside the folder
  » hors du dépôt	” outside the repository
+ » illisible, ignoré	” unreadable, ignored
  » invalide	” invalid
  » n'est pas un nom de domaine valide (exemple : dev.mondomaine.fr)	” isn't a valid domain name (example: dev.mydomain.com)
  » n'existe pas, a été renommé ou supprimé, ou ton profil ne peut pas le voir.	” doesn't exist, was renamed or deleted, or your profile can't see it.
  » non pris en charge, ignoré	” not supported, ignored
  » pour confirmer la suppression.	” to confirm the deletion.
+ » sans valeur dans 	” has no value in 
  » sans valeur, ignoré	” without a value, ignored
+ » sans valeur, ignorée	” has no value, ignored
  » supprimé.	” deleted.
  » · choisis le dossier	” · choose the folder
  » · installée 	” · installed 
@@ -251,6 +264,7 @@
 , depuis 	, since 
 , et 	, and 
 , et plugins 	, and plugins 
+, ignorée	, ignored
 , le total réservé (	, the total reserved (
 , les volumes nommés. Un dossier du serveur ne peut pas l'être : il est signalé avant de créer quoi que ce soit.	, named volumes. A folder of the server can't be: it is listed before anything is created.
 , lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (	, linked to the file's other services: they reach each other by their service name, as with compose (
@@ -262,11 +276,13 @@
 , ses certificats dans 	, its certificates in 
 , sur 	, on 
 , téléchargement en cours	, downloading
+, une par ligne). Les variables de 	, one per line). The variables of 
 . Aucun projet ne l'utilise ; elle sera retéléchargée si un projet en a besoin.	. No project uses it; it will be downloaded again if a project needs it.
 . Chacun a son réseau, ses limites et son propre 	. Each has its own network, limits and its own 
 . Chaque action est notée dans le journal, et tu peux révoquer l'accès à tout moment.	. Every action is recorded in the log, and you can revoke access at any time.
 . DevHub trouve la zone du domaine et crée (ou corrige) les deux enregistrements, en « DNS only ». Le jeton ne sert qu'à ça : il n'est gardé nulle part. 	. DevHub finds the domain's zone and creates (or fixes) both records, as “DNS only”. The token is used only for that: it isn't kept anywhere. 
 . Il peut passer dans des volumes Docker : sa base et ses certificats sont copiés, ses réglages repris, et le dossier ne sert plus. En cas d'échec, l'installation actuelle est remise en route.	. It can move into Docker volumes: its database and certificates are copied, its settings kept, and the folder isn't used anymore. If it fails, the current installation is started again.
+. Import annulé, projets supprimés : 	. Import cancelled, projects removed: 
 . La console exécute des commandes bash.	. The console runs bash commands.
 . Le mot de passe se change dans Paramètres → Variables, avant la première utilisation (la base le garde ensuite).	. The password is changed in Settings → Variables, before first use (the database keeps it afterwards).
 . Les assistants IA n'ont aucun accès à cette page.	. AI assistants have no access to this page.
@@ -347,6 +363,7 @@ Ajouter une image	Add an image
 Ajouté le 	Added on 
 Allocation de la RAM	RAM allocation
 Analyser le fichier	Analyze the file
+Analyser à nouveau	Analyze again
 Annuler	Cancel
 Annuler la sélection	Clear the selection
 Aperçu	Overview
@@ -448,7 +465,7 @@ Chaque assistant devra être réautorisé avec ton passkey.	Each assistant will 
 Chaque ligne s'exécute dans 	Each line runs in 
 Chaque nouvelle version est installée une vingtaine de secondes après sa publication.	Each new version is installed about twenty seconds after it's published.
 Chaque projet crée le sien à sa création.	Each project creates its own when it's created.
-Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet.	Each project is private and linked to all the others of the stack. Everything is then set project by project.
+Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet. Si un service ne peut pas être créé, rien n'est gardé.	Each project is private and linked to all the others of the stack. Everything is then set project by project. If a service can't be created, nothing is kept.
 Chaque projet reçoit ces limites, sauf si tu en choisis d'autres pour lui. Modifiable ensuite dans Ressources.	Each project gets these limits, unless you choose others for it. Can be changed later in Resources.
 Chaque projet reçoit son certificat à sa première visite (quelques secondes d'attente).	Each project gets its certificate on its first visit (a few seconds' wait).
 Chaque push sur 	Each push to 
@@ -567,6 +584,7 @@ DevHub lit son propre dépôt	DevHub reads its own repository
 DevHub n'a pas de mot de passe : on entre uniquement avec un passkey. Garde-en au moins deux, sur deux appareils différents.	DevHub has no password: you sign in only with a passkey. Keep at least two, on two different devices.
 DevHub n'a pas de nom de domaine : il répond sur l'adresse IP du serveur, et chaque projet web sur son propre port.	DevHub has no domain name: it answers on the server's IP address, and each web project on its own port.
 DevHub n'a pas de nom de domaine : la connexion se fait par mot de passe (les passkeys exigent un domaine). Choisis-en un long, gardé dans un gestionnaire de mots de passe.	DevHub has no domain name: you sign in with a password (passkeys need a domain). Choose a long one, kept in a password manager.
+DevHub ne lit aucun fichier du serveur : colle ici le contenu de chaque fichier (	DevHub reads no file of the server: paste the content of each file here (
 DevHub ne pourra plus télécharger tes images privées ni cloner tes dépôts privés. Les projets déjà créés continuent de tourner.	DevHub won't be able to download your private images or clone your private repositories anymore. Projects already created keep running.
 DevHub ne tourne pas dans Docker	DevHub doesn't run in Docker
 DevHub ne tourne pas dans un conteneur Docker ici (pas de 	DevHub doesn't run in a Docker container here (no 
@@ -792,6 +810,7 @@ Les dernières lignes du journal :	The log's last lines:
 Les deux mots de passe ne sont pas identiques.	The two passwords don't match.
 Les données des projets : 	Projects' data: 
 Les dossiers gardés	Kept folders
+Les fichiers env_file	The env_file files
 Les fichiers se lisent dans le conteneur : démarre le projet pour y accéder.	Files are read inside the container: start the project to reach them.
 Les images Docker de départ des projets. Celles de « Mes images » apparaissent à la création d'un projet, avec leurs ports et leur mode de lancement.	The Docker images projects start from. Those in “My images” are offered when creating a project, with their ports and start mode.
 Let's Encrypt limite les essais (trop d'échecs ou de certificats récents) : réessaie plus tard. 	Let's Encrypt limits attempts (too many failures or recent certificates): try again later. 
