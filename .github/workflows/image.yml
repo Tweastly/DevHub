@@ -33,6 +33,8 @@ jobs:
     steps:
       - name: Checkout
         run: |
+          # The workspace belongs to the runner's user, not to the container's root.
+          git config --global --add safe.directory "$PWD"
           git init -q .
           git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
