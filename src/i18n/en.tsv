@@ -539,6 +539,7 @@ Enregistrer les limites	Save the limits
 >aucune	none
 un shell dans le conteneur (bash, sinon sh)	a shell in the container (bash, else sh)
 Changer de projet ou reprendre	Change project or take over
+Changer de conteneur	Switch container
 Rattacher à un projet	Attach to a project
 pour le gérer depuis DevHub	to manage it from DevHub
 Comment DevHub le prend en main	How DevHub takes charge of it
@@ -754,8 +755,12 @@ Conteneur :	Container:
 Conteneur créé hors de la liste des projets de DevHub	Container created outside DevHub's project list
 Conteneur d'entrée	Entry container
 Conteneur d'entrée enregistré.	Entry container saved.
+Conteneur précédent ou suivant	Previous or next container
+Conteneur précédent :	Previous container:
+Conteneur suivant :	Next container:
 Conteneurs	Containers
 Conteneurs du projet après ajout :	Project containers after adding:
+Conteneurs du projet	Project containers
 Contenu du fichier	File content
 Continuer	Continue
 Copier	Copy
@@ -1302,6 +1307,7 @@ Retirer le port	Remove the port
 Retirer le port 	Remove port 
 Retour	Back
 Retour aux projets	Back to projects
+Retour au projet	Back to project
 Revenir au passkey	Back to passkeys
 Revérifier	Check again
 Rien encore.	Nothing yet.
@@ -1430,6 +1436,7 @@ Tout ce qui tourne dans ce projet, son terminal et son URL MCP pourront créer, 
 Tout démarrer	Start all
 Tout le conteneur	The whole container
 Tout le journal →	Whole log →
+Tout le projet	Whole project
 Tout redémarrer	Restart all
 Tout redémarrer 	Restart all 
 Tout révoquer	Revoke all

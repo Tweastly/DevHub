@@ -99,28 +99,38 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
     let ro = if tab == Tab::Files { !shell } else { !manage };
     let started = x.d.started_at.filter(|_| running);
     let mcp_url = format!("{}/mcp/{}", ctx.st.cfg.origin, x.p.mcp_token);
-    // A container of a project of several containers: its project comes first.
-    let stack = ctx.stack_of(&x.p).map(|s| s.name.clone());
-    let head = html! {
-        div.phero-wrap {
-            @if let Some(s) = &stack { a.back href={"/stacks/" (s)} { "← " (s) } }
-            @else { a.back href="/projects" { "← Tous les projets" } }
-            section.phero {
+    // A container of a project of several containers: its title is « projet / conteneur ▾ »
+    // (switcher), its header is neutral, with its role's icon instead of an avatar. A project
+    // of one container keeps the project's look (avatar, tinted header, « Projet »).
+    let stack = ctx.stack_of(&x.p).cloned();
+    let role = stack.as_ref().map(|s| super::stack::Role::of(&x.p, super::stack::members_of(ctx, s).1.as_deref()));
+    let sub = &here[base.len()..];
+    let hero = html! {
+            section class={"phero" @if stack.is_none() { " proj" }} {
                 div.phero-top {
-                    (ctx.avatar(n, "phero-av", x.p.is_game().then_some("cube")))
+                    @if let Some(r) = role {
+                        span.cic.xl.phero-av title=(r.label()) { (icon(super::stack::container_icon(ctx, &x.p, r))) }
+                    } @else {
+                        (ctx.avatar(n, "phero-av", x.p.is_game().then_some("cube")))
+                    }
                     div.phero-t {
+                        @if let Some(r) = role {
+                            span.kind { (icon_c(super::stack::container_icon(ctx, &x.p, r), "sm")) "Conteneur · " (r.label()) }
+                        } @else {
+                            span.kind.proj { (icon_c("box", "sm")) "Projet" }
+                        }
                         div.phero-name {
-                            h1 { (n) }
+                            h1 { @if stack.is_some() { (x.p.short_name()) } @else { (n) } }
                             (state_pill(ctx, n, &x.s.state))
                             @if x.p.first_http().is_some() {
                                 @if x.p.public { span.pill.public { (icon_c("globe", "sm")) "Public" } } @else { span.pill.private { (icon_c("lock", "sm")) "Privé" } }
                                 @if x.p.docker_access { span.pill.docker title="Ce projet a accès à Docker du serveur" { (icon_c("alert", "sm")) "Docker du serveur" } }
                             }
                             @if ro { span.tag { "lecture seule" } }
-                            @if let Some(s) = &stack { a.tag.accent href={"/stacks/" (s)} { "dans le projet " b { (s) } } }
                         }
                         @if !x.p.description.is_empty() { p.phero-desc { (x.p.description) } }
                         div.phero-meta {
+                            @if stack.is_some() && x.p.short_name() != n.as_str() { span { (n) } span { "·" } }
                             @if let Some(u) = main_url(ctx, x) { a.link href=(u) target="_blank" rel="noopener" { (u.split("://").nth(1).unwrap_or(&u)) " ↗" } span { "·" } }
                             span { (x.p.image) }
                             @if let Some(t) = started { span { "· démarré " (ago(t)) } }
@@ -167,11 +177,20 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
                     @if manage { a class=(on(Tab::Settings)) href={(base) "/settings"} aria-current=[(tab == Tab::Settings).then_some("page")] { "Paramètres" } }
                 }
             }
+    };
+    let head = html! {
+        div.phero-wrap {
+            @if let Some(s) = &stack {
+                (super::stack::container_switcher(ctx, s, &x.p, sub))
+            } @else {
+                a.back href="/projects" { "← Tous les projets" }
+            }
+            (hero)
         }
     };
     let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into()))];
     if let Some(s) = &stack {
-        crumbs.push((s.clone(), Some(format!("/stacks/{s}"))));
+        crumbs.push((s.name.clone(), Some(format!("/stacks/{}", s.name))));
     }
     crumbs.push((n.clone(), Some(base.clone())));
     if let Some(t) = title_crumb {
