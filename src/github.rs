@@ -25,6 +25,16 @@ pub struct Cred {
     pub scopes: String,
 }
 
+impl Cred {
+    /// Whether ghcr.io will let this token pull private images. Fine-grained tokens report
+    /// no scopes (nothing to check); for classic ones `write:packages` includes
+    /// `read:packages`, and GitHub then lists only `write:packages`.
+    pub fn can_read_packages(&self) -> bool {
+        self.scopes.trim().is_empty()
+            || self.scopes.split(',').map(str::trim).any(|s| s == "read:packages" || s == "write:packages")
+    }
+}
+
 static CRED: RwLock<Option<Cred>> = RwLock::new(None);
 
 pub fn cred() -> Option<Cred> {
@@ -265,4 +275,24 @@ pub async fn repo_list() -> Vec<serde_json::Value> {
         _ => vec![],
     };
     list.into_iter().map(|r| serde_json::json!({ "name": r.full_name, "url": r.clone_url, "private": r.private })).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cred;
+
+    fn cred(scopes: &str) -> Cred {
+        Cred { login: "octocat".into(), token: "t".into(), scopes: scopes.into() }
+    }
+
+    #[test]
+    fn packages_read_access() {
+        assert!(cred("repo, read:packages").can_read_packages());
+        // write:packages includes read:packages; GitHub lists only the former.
+        assert!(cred("admin:org, delete:packages, repo, workflow, write:packages").can_read_packages());
+        // Fine-grained token: no scopes reported, no warning.
+        assert!(cred("").can_read_packages());
+        assert!(!cred("repo, workflow").can_read_packages());
+        assert!(!cred("repo, delete:packages").can_read_packages());
+    }
 }
