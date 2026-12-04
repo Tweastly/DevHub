@@ -91,7 +91,9 @@ pub fn private_project(project: &str, login_url: &str, origin: &str, footer: &st
 
 
 /// OAuth consent: an AI assistant (Claude, ChatGPT…) sent the person here to approve the MCP connection.
-pub fn oauth_consent(client: &str, p: &db::Profile, enabled: bool, fields: &[(&str, String)], footer: &str) -> Markup {
+/// `dest`: the host the approval is sent to (the client's redirect address), `known`: one of
+/// the assistants' own (Claude, ChatGPT, an app on this computer).
+pub fn oauth_consent(client: &str, dest: &str, known: bool, p: &db::Profile, enabled: bool, fields: &[(&str, String)], footer: &str) -> Markup {
     shell(&format!("Autoriser {client} · DevHub"), "", footer, false, html! {
         @if !enabled {
             h1 { "L'accès des assistants IA est coupé" }
@@ -108,9 +110,17 @@ pub fn oauth_consent(client: &str, p: &db::Profile, enabled: bool, fields: &[(&s
                 @if !p.admin && !p.all_projects { ", sur " (p.projects.len()) " projet" @if p.projects.len() > 1 { "s" } }
                 ". Chaque action est notée dans le journal, et tu peux révoquer l'accès à tout moment."
             }
+            // The name is the client's own choice: where the access goes is what can be trusted.
+            p.sub.oauth-dest {
+                "L'accès sera envoyé à " b.mono style="color:var(--text)" { (dest) } "."
+                @if !known {
+                    br;
+                    span style="color:var(--warn)" { "Cette adresse n'est pas celle d'un assistant connu. Autorise seulement si tu viens de connecter cet outil toi-même." }
+                }
+            }
             form method="post" action="/oauth/authorize" {
                 @for (k, v) in fields { input type="hidden" name=(k) value=(v); }
-                button.btn.primary name="decision" value="allow" autofocus { "Autoriser" }
+                button.btn.primary name="decision" value="allow" autofocus[known] { "Autoriser" }
                 button.btn name="decision" value="deny" { "Refuser" }
             }
         }

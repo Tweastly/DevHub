@@ -297,6 +297,12 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     if c.execute("ALTER TABLE sessions ADD COLUMN parent TEXT", []).is_ok() {
         c.execute("DELETE FROM sessions", [])?;
     }
+    // Such a session only opens its own domain (`host`), never the dashboard: a code that
+    // reached the wrong server gives nothing more than that domain. Those opened before
+    // had no host: they go, and the domain asks DevHub again.
+    if c.execute("ALTER TABLE sessions ADD COLUMN host TEXT", []).is_ok() {
+        c.execute("DELETE FROM sessions WHERE parent IS NOT NULL", [])?;
+    }
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS metrics(ts INTEGER NOT NULL, scope TEXT NOT NULL, cpu REAL NOT NULL, mem INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS metrics_scope_ts ON metrics(scope, ts);
@@ -475,16 +481,23 @@ pub fn delete_invite(c: &Connection, token: &str) {
     let _ = c.execute("DELETE FROM invites WHERE token=?1", [token]);
 }
 
-/// Profile behind a session. Sessions opened before profiles existed (no passkey recorded) are the owner's.
+/// Profile behind a dashboard session (never one opened for a project's own domain).
 pub fn session_profile(c: &Connection, token: &str) -> Option<Profile> {
+    session_profile_on(c, token, None)
+}
+
+/// Profile behind a session on `host`: the dashboard's sessions (shared with the project
+/// subdomains), and on a project's own domain the session opened for that domain only.
+pub fn session_profile_on(c: &Connection, token: &str, host: Option<&str>) -> Option<Profile> {
     // A session belongs to the passkey that opened it, or for a password sign-in to its
     // profile. A deleted passkey (or neither) means no session, never the owner by default.
     let pid: i64 = c
         .query_row(
             "SELECT COALESCE(p.profile_id, s.profile_id) FROM sessions s LEFT JOIN passkeys p ON p.id = s.passkey_id
              WHERE s.token=?1 AND s.expires > ?2 AND (p.id IS NOT NULL OR (s.passkey_id IS NULL AND s.profile_id IS NOT NULL))
+               AND (s.host IS NULL OR s.host = ?3)
                AND (s.parent IS NULL OR EXISTS (SELECT 1 FROM sessions o WHERE o.token = s.parent AND o.expires > ?2))",
-            params![token, now()],
+            params![token, now(), host],
             |r| r.get(0),
         )
         .ok()?;
@@ -992,13 +1005,14 @@ pub fn create_session(c: &Connection, token: &str, ttl: i64, passkey_id: Option<
     create_session_from(c, token, ttl, passkey_id, profile_id, None)
 }
 
-/// A session that ends with `parent` (see the `parent` column).
-pub fn create_session_from(c: &Connection, token: &str, ttl: i64, passkey_id: Option<i64>, profile_id: Option<i64>, parent: Option<&str>) -> anyhow::Result<()> {
+/// A session of a project's own domain `host`: it ends with `parent` (see the `parent`
+/// column) and opens nothing but that domain.
+pub fn create_session_from(c: &Connection, token: &str, ttl: i64, passkey_id: Option<i64>, profile_id: Option<i64>, parent: Option<(&str, &str)>) -> anyhow::Result<()> {
     c.execute("DELETE FROM sessions WHERE expires < ?1", [now()])?;
     c.execute("DELETE FROM sessions WHERE parent IS NOT NULL AND parent NOT IN (SELECT token FROM sessions)", [])?;
     c.execute(
-        "INSERT INTO sessions(token, expires, passkey_id, profile_id, parent) VALUES (?1,?2,?3,?4,?5)",
-        params![token, now() + ttl, passkey_id, profile_id, parent],
+        "INSERT INTO sessions(token, expires, passkey_id, profile_id, parent, host) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![token, now() + ttl, passkey_id, profile_id, parent.map(|p| p.0), parent.map(|p| p.1)],
     )?;
     Ok(())
 }
@@ -1032,7 +1046,7 @@ pub fn drop_password_sessions(c: &Connection, profile_id: i64, keep: &str) -> an
 /// The passkey (id, name) that opened this session, if known.
 pub fn session_passkey(c: &Connection, token: &str) -> Option<(i64, String)> {
     c.query_row(
-        "SELECT p.id, p.name FROM sessions s JOIN passkeys p ON p.id = s.passkey_id WHERE s.token=?1",
+        "SELECT p.id, p.name FROM sessions s JOIN passkeys p ON p.id = s.passkey_id WHERE s.token=?1 AND s.host IS NULL",
         [token],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -1041,7 +1055,7 @@ pub fn session_passkey(c: &Connection, token: &str) -> Option<(i64, String)> {
 
 pub fn session_valid(c: &Connection, token: &str) -> bool {
     c.query_row(
-        "SELECT 1 FROM sessions WHERE token=?1 AND expires > ?2",
+        "SELECT 1 FROM sessions WHERE token=?1 AND expires > ?2 AND host IS NULL",
         params![token, now()],
         |_| Ok(()),
     )
@@ -1279,6 +1293,16 @@ pub fn add_oauth_client(c: &Connection, id: &str, name: &str, redirect_uris: &[S
         params![id, name, serde_json::to_string(redirect_uris)?, now()],
     )?;
     Ok(())
+}
+
+/// Clients registered within a day that nobody authorized yet.
+pub fn pending_oauth_clients(c: &Connection) -> i64 {
+    c.query_row(
+        "SELECT COUNT(*) FROM oauth_clients WHERE created_at >= ?1 AND id NOT IN (SELECT client_id FROM oauth_tokens)",
+        [now() - 86400],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
 }
 
 pub fn oauth_client(c: &Connection, id: &str) -> Option<OAuthClient> {
@@ -1650,5 +1674,27 @@ mod icon_tests {
         assert_eq!(peak, Some((900.0, 4000)));
         let (_, cpu_peak) = metrics_series(&c, "", 0, 3600, 2);
         assert_eq!(cpu_peak, Some((30.0, 1060)));
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn a_project_domain_session_opens_only_that_domain() {
+        let c = open(":memory:").unwrap();
+        create_session(&c, "dash", 3600, None, Some(OWNER)).unwrap();
+        create_session_from(&c, "app", 3600, None, Some(OWNER), Some(("dash", "app.example.com"))).unwrap();
+        // The dashboard's session: the dashboard, its subdomains and the project's domains.
+        assert!(session_profile(&c, "dash").is_some() && session_valid(&c, "dash"));
+        assert!(session_profile_on(&c, "dash", Some("app.example.com")).is_some());
+        // The project domain's session: that domain only, never the dashboard.
+        assert!(session_profile_on(&c, "app", Some("app.example.com")).is_some());
+        assert!(session_profile_on(&c, "app", Some("other.example.net")).is_none());
+        assert!(session_profile(&c, "app").is_none() && !session_valid(&c, "app"));
+        // Signing out of DevHub closes it too.
+        delete_session(&c, "dash");
+        assert!(session_profile_on(&c, "app", Some("app.example.com")).is_none());
     }
 }

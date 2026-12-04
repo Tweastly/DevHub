@@ -161,6 +161,74 @@ pub async fn run(st: &AppState, project: &str, spec: &BuildSpec, tag: &str, prog
     res
 }
 
+/// The clone helper's script: the repository is an argument, never part of the script, and
+/// comes after `--` (an address starting with "-" can't become an option of git).
+const CLONE_SCRIPT: &str = r#"set -e
+[ -n "$(ls -A /workspace)" ] && exit 0
+git ${DEVHUB_GIT_AUTH:+-c "http.extraHeader=$DEVHUB_GIT_AUTH"} clone --quiet -- "$1" /workspace
+if [ -n "$2" ]; then chown -R "$2" /workspace; fi"#;
+
+pub fn clone_cmd(url: &str, owner: &str) -> Vec<String> {
+    ["sh", "-c", CLONE_SCRIPT, "devhub-clone", url, owner].iter().map(|s| s.to_string()).collect()
+}
+
+/// Clones `url` into the project's empty /workspace volume, from a short-lived container of
+/// `docker:cli` (git inside). The GitHub account's token goes to that container only: the
+/// project's own image, whatever it runs, never sees it. The files then belong to the user
+/// the project's container runs as.
+pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> anyhow::Result<()> {
+    let d = &st.docker;
+    if d.inspect_image(BUILDER_IMAGE).await.is_err() {
+        crate::docker::pull_with(d, BUILDER_IMAGE, |_| {}).await?;
+    }
+    let owner = match crate::docker::exec(d, &p.name, "echo \"$(id -u):$(id -g)\"", Some("/"), std::time::Duration::from_secs(10)).await {
+        Ok(r) if r.exit_code == 0 => r.output.trim().to_string(),
+        _ => String::new(),
+    };
+    let owner = if owner.split(':').all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit())) { owner } else { String::new() };
+    let name = format!("{}-clone.{}", crate::docker::prefix(), p.name);
+    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let env: Vec<String> = crate::github::git_auth(url).map(|a| format!("DEVHUB_GIT_AUTH={a}")).into_iter().collect();
+    let mount = bollard::models::Mount {
+        target: Some("/workspace".into()),
+        source: Some(p.main_volume()),
+        typ: Some(bollard::models::MountTypeEnum::VOLUME),
+        ..Default::default()
+    };
+    let cfg = Config {
+        image: Some(BUILDER_IMAGE.to_string()),
+        entrypoint: Some(Vec::new()),
+        cmd: Some(clone_cmd(url, &owner)),
+        env: Some(env),
+        labels: Some(std::collections::HashMap::from([("devhub.role".to_string(), "clone".to_string())])),
+        host_config: Some(HostConfig { mounts: Some(vec![mount]), ..Default::default() }),
+        ..Default::default()
+    };
+    d.create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), cfg).await.context("conteneur de clonage")?;
+    let res = async {
+        d.start_container::<String>(&name, None).await?;
+        let code = match tokio::time::timeout(std::time::Duration::from_secs(600), d.wait_container(&name, Some(WaitContainerOptions { condition: "not-running" })).next()).await {
+            Ok(Some(Ok(r))) => r.status_code,
+            Ok(Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. }))) => code,
+            Ok(Some(Err(e))) => return Err(e.into()),
+            Ok(None) => -1,
+            Err(_) => anyhow::bail!("git clone : plus de 10 minutes, arrêté"),
+        };
+        if code != 0 {
+            let mut out = String::new();
+            let mut logs = d.logs::<String>(&name, Some(LogsOptions { stdout: true, stderr: true, tail: "15".into(), ..Default::default() }));
+            while let Some(Ok(chunk)) = logs.next().await {
+                out.push_str(&chunk.to_string());
+            }
+            anyhow::bail!("git clone: {}", out.trim());
+        }
+        Ok(())
+    }
+    .await;
+    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    res
+}
+
 async fn follow(st: &AppState, name: &str, progress: &impl Fn(String)) -> anyhow::Result<()> {
     let d = &st.docker;
     d.start_container::<String>(name, None).await?;
@@ -230,6 +298,14 @@ mod tests {
         assert_eq!(&cmd[4..10], ["https://example.com/a.git", "main", "api", "Dockerfile.prod", "devhub-build/shop-api:latest", ""]);
         assert_eq!(&cmd[10..], ["--build-arg", "NODE_ENV=production; rm -rf /"]);
         assert_eq!(crate::web::images::reference(&tag("shop-api")).unwrap(), "devhub-build/shop-api:latest");
+    }
+
+    #[test]
+    fn the_clone_takes_the_address_as_an_argument() {
+        let cmd = clone_cmd("--upload-pack=touch /tmp/x", "1000:1000");
+        assert_eq!(&cmd[..2], ["sh", "-c"]);
+        assert!(cmd[2].contains("clone --quiet -- \"$1\" /workspace") && !cmd[2].contains("upload-pack"));
+        assert_eq!(&cmd[3..], ["devhub-clone", "--upload-pack=touch /tmp/x", "1000:1000"]);
     }
 
     #[test]

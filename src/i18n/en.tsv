@@ -2152,3 +2152,7 @@ Des réglages réseau nommés (par exemple « Site public » ou « Interne seule
 Appliquer à un projet…	Apply to a project…
 Aucune configuration pour l'instant.	No configuration yet.
 Des réglages réseau nommés, à appliquer ensuite à un projet en un clic. Un nom déjà pris remplace la configuration de ce nom.	Named network settings, to apply to a project in one click later. A name already taken replaces the configuration of that name.
+L'accès sera envoyé à 	Access will be sent to 
+Cette adresse n'est pas celle d'un assistant connu. Autorise seulement si tu viens de connecter cet outil toi-même.	This address is not a known assistant's. Only allow it if you just connected this tool yourself.
+Domaine non relié	Domain not connected
+</b> ne mène pas à ce serveur : DevHub n'y envoie pas de connexion. Fais pointer son DNS vers ce serveur (enregistrement A, sans proxy), puis recharge la page.	</b> doesn't lead to this server: DevHub sends no sign-in there. Point its DNS at this server (an A record, without a proxy), then reload the page.
