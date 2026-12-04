@@ -279,7 +279,7 @@ const sync=(a,b)=>{
   for(const {name,value} of [...b.attributes])if(!keep(name)&&a.getAttribute(name)!==value)a.setAttribute(name,value);
   if(a.nodeName==='PRE'){
     if(a.textContent!==b.textContent){
-      const end=a.scrollTop>0&&a.scrollHeight-a.scrollTop-a.clientHeight<8,top=a.scrollTop;
+      const end=a.scrollHeight-a.scrollTop-a.clientHeight<8,top=a.scrollTop;
       a.textContent=b.textContent;a.scrollTop=end?a.scrollHeight:top;}
     return;}
   const ac=[...a.childNodes],bc=[...b.childNodes];
@@ -298,7 +298,13 @@ const tick=async()=>{
         if(shown!==null){const b=nu.querySelector('.upd-bar > i');if(b)b.style.width=shown.toFixed(2)+'%';
           const pc=nu.querySelector('.upd-pct');if(pc)pc.textContent=Math.floor(shown)+' %';}
         const e0=$('upd-eta'),e1=nu.querySelector('#upd-eta');if(e0&&e1)e1.textContent=e0.textContent;
-        sync(cur,nu);learn();paint();
+        // If a part appeared above it, the log may have been swapped: it stays as it was.
+        const lg=cur.querySelector('details.upd-log'),open=lg?.open,pre=lg?.querySelector('pre'),top=pre?.scrollTop,
+          end=pre&&pre.scrollHeight-pre.scrollTop-pre.clientHeight<8;
+        sync(cur,nu);
+        const ng=cur.querySelector('details.upd-log');
+        if(lg&&ng&&ng!==lg){ng.open=open;const np=ng.querySelector('pre');if(np)np.scrollTop=end?np.scrollHeight:top;}
+        learn();paint();
       }}
     else restarting();
   }catch{restarting();}
