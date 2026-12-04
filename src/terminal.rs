@@ -33,7 +33,36 @@ pub async fn ws(
     }
     db::audit(&st.db.lock().unwrap(), &who.actor(), "terminal.open", &name);
     upgrade.on_upgrade(move |socket| async move {
-        if let Err(e) = session(st, name, socket).await {
+        if let Err(e) = session(st, docker::container_name(&name), Some("/workspace"), socket).await {
+            tracing::warn!("terminal: {e:#}");
+        }
+    })
+}
+
+/// Same, in one of the server's containers created outside DevHub (administrators, or the
+/// project it is followed in), in its own working folder.
+pub async fn ws_container(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let Some(who) = auth::current_profile(&st, &jar) else { return StatusCode::FORBIDDEN.into_response() };
+    let project = db::followed_in(&st.db.lock().unwrap(), &name);
+    if !crate::followed::allowed(&who, project.as_deref(), auth::Need::Shell) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) != Some(st.cfg.origin.as_str()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
+    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name).await.filter(|o| o.controllable()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    db::audit(&st.db.lock().unwrap(), &who.actor(), "terminal.open", &o.name);
+    upgrade.on_upgrade(move |socket| async move {
+        if let Err(e) = session(st, o.id, None, socket).await {
             tracing::warn!("terminal: {e:#}");
         }
     })
@@ -45,15 +74,16 @@ struct Resize {
     rows: u16,
 }
 
-async fn session(st: AppState, name: String, mut socket: WebSocket) -> anyhow::Result<()> {
+/// `container`: its name or id; `workdir`: None = its own.
+async fn session(st: AppState, container: String, workdir: Option<&str>, mut socket: WebSocket) -> anyhow::Result<()> {
     let d = &st.docker;
     let exec = d
         .create_exec(
-            &docker::container_name(&name),
+            &container,
             CreateExecOptions {
                 cmd: Some(vec!["sh", "-c", "command -v bash >/dev/null && exec bash -l || exec sh -l"]),
                 env: Some(vec!["TERM=xterm-256color"]),
-                working_dir: Some("/workspace"),
+                working_dir: workdir,
                 attach_stdin: Some(true),
                 attach_stdout: Some(true),
                 attach_stderr: Some(true),

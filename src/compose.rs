@@ -861,6 +861,8 @@ services:
             entrypoint: vec![],
             build: None,
             stack: None,
+            networks: vec![],
+            taken_from: None,
         }
     }
 
