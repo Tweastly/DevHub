@@ -464,37 +464,22 @@ fn position(i: usize, total: usize) -> String {
 
 /// Title of a container's page, in a project of several: « projet / conteneur ▾ ». The project's
 /// name leads back to it; the container's opens the list of the project's containers (icon,
-/// role, live state); the arrows go to the previous and next one. `sub` is the section shown
-/// (« /logs »…): every link keeps it.
+/// role, live state). `sub` is the section shown (« /logs »…): every link keeps it.
 pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str) -> Markup {
     switcher(ctx, s, Some(current), sub)
 }
 
-/// The same selector on the project's own page: « projet / Tout le projet ▾ », the next arrow
-/// going to its first container.
+/// The same selector on the project's own page: « projet / Tout le projet ▾ ».
 pub fn project_switcher(ctx: &Ctx, s: &db::Stack, sub: &str) -> Markup {
     switcher(ctx, s, None, sub)
 }
 
-/// « projet / … ▾ » with the arrows: `current` is the container shown, none on the project's
-/// page. « Tout le projet » comes before the first container, so the arrows go through all.
+/// « projet / … ▾ »: `current` is the container shown, none on the project's page.
 fn switcher(ctx: &Ctx, s: &db::Stack, current: Option<&Project>, sub: &str) -> Markup {
     let (members, entry) = members_of(ctx, s);
     let n = &s.name;
     let role_of = |p: &Project| Role::of(p, entry.as_deref());
     let at = current.and_then(|c| members.iter().position(|p| p.name == c.name));
-    // None: the project's page; Some(None): the project's page as a step.
-    let prev: Option<Option<&Project>> = match (current, at) {
-        (None, _) => None,
-        (Some(_), Some(0)) => Some(None),
-        (Some(_), Some(i)) => members.get(i - 1).map(Some),
-        (Some(_), None) => None,
-    };
-    let next = match (current, at) {
-        (None, _) => members.first(),
-        (Some(_), Some(i)) => members.get(i + 1),
-        (Some(_), None) => None,
-    };
     html! {
         div.csw {
             a.csw-proj href={"/stacks/" (n) (sub)} title=[current.map(|_| "Retour au projet")] {
@@ -533,20 +518,6 @@ fn switcher(ctx: &Ctx, s: &db::Stack, current: Option<&Project>, sub: &str) -> M
                 }
             }
             @if let Some(i) = at { span.csw-pos { (position(i + 1, members.len())) } }
-            nav.csw-step aria-label="Conteneur précédent ou suivant" {
-                @match prev {
-                    Some(Some(p)) => {
-                        a.prev href={"/projects/" (p.name) (sub)} title={"Conteneur précédent : " (p.short_label())} { (icon_c("chevron-left", "sm")) span { (p.short_label()) } }
-                    }
-                    Some(None) => {
-                        a.prev href={"/stacks/" (n) (sub)} title="Retour au projet" { (icon_c("chevron-left", "sm")) span { "Tout le projet" } }
-                    }
-                    None => {}
-                }
-                @if let Some(p) = next {
-                    a.next href={"/projects/" (p.name) (sub)} title={"Conteneur suivant : " (p.short_label())} { span { (p.short_label()) } (icon_c("chevron-right", "sm")) }
-                }
-            }
         }
     }
 }

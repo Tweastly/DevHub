@@ -1418,16 +1418,10 @@ button.upd-set:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cmenu .pmi.up { padding-left: 12px; }
 .cmenu-sep { height: 1px; background: var(--line); margin: 4px 2px; flex: none; }
 .csw-pos { font: 12.5px var(--mono); color: var(--text-2); }
-.csw-step { margin-left: auto; display: flex; gap: 6px; }
-.csw-step a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border-2); background: var(--card); color: var(--text-body); font-size: 13px; }
-.csw-step a:hover { color: var(--text); background: var(--card-2); }
 @media (max-width: 900px) {
   .cic.xl { width: 48px; height: 48px; }
   .csw .csw-pick.pmore { position: static; }
   .csw .pmenu.cmenu { top: 50px; left: 0; right: 0; width: auto; max-width: none; }
-  .csw-step { margin-left: 0; width: 100%; }
-  .csw-step a { flex: 1; }
-  .csw-step a.next { justify-content: flex-end; }
 }
 .upd-slot { display: contents; }
 /* Rail: the profile row opens the settings above it; the rail stays unfolded meanwhile. */
