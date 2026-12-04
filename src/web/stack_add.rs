@@ -181,6 +181,15 @@ fn form(ctx: &Ctx, s: &db::Stack, members: &[db::Project], q: &[(String, String)
     let mem_new = v.memory_mb.parse::<i64>().unwrap_or(def_mb);
     let cpu_new = v.cpus.replace(',', ".").parse::<f64>().unwrap_or(def_cpu);
     let over = s.memory_mb.is_some_and(|c| mem_now + mem_new > c) || s.cpus.is_some_and(|c| cpu_now + cpu_new > c + 1e-9);
+    // Over the ceiling: the ceilings just high enough, or why the server can't give them.
+    let raise = stacks::raised((s.memory_mb, s.cpus), (mem_now + mem_new, cpu_now + cpu_new), (h.mem_total_mb, h.ncpu));
+    let (need_mem, need_cpus) = raise.clone().unwrap_or((s.memory_mb, s.cpus));
+    let mem_up = need_mem != s.memory_mb;
+    let cpu_up = need_cpus != s.cpus;
+    // What the server itself lacks, when even a higher ceiling can't make room.
+    let host = (h.mem_total_mb, h.ncpu);
+    let short_mem = stacks::raised((s.memory_mb, None), (mem_now + mem_new, 0.0), host).is_err();
+    let short_cpus = stacks::raised((None, s.cpus), (0, cpu_now + cpu_new), host).is_err();
     let entry_web = members.iter().any(|m| m.first_http().is_some());
     let back = if from_container { format!("/projects/{n}") } else { format!("/stacks/{n}") };
     let body = html! {
@@ -338,17 +347,37 @@ fn form(ctx: &Ctx, s: &db::Stack, members: &[db::Project], q: &[(String, String)
                             }
                         }
                         div.card-f.row {
-                            button.btn.primary { (icon("plus")) "Ajouter et démarrer" }
+                            button.btn.primary data-add hidden[over] { (icon("plus")) "Ajouter et démarrer" }
+                            button.btn.primary data-raise name="raise" value="1" hidden[!over] disabled[raise.is_err()] { (icon("arrow-up")) "Relever le plafond et ajouter" }
                             a.btn.ghost href=(back) { "Annuler" }
                         }
                     }
                     div #sadd-total data-mem=(mem_now) data-cpus=(cpu_now) data-def-mem=(def_mb) data-def-cpus=(def_cpu)
-                        data-cap-mem=[s.memory_mb] data-cap-cpus=[s.cpus] data-fit-mem=[fit.0] data-fit-cpus=[fit.1] {
+                        data-cap-mem=[s.memory_mb] data-cap-cpus=[s.cpus] data-fit-mem=[fit.0] data-fit-cpus=[fit.1]
+                        data-host-mem=[(h.mem_total_mb > 0).then_some(h.mem_total_mb)] data-host-cpus=[(h.ncpu > 0).then_some(h.ncpu)] {
                         (alert(if over { "warn" } else { "info" }, html! {
                             "Mémoire du projet après ajout : " b.mono { span data-v="total-mem" { (mem_now + mem_new) } @if let Some(c) = s.memory_mb { " / " (c) } " Mo" }
                             @if s.memory_mb.is_some() { " (plafond)" }
                             ", processeur " b.mono { span data-v="total-cpus" { (format!("{}", ((cpu_now + cpu_new) * 10.0).round() / 10.0)) } @if let Some(c) = s.cpus { " / " (c) } " vCPU" }
                             ". " "Conteneurs du projet après ajout : " (members.len() + 1) "."
+                            div.sadd-raise data-when="over" hidden[!over] {
+                                p data-when="room" hidden[raise.is_err()] {
+                                    "C'est plus que le plafond du projet. " b { "Relever le plafond et ajouter" } " le passe à "
+                                    b.mono {
+                                        span data-need="mem" hidden[!mem_up] { span data-v="need-mem" { (need_mem.unwrap_or_default()) } " Mo de RAM" }
+                                        span data-need="and" hidden[!(mem_up && cpu_up)] { " et " }
+                                        span data-need="cpus" hidden[!cpu_up] { span data-v="need-cpus" { (need_cpus.unwrap_or_default()) } " vCPU" }
+                                    }
+                                    ", juste ce qu'il faut. Ou baisse la limite du conteneur."
+                                }
+                                p data-when="no-room" hidden[raise.is_ok()] {
+                                    "Le serveur n'a que "
+                                    span data-short="mem" hidden[!short_mem] { (h.mem_total_mb) " Mo de RAM" }
+                                    span data-short="and" hidden[!(short_mem && short_cpus)] { " et " }
+                                    span data-short="cpus" hidden[!short_cpus] { (h.ncpu) " vCPU" }
+                                    " : même en relevant le plafond, ce ne serait pas assez. Baisse la limite du conteneur."
+                                }
+                            }
                         }))
                     }
                 }
@@ -398,7 +427,7 @@ pub async fn add(State(st): State<AppState>, jar: CookieJar, Path(name): Path<St
     let who = auth::require_admin(&st, &jar)?;
     let from = form.iter().any(|(k, v)| k == "from_container" && v == "1");
     let back = |e: String| {
-        let kept = form.iter().filter(|(k, _)| k != "from_container");
+        let kept = form.iter().filter(|(k, _)| k != "from_container" && k != "raise");
         let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(kept).append_pair("err", &e).finish();
         let page = if from { format!("/projects/{name}/add-container") } else { format!("/stacks/{name}/add") };
         Redirect::to(&format!("{page}?{qs}"))
@@ -407,14 +436,39 @@ pub async fn add(State(st): State<AppState>, jar: CookieJar, Path(name): Path<St
         Ok(nc) => nc,
         Err(e) => return Ok(back(e)),
     };
+    // « Relever le plafond et ajouter »: the project's ceilings raised just enough first, put
+    // back if the container can't be added. A project made by `grow` has no ceiling yet.
+    let mut raised = None;
+    if !from && form.iter().any(|(k, v)| k == "raise" && v == "1") {
+        match stacks::raise_caps(&st, &name, "", nc.memory_mb, nc.cpus, &who.actor()) {
+            Ok(r) => raised = r,
+            Err(e) => return Ok(back(e)),
+        }
+    }
     let res = if from { stacks::grow(&st, &name, &nc, &who.actor()).await } else { stacks::add_container(&st, &name, &nc, &who.actor()).await };
     match res {
         Ok((p, warnings)) => {
-            let ok = with_param(&format!("/stacks/{name}"), "ok", &format!("{} ajouté à {name} : son image se prépare, il démarre ensuite.", p.short_name()));
+            let mut msg = format!("{} ajouté à {name} : son image se prépare, il démarre ensuite.", p.short_name());
+            if let Some((_, after)) = raised {
+                msg.push_str(&format!(" Plafond du projet relevé à {}.", caps_text(after)));
+            }
+            let ok = with_param(&format!("/stacks/{name}"), "ok", &msg);
             Ok(Redirect::to(&if warnings.is_empty() { ok } else { with_param(&ok, "err", &warnings.join(" · ")) }))
         }
-        Err(e) => Ok(back(e)),
+        Err(e) => {
+            if let Some((before, _)) = raised {
+                let _ = stacks::set_caps(&st, &name, before.0, before.1, &who.actor());
+            }
+            Ok(back(e))
+        }
     }
+}
+
+/// « 448 Mo de RAM, 2 vCPU »: a project's ceilings, those it has.
+fn caps_text(caps: stacks::Caps) -> String {
+    let mem = caps.0.map(|m| format!("{m} Mo de RAM"));
+    let cpus = caps.1.map(|c| format!("{c} vCPU"));
+    mem.into_iter().chain(cpus).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
