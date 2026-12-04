@@ -397,6 +397,8 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
                 "[ -x /workspace/start.sh ] && (cd /workspace && ./start.sh > /tmp/start.log 2>&1 &); exec sleep infinity".into(),
             ]
         }) },
+        // A service imported with its compose `entrypoint` ([""] clears the image's, as in compose).
+        entrypoint: (p.is_service() && p.template == "custom" && !p.entrypoint.is_empty()).then(|| p.entrypoint.clone()),
         working_dir: (!p.is_service()).then(|| "/workspace".into()),
         // Services read their console on stdin: DevHub sends commands by attaching to it
         // (Minecraft Java uses RCON instead).

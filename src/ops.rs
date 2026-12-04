@@ -29,6 +29,9 @@ pub fn spawn_build(st: &AppState, p: db::Project) {
                 st.builds.lock().unwrap().remove(&p.name);
                 db::audit(&c, "system", "project.ready", &p.name);
             }
+            Err(e) if e.is::<Gone>() => {
+                st.builds.lock().unwrap().remove(&p.name);
+            }
             Err(e) => {
                 let msg = format!("{e:#}");
                 st.builds.lock().unwrap().insert(p.name.clone(), Build { step: String::new(), error: Some(msg.clone()) });
@@ -37,6 +40,18 @@ pub fn spawn_build(st: &AppState, p: db::Project) {
         }
     });
 }
+
+/// A build stopped because its project was deleted meanwhile.
+#[derive(Debug)]
+struct Gone;
+
+impl std::fmt::Display for Gone {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("projet supprimé pendant sa construction")
+    }
+}
+
+impl std::error::Error for Gone {}
 
 /// What to show for a project without a container: "absent" while it builds,
 /// "failed" when the build failed, "missing" when nothing is going on (e.g. DevHub restarted mid-build).
@@ -76,6 +91,7 @@ pub struct NewProject {
     /// its command, and the other projects of the same import (linked before they exist).
     pub alias: Option<String>,
     pub command: Vec<String>,
+    pub entrypoint: Vec<String>,
     pub batch: Vec<String>,
     /// Variables to start with (a docker-compose.yml's `environment`), over the defaults.
     pub env: BTreeMap<String, String>,
@@ -455,6 +471,7 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         links,
         alias: np.alias.clone(),
         command: np.command.clone(),
+        entrypoint: np.entrypoint.clone(),
     };
     {
         let c = st.db.lock().unwrap();
@@ -480,6 +497,11 @@ async fn build(st: &AppState, p: &db::Project) -> anyhow::Result<()> {
         set_step(st, &p.name, format!("Téléchargement de {}", p.image));
         let (st2, name, image) = (st.clone(), p.name.clone(), p.image.clone());
         docker::pull_with(&st.docker, &p.image, move |prog| set_step(&st2, &name, format!("Téléchargement de {image} · {prog}"))).await?;
+    }
+    // Deleted while its image downloaded (an import cancelled after another service failed):
+    // no container for a project that no longer exists.
+    if db::get_project(&st.db.lock().unwrap(), &p.name)?.is_none() {
+        return Err(Gone.into());
     }
     set_step(st, &p.name, "Création du conteneur".into());
     docker::create(&st.docker, p, &st.limits()).await?;

@@ -342,6 +342,7 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     links: a["links"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
                     alias: None,
                     command: Vec::new(),
+                    entrypoint: Vec::new(),
                     batch: Vec::new(),
                     env: Default::default(),
                 };

@@ -1203,7 +1203,7 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
             if !FIRST_TEMPLATES.iter().any(|t| t.0 == template) {
                 Err("modèle inconnu".into())
             } else {
-                let np = ops::NewProject { name, template, image: None, git_url: None, ports: Vec::new(), service: false, volumes: String::new(), web_port: None, links: Vec::new(), alias: None, command: Vec::new(), batch: Vec::new(), env: Default::default() };
+                let np = ops::NewProject { name, template, image: None, git_url: None, ports: Vec::new(), service: false, volumes: String::new(), web_port: None, links: Vec::new(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default() };
                 ops::create(&st, np, &who.actor()).await.map(|p| format!("/setup?step=done&project={}", p.name))
             }
         }
