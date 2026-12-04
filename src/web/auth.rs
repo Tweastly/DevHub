@@ -46,7 +46,8 @@ const AUTH_CSS: &str = r#"
 
 /// `password`: sign-in by password (no domain name, or chosen). `passkeys`: a domain name,
 /// where passkeys work too (then a backup under the password).
-pub fn login(needs_setup: bool, password: bool, passkeys: bool, next: Option<&str>, footer: &str) -> Markup {
+/// `confirm`: signed in, but for long, before an action that wants a recent sign-in.
+pub fn login(needs_setup: bool, password: bool, passkeys: bool, next: Option<&str>, footer: &str, confirm: bool) -> Markup {
     // Always rendered on the dashboard's own host: relative assets are fine.
     let next_js = serde_json::to_string(&next.unwrap_or("/")).unwrap().replace("</", "<\\/");
     shell("Connexion · DevHub", "", footer, false, html! {
@@ -56,6 +57,19 @@ pub fn login(needs_setup: bool, password: bool, passkeys: bool, next: Option<&st
             label.field { span.lbl { "Code d'installation" } input #setup.mono-input autocomplete="off" placeholder="XXXX-XXXX"; }
             label.field { span.lbl { "Nom de l'appareil" } input #pkname value="Mon appareil"; }
             button.btn.primary onclick="register(pkname.value, setup.value).then(()=>location.href=NEXT)" { (icon("key")) "Créer mon passkey" }
+        } @else if confirm {
+            h1 { "Confirme que c'est toi" }
+            p.sub { "Cette action demande une connexion récente. " @if password { "Entre ton mot de passe pour continuer." } @else { "Utilise ton passkey pour continuer." } }
+            @if password {
+                form #pwform {
+                    label.field { span.lbl { "Mot de passe" } input #pw type="password" autocomplete="current-password" required autofocus; }
+                    button.btn.primary { (icon("key")) "Confirmer" }
+                }
+                @if passkeys { button.btn type="button" style="margin-top:10px" onclick="login()" { (icon("key")) "Confirmer avec un passkey" } }
+            } @else {
+                button.btn.primary onclick="login()" autofocus { (icon("key")) "Confirmer avec un passkey" }
+            }
+            a.link style="display:inline-block;margin-top:14px" href=(next.unwrap_or("/")) { "Annuler" }
         } @else if password {
             h1 { "Se connecter à DevHub" }
             p.sub { "Entre ton mot de passe pour continuer." }

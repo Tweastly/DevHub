@@ -2157,3 +2157,12 @@ Cette adresse n'est pas celle d'un assistant connu. Autorise seulement si tu vie
 Domaine non relié	Domain not connected
 </b> ne mène pas à ce serveur : DevHub n'y envoie pas de connexion. Fais pointer son DNS vers ce serveur (enregistrement A, sans proxy), puis recharge la page.	</b> doesn't lead to this server: DevHub sends no sign-in there. Point its DNS at this server (an A record, without a proxy), then reload the page.
 Elles marchent seulement quand l'accès des assistants est activé, et n'agissent pas dans un projet qui a accès à Docker du serveur. 	They only work while the assistants' access is on, and do nothing in a project that has the server's Docker. 
+Mes assistants IA	My AI assistants
+Aucun assistant autorisé avec ce profil.	No assistant allowed with this profile.
+autorisée 	allowed 
+Confirme que c'est toi	Confirm it's you
+Cette action demande une connexion récente. 	This action needs a recent sign-in. 
+Confirmer avec un passkey	Confirm with a passkey
+Ajouter un passkey demande une connexion récente.	Adding a passkey needs a recent sign-in.
+Confirmer que c'est moi	Confirm it's me
+reconnecte-toi d'abord : ajouter un passkey demande une connexion de moins de 15 minutes	sign in again first: adding a passkey needs a sign-in less than 15 minutes old

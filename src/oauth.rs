@@ -272,12 +272,22 @@ pub fn bearer_profile(st: &AppState, headers: &HeaderMap) -> Option<(db::Profile
 }
 
 /// Revokes one authorized connection (POST /ia/connections/{id}/revoke, id "all" = every one).
+/// An administrator revokes any (page "Assistants IA"), another profile only its own ("Mon profil").
 pub async fn revoke(State(st): State<AppState>, jar: CookieJar, axum::extract::Path(id): axum::extract::Path<String>) -> Result<Redirect, Response> {
-    let who = auth::require_admin(&st, &jar)?;
+    let Some(who) = auth::current_profile(&st, &jar) else { return Err(Redirect::to("/login").into_response()) };
+    let back = Redirect::to(if who.admin { "/ia" } else { "/security" });
+    // "all", or a connection's number: anything else revokes nothing.
+    let one = match id.as_str() {
+        "all" => None,
+        n => match n.parse::<i64>() {
+            Ok(n) => Some(n),
+            Err(_) => return Ok(back),
+        },
+    };
     let c = st.db.lock().unwrap();
-    db::revoke_oauth(&c, id.parse().ok());
+    db::revoke_oauth(&c, one, (!who.admin).then_some(who.id));
     db::audit(&c, &who.actor(), "claude.revoke", if id == "all" { "toutes les connexions" } else { &id });
-    Ok(Redirect::to("/ia"))
+    Ok(back)
 }
 
 #[cfg(test)]

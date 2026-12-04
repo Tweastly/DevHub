@@ -808,12 +808,16 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
 
 pub async fn admin_action(State(st): State<AppState>, jar: CookieJar, Path(action): Path<String>) -> Result<Redirect, Response> {
     let who = auth::require_admin(&st, &jar)?;
-    let c = st.db.lock().unwrap();
     let on = match action.as_str() {
         "enable" => true,
         "disable" => false,
         _ => return Err((StatusCode::BAD_REQUEST, "action inconnue").into_response()),
     };
+    // Turning the assistants on hands them the panel: a recent sign-in first. Off, never.
+    if on && !auth::recent(&st, &jar) {
+        return Ok(Redirect::to(&auth::confirm_url(&st, "/ia")));
+    }
+    let c = st.db.lock().unwrap();
     db::set_setting(&c, ENABLED, on.then_some("1")).map_err(|e| crate::AppError(e).into_response())?;
     db::audit(&c, &who.actor(), &format!("claude.{action}"), "");
     Ok(Redirect::to("/ia"))

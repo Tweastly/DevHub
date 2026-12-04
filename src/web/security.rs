@@ -99,6 +99,27 @@ fn password_card(st: &AppState, me: &db::Profile) -> Markup {
     }
 }
 
+/// A profile other than an administrator: the AI assistants it authorized, each one
+/// revoked from here (administrators see them all on the "Assistants IA" page).
+fn assistants_card(st: &AppState, me: &db::Profile) -> Markup {
+    let mine: Vec<db::OAuthConnection> = db::oauth_connections(&st.db.lock().unwrap()).into_iter().filter(|k| k.profile_id == me.id).collect();
+    html! {
+        div.card #assistants style="margin-bottom:24px" {
+            div.card-h { h3 { "Mes assistants IA" } span.sub { (mine.len()) } }
+            @if mine.is_empty() { div.card-b.muted { "Aucun assistant autorisé avec ce profil." } }
+            @for k in &mine {
+                div.list-row {
+                    div.t {
+                        b { (k.client) }
+                        div.muted style="font-size:12.5px" { "autorisée " (ago(k.created_at)) " · " @if let Some(t) = k.last_used { "utilisée " (ago(t)) } @else { "pas encore utilisée" } }
+                    }
+                    form.inline method="post" action={"/ia/connections/" (k.id) "/revoke"} data-confirm={"Révoquer " (k.client) " ?"} data-confirm-body="Cette connexion s'arrête tout de suite. Les autres continuent ; celle-ci pourra être réautorisée." data-tone="neutral" data-confirm-ok="Révoquer" { button.btn.sm { "Révoquer" } }
+                }
+            }
+        }
+    }
+}
+
 /// Administrators, with a domain name: passkey or password at sign-in. Each way needs what
 /// it signs in with first (`auth::login_mode_set`).
 fn login_mode_card(password_mode: bool, has_password: bool) -> Markup {
@@ -138,6 +159,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         (keys, logins)
     };
     let me = ctx.passkey.as_ref().map(|p| p.0);
+    let fresh = crate::auth::recent(&st, &jar);
     let password_mode = crate::auth::password_mode(&st);
     let has_password = db::password_updated(&st.db.lock().unwrap(), ctx.profile.id).is_some();
     // Signing in by password, with one set: the last passkey may go too.
@@ -152,6 +174,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         div style="margin-bottom:24px" { (super::profiles::avatar_card(&ctx.profile, "/security")) }
         @if ctx.profile.admin { div style="margin-bottom:24px" { (github_card(&st)) } }
         @if ctx.profile.admin && !st.cfg.ip_mode { (login_mode_card(password_mode, has_password)) }
+        @if !ctx.profile.admin { (assistants_card(&st, &ctx.profile)) }
         div.split {
             @if st.cfg.ip_mode { (password_card(&st, &ctx.profile)) } @else {
             div.stack {
@@ -179,9 +202,14 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 }
                 div.card-f {
                     span.lbl style="display:block;font-weight:650;font-size:13px;margin-bottom:8px" { "Ajouter un passkey" }
-                    div.row style="flex-wrap:nowrap" {
-                        input #pkname value="Nouvel appareil" aria-label="Nom de l'appareil" style="flex:1";
-                        button.btn.primary type="button" onclick="register(document.getElementById('pkname').value).then(r=>location.href='/security?added='+encodeURIComponent(r.name||''))" { (icon("key")) "Ajouter" }
+                    @if fresh {
+                        div.row style="flex-wrap:nowrap" {
+                            input #pkname value="Nouvel appareil" aria-label="Nom de l'appareil" style="flex:1";
+                            button.btn.primary type="button" onclick="register(document.getElementById('pkname').value).then(r=>location.href='/security?added='+encodeURIComponent(r.name||''))" { (icon("key")) "Ajouter" }
+                        }
+                    } @else {
+                        p.help style="margin:0 0 10px" { "Ajouter un passkey demande une connexion récente." }
+                        a.btn href=(crate::auth::confirm_url(&st, "/security")) { (icon("key")) "Confirmer que c'est moi" }
                     }
                     p #msg.err-text {}
                 }

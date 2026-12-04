@@ -303,6 +303,26 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     if c.execute("ALTER TABLE sessions ADD COLUMN host TEXT", []).is_ok() {
         c.execute("DELETE FROM sessions WHERE parent IS NOT NULL", [])?;
     }
+    // When the session was opened: the riskiest actions want a recent sign-in (`auth::recent`).
+    let _ = c.execute("ALTER TABLE sessions ADD COLUMN created INTEGER", []);
+    // Sessions are kept by the sha256 of their cookie (`session_key`): a copy of the base
+    // opens nothing. Those kept before are hashed in place, once.
+    if setting(&c, "sessions_hashed").is_none() {
+        let rows: Vec<(String, Option<String>)> = {
+            let mut q = c.prepare("SELECT token, parent FROM sessions")?;
+            let r = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(Result::ok).collect();
+            r
+        };
+        let tx = c.unchecked_transaction()?;
+        for (token, parent) in rows {
+            tx.execute(
+                "UPDATE sessions SET token=?1, parent=?2 WHERE token=?3",
+                params![session_key(&token), parent.as_deref().map(session_key), token],
+            )?;
+        }
+        tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('sessions_hashed', '1')", [])?;
+        tx.commit()?;
+    }
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS metrics(ts INTEGER NOT NULL, scope TEXT NOT NULL, cpu REAL NOT NULL, mem INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS metrics_scope_ts ON metrics(scope, ts);
@@ -482,6 +502,11 @@ pub fn delete_invite(c: &Connection, token: &str) {
 }
 
 /// Profile behind a dashboard session (never one opened for a project's own domain).
+/// What the base keeps of a session cookie: its sha256, never the cookie itself.
+fn session_key(token: &str) -> String {
+    sha256_hex(token)
+}
+
 pub fn session_profile(c: &Connection, token: &str) -> Option<Profile> {
     session_profile_on(c, token, None)
 }
@@ -497,7 +522,7 @@ pub fn session_profile_on(c: &Connection, token: &str, host: Option<&str>) -> Op
              WHERE s.token=?1 AND s.expires > ?2 AND (p.id IS NOT NULL OR (s.passkey_id IS NULL AND s.profile_id IS NOT NULL))
                AND (s.host IS NULL OR s.host = ?3)
                AND (s.parent IS NULL OR EXISTS (SELECT 1 FROM sessions o WHERE o.token = s.parent AND o.expires > ?2))",
-            params![token, now(), host],
+            params![session_key(token), now(), host],
             |r| r.get(0),
         )
         .ok()?;
@@ -1011,8 +1036,8 @@ pub fn create_session_from(c: &Connection, token: &str, ttl: i64, passkey_id: Op
     c.execute("DELETE FROM sessions WHERE expires < ?1", [now()])?;
     c.execute("DELETE FROM sessions WHERE parent IS NOT NULL AND parent NOT IN (SELECT token FROM sessions)", [])?;
     c.execute(
-        "INSERT INTO sessions(token, expires, passkey_id, profile_id, parent, host) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![token, now() + ttl, passkey_id, profile_id, parent.map(|p| p.0), parent.map(|p| p.1)],
+        "INSERT INTO sessions(token, expires, passkey_id, profile_id, parent, host, created) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![session_key(token), now() + ttl, passkey_id, profile_id, parent.map(|p| session_key(p.0)), parent.map(|p| p.1), now()],
     )?;
     Ok(())
 }
@@ -1039,7 +1064,7 @@ pub fn password_updated(c: &Connection, profile_id: i64) -> Option<i64> {
 
 /// A new password signs out the profile's other password sessions.
 pub fn drop_password_sessions(c: &Connection, profile_id: i64, keep: &str) -> anyhow::Result<()> {
-    c.execute("DELETE FROM sessions WHERE passkey_id IS NULL AND profile_id=?1 AND token != ?2", params![profile_id, keep])?;
+    c.execute("DELETE FROM sessions WHERE passkey_id IS NULL AND profile_id=?1 AND token != ?2", params![profile_id, session_key(keep)])?;
     Ok(())
 }
 
@@ -1047,7 +1072,7 @@ pub fn drop_password_sessions(c: &Connection, profile_id: i64, keep: &str) -> an
 pub fn session_passkey(c: &Connection, token: &str) -> Option<(i64, String)> {
     c.query_row(
         "SELECT p.id, p.name FROM sessions s JOIN passkeys p ON p.id = s.passkey_id WHERE s.token=?1 AND s.host IS NULL",
-        [token],
+        [session_key(token)],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .ok()
@@ -1056,14 +1081,25 @@ pub fn session_passkey(c: &Connection, token: &str) -> Option<(i64, String)> {
 pub fn session_valid(c: &Connection, token: &str) -> bool {
     c.query_row(
         "SELECT 1 FROM sessions WHERE token=?1 AND expires > ?2 AND host IS NULL",
-        params![token, now()],
+        params![session_key(token), now()],
         |_| Ok(()),
     )
     .is_ok()
 }
 
+/// When the dashboard session was opened (None: before DevHub noted it, or no such session).
+pub fn session_created(c: &Connection, token: &str) -> Option<i64> {
+    c.query_row(
+        "SELECT created FROM sessions WHERE token=?1 AND expires > ?2 AND host IS NULL",
+        params![session_key(token), now()],
+        |r| r.get(0),
+    )
+    .ok()
+    .flatten()
+}
+
 pub fn delete_session(c: &Connection, token: &str) {
-    let _ = c.execute("DELETE FROM sessions WHERE token=?1 OR parent=?1", [token]);
+    let _ = c.execute("DELETE FROM sessions WHERE token=?1 OR parent=?1", [session_key(token)]);
 }
 
 pub fn setting(c: &Connection, key: &str) -> Option<String> {
@@ -1397,29 +1433,30 @@ pub struct OAuthConnection {
     pub id: i64,
     pub client: String,
     pub profile: String,
+    pub profile_id: i64,
     pub created_at: i64,
     pub last_used: Option<i64>,
 }
 
 pub fn oauth_connections(c: &Connection) -> Vec<OAuthConnection> {
     let Ok(mut s) = c.prepare(
-        "SELECT t.id, COALESCE(c.name, '?'), COALESCE(p.name, '?'), t.created_at, t.last_used
+        "SELECT t.id, COALESCE(c.name, '?'), COALESCE(p.name, '?'), t.created_at, t.last_used, t.profile_id
          FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.id = t.client_id LEFT JOIN profiles p ON p.id = t.profile_id
          WHERE t.refresh_expires > ?1 ORDER BY COALESCE(t.last_used, t.created_at) DESC",
     ) else {
         return Vec::new();
     };
-    s.query_map([now()], |r| Ok(OAuthConnection { id: r.get(0)?, client: r.get(1)?, profile: r.get(2)?, created_at: r.get(3)?, last_used: r.get(4)? }))
+    s.query_map([now()], |r| Ok(OAuthConnection { id: r.get(0)?, client: r.get(1)?, profile: r.get(2)?, profile_id: r.get(5)?, created_at: r.get(3)?, last_used: r.get(4)? }))
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
 }
 
-/// Revokes one connection, or every one (None).
-pub fn revoke_oauth(c: &Connection, id: Option<i64>) {
-    let _ = match id {
-        Some(id) => c.execute("DELETE FROM oauth_tokens WHERE id=?1", [id]),
-        None => c.execute("DELETE FROM oauth_tokens", []),
-    };
+/// Revokes one connection, or every one (None); with `profile`, only that profile's.
+pub fn revoke_oauth(c: &Connection, id: Option<i64>, profile: Option<i64>) {
+    let _ = c.execute(
+        "DELETE FROM oauth_tokens WHERE (?1 IS NULL OR id=?1) AND (?2 IS NULL OR profile_id=?2)",
+        params![id, profile],
+    );
 }
 
 /// Profile picture: (bytes, content type).
@@ -1688,6 +1725,8 @@ mod session_tests {
         create_session_from(&c, "app", 3600, None, Some(OWNER), Some(("dash", "app.example.com"))).unwrap();
         // The dashboard's session: the dashboard, its subdomains and the project's domains.
         assert!(session_profile(&c, "dash").is_some() && session_valid(&c, "dash"));
+        assert!(session_created(&c, "dash").is_some_and(|t| now() - t < 5));
+        assert!(session_created(&c, "app").is_none());
         assert!(session_profile_on(&c, "dash", Some("app.example.com")).is_some());
         // The project domain's session: that domain only, never the dashboard.
         assert!(session_profile_on(&c, "app", Some("app.example.com")).is_some());
@@ -1696,5 +1735,32 @@ mod session_tests {
         // Signing out of DevHub closes it too.
         delete_session(&c, "dash");
         assert!(session_profile_on(&c, "app", Some("app.example.com")).is_none());
+    }
+
+    #[test]
+    fn the_base_keeps_no_session_cookie() {
+        let path = std::env::temp_dir().join(format!("devhub-sessions-{}.db", std::process::id()));
+        let path = path.to_str().unwrap();
+        {
+            let c = open(path).unwrap();
+            create_session(&c, "fresh", 3600, None, Some(OWNER)).unwrap();
+            let kept: String = c.query_row("SELECT token FROM sessions", [], |r| r.get(0)).unwrap();
+            assert_ne!(kept, "fresh");
+            assert!(session_profile(&c, "fresh").is_some());
+            c.execute("DELETE FROM sessions", []).unwrap();
+            // Sessions kept in clear by an older DevHub.
+            c.execute("INSERT INTO sessions(token, expires, profile_id) VALUES ('old', ?1, ?2)", params![now() + 3600, OWNER]).unwrap();
+            c.execute("INSERT INTO sessions(token, expires, profile_id, parent, host) VALUES ('oldapp', ?1, ?2, 'old', 'app.example.com')", params![now() + 3600, OWNER]).unwrap();
+            c.execute("DELETE FROM settings WHERE key='sessions_hashed'", []).unwrap();
+        }
+        let c = open(path).unwrap();
+        assert!(session_profile(&c, "old").is_some());
+        assert!(session_profile_on(&c, "oldapp", Some("app.example.com")).is_some());
+        let clear: i64 = c.query_row("SELECT COUNT(*) FROM sessions WHERE token IN ('fresh','old','oldapp') OR parent='old'", [], |r| r.get(0)).unwrap();
+        assert_eq!(clear, 0);
+        drop(c);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path}{ext}"));
+        }
     }
 }
