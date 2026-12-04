@@ -2156,3 +2156,4 @@ L'accès sera envoyé à 	Access will be sent to
 Cette adresse n'est pas celle d'un assistant connu. Autorise seulement si tu viens de connecter cet outil toi-même.	This address is not a known assistant's. Only allow it if you just connected this tool yourself.
 Domaine non relié	Domain not connected
 </b> ne mène pas à ce serveur : DevHub n'y envoie pas de connexion. Fais pointer son DNS vers ce serveur (enregistrement A, sans proxy), puis recharge la page.	</b> doesn't lead to this server: DevHub sends no sign-in there. Point its DNS at this server (an A record, without a proxy), then reload the page.
+Elles marchent seulement quand l'accès des assistants est activé, et n'agissent pas dans un projet qui a accès à Docker du serveur. 	They only work while the assistants' access is on, and do nothing in a project that has the server's Docker. 

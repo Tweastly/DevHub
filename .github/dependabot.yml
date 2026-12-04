@@ -1,0 +1,17 @@
+# Updates proposed as pull requests: Rust crates, the Dockerfile's base images (pinned by
+# digest) and the GitHub Actions of the demo workflow (pinned by commit).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

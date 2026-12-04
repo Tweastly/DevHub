@@ -63,6 +63,41 @@ pub async fn asset(axum::extract::Path(file): axum::extract::Path<String>, axum:
     ([(header::CONTENT_TYPE, ty), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], body).into_response()
 }
 
+/// Fonts served by DevHub itself (SIL OFL 1.1, licences in assets/fonts): nothing loaded
+/// from Google. Pages shown on a project's host load them from the dashboard, hence CORS.
+pub async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let body: &'static [u8] = match file.as_str() {
+        "instrument-sans-latin.woff2" => include_bytes!("../../assets/fonts/instrument-sans-latin.woff2"),
+        "instrument-sans-latin-ext.woff2" => include_bytes!("../../assets/fonts/instrument-sans-latin-ext.woff2"),
+        "jetbrains-mono-latin.woff2" => include_bytes!("../../assets/fonts/jetbrains-mono-latin.woff2"),
+        "jetbrains-mono-latin-ext.woff2" => include_bytes!("../../assets/fonts/jetbrains-mono-latin-ext.woff2"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let headers = [(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable"), (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")];
+    (headers, body).into_response()
+}
+
+/// The web terminal (xterm.js 5.5.0 and its fit addon, MIT, assets/xterm), served by DevHub
+/// rather than a CDN: no outside script on the page that opens a shell.
+pub async fn xterm(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let (body, ty) = match file.as_str() {
+        "xterm.js" => (include_str!("../../assets/xterm/xterm.js"), "text/javascript; charset=utf-8"),
+        "addon-fit.js" => (include_str!("../../assets/xterm/addon-fit.js"), "text/javascript; charset=utf-8"),
+        "xterm.css" => (include_str!("../../assets/xterm/xterm.css"), "text/css; charset=utf-8"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, ty), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], body).into_response()
+}
+
+/// The terminal page's styles and scripts.
+pub fn xterm_assets() -> Markup {
+    html! {
+        link rel="stylesheet" href="/assets/xterm/xterm.css?v=5.5.0";
+        script src="/assets/xterm/xterm.js?v=5.5.0" {}
+        script src="/assets/xterm/addon-fit.js?v=0.10.0" {}
+    }
+}
+
 const FAVICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.1 2h3.8l5.6 16H4.5z' fill='%23e0712f'/%3E%3Cpath d='M8.3 8h7.4l.8 2.3H7.5zM6.6 13h10.8l.8 2.3H5.8z' fill='%23fff'/%3E%3Crect x='2.5' y='18' width='19' height='3.2' rx='1.2' fill='%23b4541f'/%3E%3C/svg%3E";
 
 pub fn head(title: &str) -> Markup {
@@ -83,9 +118,6 @@ pub fn head_at(title: &str, origin: &str) -> Markup {
         // shown while the project starts) an empty one: the browser keeps the icon a page URL
         // had, and the project's site, often without one, then wore DevHub's.
         @if origin.is_empty() { link rel="icon" href=(FAVICON); } @else { link rel="icon" href="data:,"; }
-        link rel="preconnect" href="https://fonts.googleapis.com";
-        link rel="preconnect" href="https://fonts.gstatic.com" crossorigin;
-        link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap";
         link rel="stylesheet" href={(origin) "/assets/app.css?v=" (v)};
         script src={(origin) "/assets/app.js?v=" (v) @if crate::i18n::en() { "&lang=en" }} defer {}
         // Prefetch panel links on hover. Safe: every action is a POST form.

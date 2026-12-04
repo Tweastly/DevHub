@@ -50,8 +50,29 @@ const MAX_FAILS: u32 = 5;
 const WINDOW: i64 = 15 * 60;
 static FAILS: Mutex<Option<HashMap<String, (u32, i64)>>> = Mutex::new(None);
 
+/// Addresses remembered at most (the oldest go first).
+const KEPT: usize = 10_000;
+
+/// Who the attempts are counted for: the IPv4 address, or for IPv6 its /64 network (one
+/// subscriber gets a whole /64, and changing address within it is free).
+fn key(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(std::net::IpAddr::V6(v6)) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_default(),
+        _ => ip.to_string(),
+    }
+}
+
+/// Checks one password at a time or two: guessing in parallel can't hold the processor
+/// (each check is 600 000 rounds of PBKDF2).
+pub static CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 /// Seconds to wait before this address may try again (0 = it may).
 pub fn wait_for(ip: &str, now: i64) -> i64 {
+    let ip = &key(ip);
     let mut g = FAILS.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
     m.retain(|_, (_, since)| now - *since < WINDOW);
@@ -63,13 +84,19 @@ pub fn wait_for(ip: &str, now: i64) -> i64 {
 
 pub fn failed(ip: &str, now: i64) {
     let mut g = FAILS.lock().unwrap();
-    let e = g.get_or_insert_with(HashMap::new).entry(ip.to_string()).or_insert((0, now));
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.len() >= KEPT {
+        if let Some(oldest) = m.iter().min_by_key(|(_, (_, since))| *since).map(|(k, _)| k.clone()) {
+            m.remove(&oldest);
+        }
+    }
+    let e = m.entry(key(ip)).or_insert((0, now));
     e.0 += 1;
 }
 
 pub fn succeeded(ip: &str) {
     if let Some(m) = FAILS.lock().unwrap().as_mut() {
-        m.remove(ip);
+        m.remove(&key(ip));
     }
 }
 
@@ -98,5 +125,13 @@ mod tests {
         assert!(wait_for(ip, 1001) > 0);
         assert_eq!(wait_for(ip, 1000 + WINDOW), 0);
         succeeded(ip);
+        // IPv6: another address of the same /64 waits too.
+        for _ in 0..MAX_FAILS {
+            failed("2001:db8:1:2::10", 2000);
+        }
+        assert!(wait_for("2001:db8:1:2:ffff::99", 2001) > 0);
+        assert_eq!(wait_for("2001:db8:1:3::10", 2001), 0);
+        succeeded("2001:db8:1:2::1");
+        assert_eq!(key("::ffff:198.51.100.9"), "198.51.100.9");
     }
 }

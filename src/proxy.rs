@@ -239,7 +239,15 @@ pub async fn handoff(State(st): State<AppState>, jar: CookieJar, Query(q): Query
     let profile_id = if passkey.is_none() { profile.map(|p| p.id) } else { None };
     let parent = jar.get(auth::COOKIE).map(|c| c.value().to_string()).unwrap_or_default();
     let h = Handoff { host: host.clone(), expires: db::now() + HANDOFF_TTL, passkey, profile: profile_id, parent };
-    st.handoffs.lock().unwrap().insert(code.clone(), h);
+    {
+        // Codes last a minute; at most a thousand waiting.
+        let mut all = st.handoffs.lock().unwrap();
+        all.retain(|_, x| x.expires > db::now());
+        if all.len() >= 1000 {
+            return (StatusCode::TOO_MANY_REQUESTS, "trop de connexions en cours : réessaie dans une minute").into_response();
+        }
+        all.insert(code.clone(), h);
+    }
     let path = match u.query() {
         Some(q) => format!("{}?{q}", u.path()),
         None => u.path().to_string(),
@@ -405,6 +413,11 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
     match forward(req, stream, &host, st.cfg.origin.starts_with("https"), &ours).await {
         Ok(mut r) => {
             r.extensions_mut().insert(crate::i18n::Untouched);
+            // A project can't set DevHub's session cookie (its domain is a subdomain of the
+            // dashboard's, or the same IP): no forced sign-out, no session slipped in.
+            if !nested {
+                drop_session_cookies(r.headers_mut());
+            }
             if private {
                 keep_private(&mut r);
             }
@@ -489,6 +502,20 @@ async fn forward(mut req: Request, stream: tokio::net::TcpStream, host: &str, ht
     Ok(resp.map(Body::new))
 }
 
+/// Removes the answer's `Set-Cookie` lines that would set DevHub's session cookie.
+fn drop_session_cookies(h: &mut axum::http::HeaderMap) {
+    let kept: Vec<HeaderValue> = h
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter(|v| v.to_str().map_or(true, |v| v.split(['=', ';']).next().map(str::trim) != Some(auth::COOKIE)))
+        .cloned()
+        .collect();
+    h.remove(header::SET_COOKIE);
+    for v in kept {
+        h.append(header::SET_COOKIE, v);
+    }
+}
+
 /// Removes the DevHub session cookies for which `ours(value)` holds.
 fn strip_session_cookie(h: &mut axum::http::HeaderMap, ours: &dyn Fn(&str) -> bool) {
     let kept: Vec<String> = h
@@ -547,6 +574,17 @@ mod tests {
 
     use super::strip_session_cookie;
     use axum::http::{header, HeaderMap, HeaderValue};
+
+    #[test]
+    fn a_project_cannot_set_the_session_cookie() {
+        let mut h = HeaderMap::new();
+        h.append(header::SET_COOKIE, HeaderValue::from_static("devhub_session=x; Domain=example.com; Path=/"));
+        h.append(header::SET_COOKIE, HeaderValue::from_static("theme=dark; Path=/"));
+        h.append(header::SET_COOKIE, HeaderValue::from_static(" devhub_session =y"));
+        super::drop_session_cookies(&mut h);
+        let left: Vec<_> = h.get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_string()).collect();
+        assert_eq!(left, ["theme=dark; Path=/"]);
+    }
 
     #[test]
     fn keeps_a_nested_devhub_session() {

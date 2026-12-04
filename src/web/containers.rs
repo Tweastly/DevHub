@@ -467,9 +467,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
                     }
                 }
             }
-            link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css";
-            script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" {}
-            script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js" {}
+            (crate::web::xterm_assets())
             script { (PreEscaped(super::project::TERMINAL_JS.replace("/projects/__NAME__/", &format!("/containers/{}/", js_safe(&o.name))))) }
         }
     };

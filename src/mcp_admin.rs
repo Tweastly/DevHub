@@ -221,6 +221,11 @@ fn need(tool: &str) -> Need {
     }
 }
 
+/// `project` has the server's Docker socket.
+fn host_wide(st: &AppState, project: &str) -> bool {
+    db::get_project(&st.db.lock().unwrap(), project).ok().flatten().is_some_and(|p| p.docker_access)
+}
+
 /// Whether `who` may call `tool` (on `project`, for project tools).
 fn allowed(who: &db::Profile, tool: &str, project: &str) -> bool {
     match need(tool) {
@@ -401,6 +406,11 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
     if !allowed(who, name, &project) {
         return text(format!("refusé : le profil « {} » n'a pas le droit d'utiliser {name}{}", who.name,
             if project.is_empty() { String::new() } else { format!(" sur {project}") }), true);
+    }
+    // No AI assistant reaches the server itself: a project with the server's Docker is only
+    // seen, started, stopped or restarted through it.
+    if matches!(need(name), Need::Manage | Need::Shell) && name != "project_action" && host_wide(st, &project) {
+        return text(format!("refusé : {project} a accès à Docker du serveur, et les assistants IA n'agissent pas sur le serveur lui-même. Change-le depuis DevHub."), true);
     }
     // Ports: integers (HTTP) or strings like "25565/tcp" (public TCP, game servers).
     let ports = |k: &str| -> Result<Vec<ops::PortSpec>, String> {
@@ -627,6 +637,7 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                 pretty(&v)
             }
             "set_volumes" => {
+                ops::volumes_allowed(st, who, &project, &s("volumes"))?;
                 ops::apply(st, &project, Change::Volumes(s("volumes")), actor).await?;
                 pretty(&project_json(st, &ops::load(st, &project)?, false).await)
             }
