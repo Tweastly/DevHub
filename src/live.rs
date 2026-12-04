@@ -35,6 +35,29 @@ async fn snapshot(st: &AppState, who: &db::Profile) -> String {
         })
         .collect();
     let mut map = map;
+    // Projects of several containers ("stack:<name>"): their containers added up, against
+    // the limits they were given.
+    let def_mb = st.default_mb();
+    let mut stacks: std::collections::BTreeMap<&str, (bool, f64, f64, u64, i64)> = Default::default();
+    for p in &projects {
+        let Some(s) = p.stack.as_deref().filter(|s| who.sees(s)) else { continue };
+        let Some(v) = map.get(&p.name) else { continue };
+        let e = stacks.entry(s).or_default();
+        e.0 |= v["state"] == "running";
+        e.1 += v["cpu"].as_f64().unwrap_or(0.0);
+        e.2 += p.cpus.unwrap_or(def_cpu) * 100.0;
+        e.3 += v["mem"].as_u64().unwrap_or(0);
+        e.4 += p.memory_mb.unwrap_or(def_mb);
+    }
+    for (s, (running, cpu, cpu_max, mem, mem_max)) in stacks {
+        map.insert(format!("stack:{s}"), json!({
+            "state": if running { "running" } else { "exited" },
+            "cpu": (cpu * 10.0).round() / 10.0,
+            "cpu_max": cpu_max,
+            "mem": mem,
+            "mem_max": mem_max,
+        }));
+    }
     if who.admin {
         // What the update badge shows: the pages fetch it again when this changes.
         let u = st.update.lock().unwrap().clone();

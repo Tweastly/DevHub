@@ -77,7 +77,8 @@
     }
   }
   // Within a project, going from one tab to another only swaps what is under its header.
-  const projectOf = path => (path.match(/^\/projects\/([^/?#]+)/) || [])[1];
+  // A project's tabs swap only their body: /projects/<name>/… or /stacks/<name>/… ("stacks/<name>").
+  const projectOf = path => { const m = path.match(/^\/(projects|stacks)\/([^/?#]+)/); return m ? (m[1] === 'stacks' ? 'stacks/' : '') + m[2] : undefined; };
   async function go(url, push) {
     ctrl?.abort();
     ctrl = new AbortController();
@@ -85,7 +86,7 @@
     if (push) history.pushState({}, '', url);
     const mine = ctrl;
     const here = $('.ptint[data-project]'), dest = new URL(url, location.href);
-    const partial = here && $('#pbody') && projectOf(dest.pathname) === here.dataset.project && !['new', 'bulk'].includes(here.dataset.project);
+    const partial = here && $('#pbody') && projectOf(dest.pathname) === here.dataset.project && !['new', 'bulk', 'stacks/new'].includes(here.dataset.project);
     const area = partial ? $('#pbody') : $('.content');
     const t = setTimeout(() => { if (area) { area.innerHTML = SK; if (!partial) scrollTo(0, 0); } }, 120);
     let res;

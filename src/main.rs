@@ -387,6 +387,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/projects/{name}/logo/remove", post(web::profiles::logo_remove))
         .route("/projects/{name}/{action}", post(project_action))
         .route("/stacks", post(web::stacks::create))
+        .route("/stacks/new", get(web::stack::new_form))
+        .route("/stacks/{name}", get(web::stack::overview))
+        .route("/stacks/{name}/network", get(web::stack::network))
+        .route("/stacks/{name}/logs", get(web::stack::logs))
+        .route("/stacks/{name}/settings", get(web::stack::settings))
+        .route("/stacks/{name}/files", get(web::stack::files))
+        .route("/stacks/{name}/volumes", get(web::stack::volumes))
+        .route("/stacks/{name}/terminal", get(web::stack::terminal))
         .route("/stacks/{name}/{action}", post(web::stacks::action))
         .route("/live/stats", get(live::stats))
         .route("/_caddy/ask", get(proxy::caddy_ask))
@@ -601,6 +609,36 @@ async fn bulk_action(State(st): State<AppState>, jar: CookieJar, Form(form): For
     let names: Vec<String> = form.iter().filter(|(k, _)| k == "names").map(|(_, v)| v.clone()).collect();
     let action = get("action").to_string();
     let keep_data = !get("keep_data").is_empty();
+    // « Regrouper »: the form that makes a project of the selected containers.
+    if action == "regroup" {
+        let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(names.iter().map(|n| ("names", n))).finish();
+        return Ok(Redirect::to(&format!("/stacks/new?{q}")));
+    }
+    // A project of several containers selected: its own actions, for all its containers.
+    let (stack_names, names): (Vec<String>, Vec<String>) = {
+        let c = st.db.lock().unwrap();
+        names.into_iter().partition(|n| db::get_stack(&c, n).is_some())
+    };
+    let mut stack_errors = Vec::new();
+    let mut stack_ok = 0;
+    for s in &stack_names {
+        let res = if !who.manages(s) {
+            Err("pas le droit".to_string())
+        } else {
+            match action.as_str() {
+                "start" => stacks::action(&st, s, stacks::Action::Start, &who.actor()).await,
+                "stop" => stacks::action(&st, s, stacks::Action::Stop, &who.actor()).await,
+                "restart" => stacks::action(&st, s, stacks::Action::Restart, &who.actor()).await,
+                "delete" if who.admin => stacks::delete(&st, s, keep_data, &who.actor()).await,
+                "delete" => Err("pas le droit".to_string()),
+                _ => Err("action impossible sur un projet de plusieurs conteneurs : fais-la depuis chaque conteneur".to_string()),
+            }
+        };
+        match res {
+            Ok(()) => stack_ok += 1,
+            Err(e) => stack_errors.push(format!("{s} : {e}")),
+        }
+    }
     let label = match action.as_str() {
         "start" => "démarré",
         "stop" => "arrêté",
@@ -610,7 +648,7 @@ async fn bulk_action(State(st): State<AppState>, jar: CookieJar, Form(form): For
         "delete" => return Ok(Redirect::to(&with_param(&back, "err", "Seul un administrateur peut supprimer des projets."))),
         _ => return Ok(Redirect::to(&with_param(&back, "err", "Action inconnue."))),
     };
-    if names.is_empty() {
+    if names.is_empty() && stack_names.is_empty() {
         return Ok(Redirect::to(&with_param(&back, "err", "Aucun projet sélectionné.")));
     }
     let change = |a: &str| match a {
@@ -631,8 +669,9 @@ async fn bulk_action(State(st): State<AppState>, jar: CookieJar, Form(form): For
         }
     }))
     .await;
-    let errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
-    let ok = names.len() - errors.len();
+    let mut errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+    let ok = names.len() - errors.len() + stack_ok;
+    errors.extend(stack_errors);
     let mut url = back;
     if ok > 0 {
         url = with_param(&url, "ok", &format!("{ok} projet{s} {label}{s}.", s = if ok > 1 { "s" } else { "" }));

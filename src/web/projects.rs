@@ -47,7 +47,7 @@ pub fn sort_by_activity(ctx: &Ctx, rows: &mut [Row]) {
     rows.sort_by_key(|r| std::cmp::Reverse(act.get(&r.p.name).copied().unwrap_or(r.p.created_at)));
 }
 
-fn mem_cell(ctx: &Ctx, r: &Row) -> Markup {
+pub fn mem_cell(ctx: &Ctx, r: &Row) -> Markup {
     let n = &r.p.name;
     let used = mb(r.s.mem_used);
     let max = mb(r.s.mem_limit);
@@ -66,7 +66,7 @@ fn mem_cell(ctx: &Ctx, r: &Row) -> Markup {
     }
 }
 
-fn access_cell(ctx: &Ctx, r: &Row) -> Markup {
+pub fn access_cell(ctx: &Ctx, r: &Row) -> Markup {
     let p = &r.p;
     html! {
         @if p.ports.is_empty() { span.dim { "aucun port" } }
@@ -80,7 +80,7 @@ fn access_cell(ctx: &Ctx, r: &Row) -> Markup {
     }
 }
 
-fn row_actions(ctx: &Ctx, r: &Row, back: &str) -> Markup {
+pub fn row_actions(ctx: &Ctx, r: &Row, back: &str) -> Markup {
     let base = format!("/projects/{}", r.p.name);
     html! {
         @if !ctx.profile.manages(&r.p.name) {
@@ -121,6 +121,7 @@ fn bulk_bar(ctx: &Ctx) -> Markup {
             button.btn.sm name="action" value="start" { (icon_c("play", "sm")) "Démarrer" }
             button.btn.sm name="action" value="stop" { "Arrêter" }
             button.btn.sm name="action" value="restart" { (icon_c("refresh", "sm")) "Redémarrer" }
+            @if ctx.profile.admin { button.btn.sm name="action" value="regroup" title="Faire un projet de ces conteneurs" { (icon_c("layers", "sm")) "Regrouper" } }
             button.btn.sm name="action" value="rebuild" data-confirm="Recréer les conteneurs sélectionnés ?" data-confirm-body="Chacun est recréé depuis son image ; les volumes sont gardés. Ils seront indisponibles quelques secondes." data-tone="warn" data-confirm-ok="Recréer" { "Recréer" }
             @if ctx.profile.admin {
                 span.sep {}
@@ -136,20 +137,26 @@ fn bulk_bar(ctx: &Ctx) -> Markup {
 pub fn table(ctx: &Ctx, rows: &[Row], back: &str, select: bool) -> Markup {
     html! {
         table.tbl.cards.ptbl {
-            thead { tr { @if select { th.psel-c { span.sr { "Sélection" } } } th { "Projet" } th { "État" } th.num { "CPU" } th { "Mémoire" } th { "Accès" } th.num { "Actions" } } }
-            tbody {
-                @for r in rows {
-                    tr {
-                        @if select { td.psel-c { (pick(ctx, &r.p.name)) } }
-                        td { a.cell-p href={"/projects/" (r.p.name)} { (ctx.avatar(&r.p.name, "", r.p.is_game().then_some("cube"))) span { b { (r.p.name) } span.mono { (r.p.image) } } } }
-                        td { (state_pill(ctx, &r.p.name, &r.s.state)) }
-                        td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
-                        td.hide-m { (mem_cell(ctx, r)) }
-                        td.hide-m { (access_cell(ctx, r)) }
-                        td { (row_actions(ctx, r, back)) }
-                    }
-                }
-            }
+            (table_head(select))
+            tbody { @for r in rows { (table_row(ctx, r, back, select)) } }
+        }
+    }
+}
+
+fn table_head(select: bool) -> Markup {
+    html! { thead { tr { @if select { th.psel-c { span.sr { "Sélection" } } } th { "Projet" } th { "État" } th.num { "CPU" } th { "Mémoire" } th { "Accès" } th.num { "Actions" } } } }
+}
+
+fn table_row(ctx: &Ctx, r: &Row, back: &str, select: bool) -> Markup {
+    html! {
+        tr {
+            @if select { td.psel-c { (pick(ctx, &r.p.name)) } }
+            td { a.cell-p href={"/projects/" (r.p.name)} { (ctx.avatar(&r.p.name, "", r.p.is_game().then_some("cube"))) span { b { (r.p.name) } span.mono { (r.p.image) } } } }
+            td { (state_pill(ctx, &r.p.name, &r.s.state)) }
+            td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
+            td.hide-m { (mem_cell(ctx, r)) }
+            td.hide-m { (access_cell(ctx, r)) }
+            td { (row_actions(ctx, r, back)) }
         }
     }
 }
@@ -257,49 +264,78 @@ fn card(ctx: &Ctx, r: &Row) -> Markup {
 }
 
 pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+    use super::stack::{self, Item};
     let ctx = ctx(&st, &jar)?;
-    let (mut all, mut others) = tokio::join!(rows(&ctx), super::containers::list(&ctx));
+    let (all, mut others) = tokio::join!(rows(&ctx), super::containers::list(&ctx));
+    let n_containers = all.len();
+    // One item per project: a project of several containers groups them.
+    let mut items = stack::group(all, &ctx.stacks);
     let query = q.get("q").map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     if let Some(term) = &query {
-        all.retain(|r| r.p.name.contains(term.as_str()) || r.p.image.to_lowercase().contains(term.as_str()));
+        items.retain(|i| i.matches(term));
         others.retain(|(o, _)| o.name.to_lowercase().contains(term.as_str()) || o.image.to_lowercase().contains(term.as_str()));
     }
     let stopped = |s: &str| matches!(s, "exited" | "dead" | "created" | "paused");
+    // A project of several containers is online when all of them are, stopped when none is,
+    // incomplete in between.
+    let is_on = |i: &Item| matches!(i.online(), (on, total) if total > 0 && on == total);
+    let is_off = |i: &Item| i.online().0 == 0 && i.rows().iter().any(|r| stopped(&r.s.state));
+    let is_partial = |i: &Item| matches!(i.online(), (on, total) if on > 0 && on < total);
+    let is_building = |i: &Item| i.rows().iter().any(|r| r.s.state == "absent");
     let f = q.get("f").map(String::as_str).unwrap_or("all");
     let view = q.get("view").map(String::as_str).unwrap_or("cards");
     let sort = q.get("sort").map(String::as_str).unwrap_or("activity");
-    let count = |pred: &dyn Fn(&Row) -> bool| all.iter().filter(|r| pred(r)).count();
+    let count = |pred: &dyn Fn(&Item) -> bool| items.iter().filter(|i| pred(i)).count();
     let n_others = others.len();
-    let n_on = count(&|r| r.s.state == "running") + others.iter().filter(|(o, _)| o.state == "running").count();
-    let n_off = count(&|r| stopped(&r.s.state)) + others.iter().filter(|(o, _)| stopped(&o.state)).count();
-    let n_build = count(&|r| r.s.state == "absent");
-    let n_pub = count(&|r| r.p.public);
-    let n_projects = all.len();
+    let n_on = count(&is_on) + others.iter().filter(|(o, _)| o.state == "running").count();
+    let n_off = count(&is_off) + others.iter().filter(|(o, _)| stopped(&o.state)).count();
+    let n_partial = count(&is_partial);
+    let n_build = count(&is_building);
+    let n_pub = count(&|i| i.public());
+    let n_projects = items.len();
     let total = n_projects + n_others;
-    let mut shown: Vec<Row> = all
+    let mut shown: Vec<Item> = items
         .into_iter()
-        .filter(|r| match f {
-            "online" => r.s.state == "running",
-            "stopped" => stopped(&r.s.state),
-            "building" => r.s.state == "absent",
-            "public" => r.p.public,
+        .filter(|i| match f {
+            "online" => is_on(i),
+            "stopped" => is_off(i),
+            "partial" => is_partial(i),
+            "building" => is_building(i),
+            "public" => i.public(),
             "others" => false,
             _ => true,
         })
         .collect();
     match sort {
-        "name" => shown.sort_by(|a, b| a.p.name.cmp(&b.p.name)),
-        "cpu" => shown.sort_by(|a, b| b.s.cpu_pct.total_cmp(&a.s.cpu_pct)),
-        "ram" => shown.sort_by_key(|r| std::cmp::Reverse(r.s.mem_used)),
-        _ => sort_by_activity(&ctx, &mut shown),
+        "name" => shown.sort_by(|a, b| a.name().cmp(b.name())),
+        "cpu" => shown.sort_by(|a, b| b.cpu().total_cmp(&a.cpu())),
+        "ram" => shown.sort_by_key(|i| std::cmp::Reverse(i.mem())),
+        _ => {
+            let act = last_activity(&ctx);
+            let last = |i: &Item| {
+                let own = match i {
+                    Item::Stack(s, _) => act.get(&s.name).copied().unwrap_or(s.created_at),
+                    Item::Solo(_) => 0,
+                };
+                i.rows().iter().map(|r| act.get(&r.p.name).copied().unwrap_or(r.p.created_at)).fold(own, i64::max)
+            };
+            shown.sort_by_key(|i| std::cmp::Reverse(last(i)));
+        }
     }
+    // Stacks imported before projects held several containers: offered for « Regrouper ».
+    let piles = if ctx.profile.admin && query.is_none() {
+        let c = st.db.lock().unwrap();
+        crate::stacks::former_piles(&ctx.projects, &|n| db::name_in_use(&c, n).is_some())
+    } else {
+        Vec::new()
+    };
     // The server's other containers (administrators): same filters, in their own section.
     let mut shown_others: Vec<(docker::Other, Detail)> = others
         .into_iter()
         .filter(|(o, _)| match f {
             "online" => o.state == "running",
             "stopped" => stopped(&o.state),
-            "building" | "public" => false,
+            "building" | "public" | "partial" => false,
             _ => true,
         })
         .collect();
@@ -323,16 +359,17 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
+    let back = if view == "list" { "/projects?view=list" } else { "/projects" };
     let body = html! {
         div.page-head {
             div {
                 h1 { "Projets" }
                 p.lead {
                     @if let Some(t) = &query { (shown.len()) " résultat(s) pour « " (t) " ». " a.link href="/projects" { "Tout afficher" } }
-                    @else if n_others > 0 {
-                        (total) " conteneurs sur " (ctx.host_name()) " : " (n_projects) " projet" @if n_projects > 1 { "s" } " DevHub et " (n_others) " autre" @if n_others > 1 { "s" } ", créé" @if n_others > 1 { "s" } " hors de DevHub."
+                    @else {
+                        (lead(n_projects, n_containers, ctx.host_name(), n_others))
+                        @if n_others == 0 { " Chaque projet a son réseau privé : ses conteneurs s'y joignent par leur nom." }
                     }
-                    @else { (total) " conteneur" @if total > 1 { "s" } " sur " (ctx.host_name()) ". Chacun a son réseau, ses limites et son propre " code { "/workspace" } "." }
                 }
             }
             div.acts {
@@ -344,10 +381,12 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
         (flash(&q))
+        @for (pile, names) in &piles { (stack::former_pile(pile, names)) }
         div.filters {
             (chip("all", "Tous", total, None))
             (chip("online", "En ligne", n_on, Some("running")))
             (chip("stopped", "Arrêtés", n_off, Some("exited")))
+            @if n_partial > 0 || f == "partial" { (chip("partial", "Incomplets", n_partial, Some("restarting"))) }
             (chip("building", "En construction", n_build, Some("absent")))
             (chip("public", "Publics", n_pub, Some("globe")))
             @if n_others > 0 { (chip("others", "Hors DevHub", n_others, None)) }
@@ -361,16 +400,35 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 noscript { button.btn.sm { "Trier" } }
             }
         }
-        @if ctx.projects.is_empty() && f != "others" {
+        @if ctx.projects.is_empty() && ctx.stacks.is_empty() && f != "others" {
             div.card { (empty("projects", "Aucun projet", html! { "Crée le premier : une page web prête en dix secondes, ou ton propre conteneur." },
                 html! { a.btn.primary href="/projects/new" { (icon("plus")) "Créer le premier projet" } })) }
         } @else if shown.is_empty() && shown_others.is_empty() {
             div.card { (empty("search", "Aucun projet ici", html! { "Rien ne correspond à ce filtre." }, html! { a.btn href="/projects" { "Retirer le filtre" } })) }
         } @else if shown.is_empty() {
         } @else if view == "list" {
-            div.card.selectable { (table(&ctx, &shown, "/projects?view=list", true)) }
+            div.card.selectable {
+                table.tbl.cards.ptbl {
+                    (table_head(true))
+                    tbody {
+                        @for i in &shown {
+                            @match i {
+                                Item::Solo(r) => (table_row(&ctx, r, back, true)),
+                                Item::Stack(s, rows) => (stack::table_rows(&ctx, s, rows, back, true)),
+                            }
+                        }
+                    }
+                }
+            }
         } @else {
-            div.pgrid.selectable { @for r in &shown { (card(&ctx, r)) } }
+            div.pgrid.selectable {
+                @for i in &shown {
+                    @match i {
+                        Item::Solo(r) => (card(&ctx, r)),
+                        Item::Stack(s, rows) => (stack::list_card(&ctx, s, rows)),
+                    }
+                }
+            }
         }
         (bulk_bar(&ctx))
         @if ctx.profile.admin { a.newcard href="/projects/new" { (icon("plus")) b { "Nouveau projet" } span.accent.hide-m { " — Node, Rust, Python, Go, Debian, une page web prête à l'emploi ou ton image Docker" } } }
@@ -392,6 +450,25 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         }
     };
     Ok(render(&ctx, Shell { title: "Projets", nav: Nav::Projects, crumbs: vec![("DevHub".into(), Some("/".into())), ("Projets".into(), None)], actions: html! {} }, body))
+}
+
+/// "4 projets, 11 conteneurs sur vps." (and the containers created outside DevHub), built
+/// in each language.
+fn lead(projects: usize, containers: usize, host: &str, others: usize) -> String {
+    use super::stack::n_of;
+    if crate::i18n::en() {
+        let mut t = format!("{}, {} on {host}.", n_of(projects, ("", ""), ("project", "projects")), n_of(containers, ("", ""), ("container", "containers")));
+        if others > 0 {
+            t += &format!(" And {} created outside DevHub.", n_of(others, ("", ""), ("other", "others")));
+        }
+        t
+    } else {
+        let mut t = format!("{}, {} sur {host}.", n_of(projects, ("projet", "projets"), ("", "")), n_of(containers, ("conteneur", "conteneurs"), ("", "")));
+        if others > 0 {
+            t += &format!(" Et {}, créé{} hors de DevHub.", n_of(others, ("autre", "autres"), ("", "")), if others > 1 { "s" } else { "" });
+        }
+        t
+    }
 }
 
 fn tpl_icon(key: &str) -> &'static str {
