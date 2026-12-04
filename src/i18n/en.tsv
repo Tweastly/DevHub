@@ -15,6 +15,7 @@
  (par ex. /api)	 (e.g. /api)
  (proxy Cloudflare ? mets-le en « DNS only »)	 (Cloudflare proxy? set it to “DNS only”)
  (retiré)	 (removed)
+ (sans 	 (without 
  (tes dépôts privés) et 	 (your private repositories) and 
  (tes images privées), créé dans GitHub › Settings › Developer settings. 	 (your private images), created in GitHub › Settings › Developer settings. 
  : Caddy l'utilise pour prouver à Let's Encrypt que le domaine est à toi. DevHub le garde dans son conteneur et redémarre en quelques secondes. 	: Caddy uses it to prove to Let's Encrypt that the domain is yours. DevHub keeps it in its container and restarts in a few seconds. 
@@ -48,6 +49,7 @@
  = site web via sous-domaine HTTPS, 	 = website via HTTPS subdomain, 
  Ajoute le port 	 Add port 
  Ce qui est dans 	 What's in 
+ Chaque projet a son réseau privé : ses conteneurs s'y joignent par leur nom.	 Each project has its private network: its containers reach each other there by name.
  Dernière action : 	 Last action: 
  DevHub et 	 DevHub and 
  Dépôt privé : définis 	 Private repository: set 
@@ -110,6 +112,7 @@
  dans « Nom », elle se découpe toute seule. Chaque changement recrée le conteneur (	 into “Name”, it splits by itself. Each change recreates the container (
  de données (	 of data (
  de l'installateur	 from the installer
+ dernières lignes de chaque conteneur, triées par heure (UTC) · 	 last lines of each container, sorted by time (UTC) · 
  disparaît si le conteneur est recréé.	 goes away if the container is recreated.
  du catalogue ?	 from the catalog?
  du serveur ?	 from the server?
@@ -188,6 +191,7 @@
  projet sur 	 project out of 
  projets : 	 projects: 
  projets créés et liés : 	 projects created and linked: 
+ projets liés	 linked projects
  projets sur 	 projects out of 
  recréé.	 recreated.
  redémarré.	 restarted.
@@ -223,9 +227,11 @@
  · le conteneur redémarre (quelques secondes)	 · the container restarts (a few seconds)
  · modifié 	 · changed 
  · mémoire saturée	 · memory full
+ · port 	 · port 
  · principal	 · main
  · privé	 · private
  · proposées dans « Nouveau projet »	 · offered in “New project”
+ · sans plafond	 · no ceiling
  · tes projets continuent de tourner	 · your projects keep running
  · voir	 · see
  · vérifié à 	 · checked at 
@@ -271,9 +277,11 @@
 ) ou ChatGPT (connecteur personnalisé, mode développeur), colle cette URL :	) or ChatGPT (custom connector, developer mode), paste this URL:
 ) sont proposés, privés compris.	) are offered, private ones included.
 ), et la connexion par mot de passe (les passkeys exigent un domaine).	), and password sign-in (passkeys need a domain).
+), leurs ports et leurs adresses sont supprimés. Cette action est définitive.	), their ports and their addresses are deleted. This can't be undone.
 ), puis te ramène ici.	), then brings you back here.
 ). La RAM utilisée dépasse peut-être la nouvelle limite : arrête le projet ou choisis plus haut.	). The RAM in use may be over the new limit: stop the project or choose higher.
 ). Pour une base de données, son URL de connexion est ajoutée aux variables.	). For a database, its connection URL is added to the variables.
+). Un chemin passe par l'adresse du projet. Un domaine perso se règle dans l'onglet Réseau du conteneur. 	). A path goes through the project's address. A custom domain is set in the container's Network tab. 
 + /dossier	+ /folder
 , HTTPS créé à la première visite	, HTTPS created on first visit
 , avant de connecter 	, before connecting 
@@ -300,6 +308,7 @@
 . Baisse la limite d'un conteneur ou relève le plafond.	. Lower a container's limit or raise the ceiling.
 . Chacun a son réseau, ses limites et son propre 	. Each has its own network, limits and its own 
 . Chaque action est notée dans le journal, et tu peux révoquer l'accès à tout moment.	. Every action is recorded in the log, and you can revoke access at any time.
+. Chaque limite se change dans les Paramètres du conteneur, sans dépasser le plafond du projet.	. Each limit is changed in the container's Settings, without going over the project's ceiling.
 . DevHub trouve la zone du domaine et crée (ou corrige) les deux enregistrements, en « DNS only ». Le jeton ne sert qu'à ça : il n'est gardé nulle part. 	. DevHub finds the domain's zone and creates (or fixes) both records, as “DNS only”. The token is used only for that: it isn't kept anywhere. 
 . Il peut passer dans des volumes Docker : sa base et ses certificats sont copiés, ses réglages repris, et le dossier ne sert plus. En cas d'échec, l'installation actuelle est remise en route.	. It can move into Docker volumes: its database and certificates are copied, its settings kept, and the folder isn't used anymore. If it fails, the current installation is started again.
 . Import annulé, projets supprimés : 	. Import cancelled, projects removed: 
@@ -309,12 +318,15 @@
 . Les clés contenant SECRET, KEY, TOKEN ou PASSWORD sont masquées à l'affichage.	. Keys containing SECRET, KEY, TOKEN or PASSWORD are hidden on display.
 . Les jetons fine-grained marchent pour les dépôts, pas pour les images ghcr.io.	. Fine-grained tokens work for repositories, not for ghcr.io images.
 . Ouvre-le dans quelques secondes : le navigateur peut avertir du certificat la première fois, tu peux continuer.	. Open it in a few seconds: the browser may warn about the certificate the first time, you can go on.
+. Regroupe-les en un seul projet : les conteneurs, volumes et adresses restent les mêmes.	. Group them into one project: the containers, volumes and addresses stay the same.
 . Sans domaine, DevHub reste sur l'adresse IP du serveur. Tu pourras changer plus tard.	. Without a domain, DevHub stays on the server's IP address. You can change later.
 . Ses variables restent telles quelles.	. Its variables stay as they are.
 . Tout s'applique à chaud, sans redémarrage.	. Everything applies live, without a restart.
 . Tu pourras la rajouter plus tard.	 anymore. You can add it back later.
 . Voici ce que DevHub a vérifié.	. Here is what DevHub checked.
+/api/users (chemin gardé)	/api/users (path kept)
 /chemin/dans/le/conteneur	/path/in/the/container
+/users (chemin retiré)	/users (path taken off)
 100 % = 1 cœur	100% = 1 core
 2,75 Go	2.75 GB
 256 Mo	256 MB
@@ -331,6 +343,8 @@
 > et 	 and 
 > ou 	 or 
 > à 	 to 
+>Conteneur	Container
+>Front	Front
 >de 	from 
 Accueil	Home
 Accès	Access
@@ -362,6 +376,7 @@ Adresse enregistrée dans la configuration du serveur	Address saved in the serve
 Adresse et HTTPS	Address and HTTPS
 Adresse et domaine	Address and domain
 Adresses	Addresses
+Adresses publiques	Public addresses
 Afficher	Show
 Affiché en haut de la barre latérale.	Shown at the top of the sidebar.
 Agrandir	Expand
@@ -371,10 +386,12 @@ Ajoute un passkey de secours (téléphone, clé USB) pour ne jamais perdre l'acc
 Ajouter	Add
 Ajouter ce port ?	Add this port?
 Ajouter dans Cloudflare	Add in Cloudflare
+Ajouter le chemin	Add the path
 Ajouter le port	Add the port
 Ajouter les 2 enregistrements	Add the 2 records
 Ajouter maintenant	Add now
 Ajouter son URL de connexion aux variables (bases de données)	Add its connection URL to the variables (databases)
+Ajouter un conteneur	Add a container
 Ajouter un dossier	Add a folder
 Ajouter un logo	Add a logo
 Ajouter un passkey	Add a passkey
@@ -397,6 +414,7 @@ Appliquer les variables ?	Apply the variables?
 Après création, il faudra rendre le projet public pour que les visiteurs le voient.	After creation, you'll have to make the project public for visitors to see it.
 Arrêter	Stop
 Arrêter 	Stop 
+Arrêter tous les conteneurs de 	Stop every container of 
 Arrêté	Stopped
 Arrêtés	Stopped
 As-tu un nom de domaine ?	Do you have a domain name?
@@ -407,7 +425,11 @@ Au catalogue	In the catalog
 Au démarrage	On start
 Aucun assistant ne pourra plus rien faire dans DevHub. Les connexions autorisées sont gardées et reprendront à la réactivation, avec la même URL.	No assistant can do anything in DevHub anymore. Allowed connections are kept and resume when it's turned back on, with the same URL.
 Aucun changement	No change
+Aucun conteneur	No container
 Aucun conteneur : la construction a été interrompue (redémarrage de DevHub ?). Relance-la.	No container: the build was interrupted (DevHub restart?). Start it again.
+Aucun conteneur n'a de port web : le projet n'a pas d'adresse.	No container has a web port: the project has no address.
+Aucun conteneur à regrouper	No container to group
+Aucun conteneur.	No container.
 Aucun fichier ouvert	No file open
 Aucun nom de domaine.	No domain name.
 Aucun port exposé : rien n'est joignable de l'extérieur pour l'instant.	No exposed port: nothing can be reached from outside for now.
@@ -422,23 +444,30 @@ Aucun projet sélectionné.	No project selected.
 Aucun sous-domaine.	No subdomain.
 Aucun volume	No volume
 Aucun. Lie une base de données (PostgreSQL, Redis, MariaDB) ou un autre projet pour le joindre depuis celui-ci.	None. Link a database (PostgreSQL, Redis, MariaDB) or another project to reach it from this one.
+Aucun. Un conteneur joint un autre projet depuis son propre onglet Réseau.	None. A container reaches another project from its own Network tab.
 Aucune action	No action
+Aucune adresse : aucun conteneur n'a de port web.	No address: no container has a web port.
 Aucune adresse : l'adresse automatique est désactivée et le projet n'a pas de domaine personnalisé. Ajoute un sous-domaine plus bas, ou réactive l'adresse automatique.	No address: the automatic address is off and the project has no custom domain. Add a subdomain below, or turn the automatic address back on.
 Aucune connexion enregistrée.	No sign-in recorded.
+Aucune ligne pour l'instant.	No lines yet.
 Aucune pour l'instant : elles apparaissent quand quelqu'un autorise un assistant.	None yet: they show up when someone allows an assistant.
 Aussi sur	Also on
+Automatique (	Automatic (
 Autoriser	Allow
 Autoriser 	Allow 
 Autres conteneurs du serveur	Other containers on the server
 Autres profils : seulement leurs projets, selon leurs droits (terminal et fichiers compris ou non)	Other profiles: only their projects, according to their rights (terminal and files included or not)
+Autres projets liés	Other linked projects
 Avec les droits du profil qui l'autorise : tout le panel pour un administrateur, ses projets pour les autres.	With the rights of the profile that allows it: the whole panel for an administrator, their projects for others.
 Avec un domaine, tu te connectes par passkey et chaque projet a son adresse, 	With a domain, you sign in with a passkey and each project has its address, 
 Avec un nom de domaine : passkeys, une adresse par projet (	With a domain name: passkeys, one address per project (
 Base	Database
+Base de données	Database
 Base de données MariaDB 11 (MySQL), joignable par les projets liés	MariaDB 11 (MySQL) database, reachable by linked projects
 Base de données PostgreSQL 17, joignable par les projets liés	PostgreSQL 17 database, reachable by linked projects
 Bienvenue sur DevHub	Welcome to DevHub
 Binaire ou plus de 2 Mo.	Binary or over 2 MB.
+Boutique en ligne : front, API, cache et base	Online shop: front, API, cache and database
 C'est fait, masquer	Done, hide
 C'est plus que la RAM du serveur : si tout le monde en demande en même temps, le noyau tuera un conteneur.	That's more than the server's RAM: if everyone asks for it at the same time, the kernel will kill a container.
 CLE=valeur	KEY=value
@@ -451,6 +480,7 @@ CPU utilisé	CPU used
 Caddy ignore ce nom : sa configuration ne couvre pas les sous-domaines personnalisés. Mets à jour DevHub, ou redémarre-le (docker restart devhub).	Caddy ignores this name: its config doesn't cover custom subdomains. Update DevHub, or restart it (docker restart devhub).
 Caractère 	Character 
 Cartes	Cards
+Ce chemin mènera de nouveau au conteneur d'entrée.	This path will lead to the entry container again.
 Ce conteneur n'a pas été créé par DevHub : ce qui l'a lancé (compose, un script…) peut compter sur lui.	This container wasn't created by DevHub: whatever started it (compose, a script…) may rely on it.
 Ce conteneur n'a pas été créé par DevHub : il apparaît ici pour la vue d'ensemble du serveur. Ses fichiers, son terminal et ses réglages restent gérés par ce qui l'a lancé.	This container wasn't created by DevHub: it shows here for an overview of the server. Its files, terminal and settings stay with whatever started it.
 Ce fichier n'est pas modifiable ici	This file can't be edited here
@@ -459,6 +489,7 @@ Ce jeton n'a pas le droit de modifier le DNS de cette zone (Zone › DNS › Mod
 Ce lien de connexion n'est plus valable. Recharge la page du projet.	This sign-in link is no longer valid. Reload the project's page.
 Ce projet a accès à Docker du serveur	This project has access to the server's Docker
 Ce projet est introuvable	This project can't be found
+Ce projet n'a plus de conteneur. Ajoutes-en un, ou supprime le projet dans ses Paramètres.	This project has no container left. Add one, or delete the project in its Settings.
 Ce projet n'existe pas, ou ton profil ne peut pas le voir.	This project doesn't exist, or your profile can't see it.
 Ce projet ne joindra plus 	This project won't reach 
 Ce que DevHub et tes projets ont le droit d'utiliser sur 	What DevHub and your projects are allowed to use on 
@@ -479,9 +510,14 @@ Changer de thème	Change theme
 Changer le mode	Change the mode
 Changer le mode de lancement ?	Change the start mode?
 Changer le mot de passe	Change the password
+Changer une variable : Paramètres du conteneur → Variables. Renommer un conteneur met ces URL à jour.	To change a variable: the container's Settings → Variables. Renaming a container updates these URLs.
 Chaque action est notée dans le journal.	Every action is recorded in the log.
 Chaque appel est vérifié avec les droits du profil qui a autorisé l'assistant, et noté dans le journal sous son nom. Les passkeys, profils et autorisations restent hors d'atteinte.	Every call is checked against the rights of the profile that allowed the assistant, and recorded in the log under its name. Passkeys, profiles and authorizations stay out of reach.
 Chaque assistant devra être réautorisé avec ton passkey.	Each assistant will have to be allowed again with your passkey.
+Chaque conteneur exposé a son sous-domaine (	Each exposed container has its subdomain (
+Chaque conteneur redevient un projet à part, lié aux autres : ils se joignent toujours par leur nom. Rien n'est supprimé.	Each container becomes a project of its own again, linked to the others: they still reach each other by name. Nothing is deleted.
+Chaque conteneur redevient un projet à part. L'adresse du projet et ses chemins disparaissent ; les conteneurs gardent leurs propres adresses.	Each container becomes a project of its own again. The project's address and its paths go away; the containers keep their own addresses.
+Chaque conteneur rejoint le réseau du projet à chaud, sous son nom court.	Each container joins the project's network live, under its short name.
 Chaque ligne s'exécute dans 	Each line runs in 
 Chaque nouvelle version est installée une vingtaine de secondes après sa publication.	Each new version is installed about twenty seconds after it's published.
 Chaque projet crée le sien à sa création.	Each project creates its own when it's created.
@@ -490,6 +526,7 @@ Chaque projet reçoit ces limites, sauf si tu en choisis d'autres pour lui. Modi
 Chaque projet reçoit son certificat à sa première visite (quelques secondes d'attente).	Each project gets its certificate on its first visit (a few seconds' wait).
 Chaque push sur 	Each push to 
 Chaque service devient un projet 	Each service becomes a project 
+Chemin	Path
 Chemin retiré.	Path removed.
 Chez Cloudflare, laisse-les en « DNS only » (nuage gris). Ils sont pris en compte en quelques secondes à quelques minutes.	At Cloudflare, leave them “DNS only” (grey cloud). They take effect within seconds to minutes.
 Chez ton fournisseur de domaine, crée ces deux enregistrements :	At your domain provider, create these two records:
@@ -546,7 +583,9 @@ Construction de l'image · 	Building the image ·
 Construire	Build
 Conteneur	Container
 Conteneur créé hors de la liste des projets de DevHub	Container created outside DevHub's project list
+Conteneur d'entrée	Entry container
 Conteneur d'entrée enregistré.	Entry container saved.
+Conteneurs	Containers
 Contenu du fichier	File content
 Continuer	Continue
 Copier	Copy
@@ -585,6 +624,7 @@ Dans Minecraft : Jouer → Serveurs → Ajouter un serveur. 	In Minecraft: Play 
 Dans Minecraft : Multijoueur → Ajouter un serveur (le port 25565 est implicite). 	In Minecraft: Multiplayer → Add Server (port 25565 is implied). 
 Dans Minecraft : Multijoueur → Ajouter un serveur. 	In Minecraft: Multiplayer → Add Server. 
 Dans le conteneur	In the container
+Dans le projet	In the project
 De 	From 
 Debian + outils	Debian + tools
 Debian + outils de build (git, curl)	Debian + build tools (git, curl)
@@ -674,6 +714,7 @@ Elle ne sera plus proposée dans « Nouveau projet ». L'image reste sur le serv
 En attente de l'image GitHub (construite après chaque push)	Waiting for the GitHub image (built after each push)
 En construction	Building
 En cours	In progress
+En direct	Live
 En ligne	Online
 En ligne depuis	Online for
 En ligne depuis 	Online for 
@@ -684,6 +725,7 @@ En échec	Failed
 Enregistrement 	Record 
 Enregistrer	Save
 Enregistrer 	Save 
+Enregistrer le plafond	Save the ceiling
 Entre ton mot de passe pour continuer.	Enter your password to continue.
 Environnement de dev	Dev environment
 Envoyer	Send
@@ -691,6 +733,7 @@ Erreur : 	Error:
 Erreur de connexion	Connection error
 Erreurs 	Errors 
 Exporter (CSV)	Export (CSV)
+Faire un projet de ces conteneurs	Make a project of these containers
 Fichiers	Files
 Filtrer	Filter
 Filtrer les projets	Filter projects
@@ -702,6 +745,7 @@ Garder ce dossier	Keep this folder
 Garder et redémarrer	Keep and restart
 Garder le contrôle	Stay in control
 Garder le volume	Keep the volume
+Garder les volumes de données	Keep the data volumes
 Gardé pour ce projet	Kept for this project
 GitHub a refusé : 	GitHub refused: 
 GitHub a répondu 	GitHub answered 
@@ -731,6 +775,7 @@ Identifiant	ID
 Identité	Identity
 Il faut que le domaine soit chez Cloudflare, et un jeton 	The domain must be on Cloudflare, with a token 
 Il se change dans Mon profil. 	It can be changed in My profile. 
+Ils s'arrêtent tous, leurs fichiers restent. Les adresses du projet affichent « Projet arrêté » jusqu'au redémarrage.	They all stop, their files stay. The project's addresses show “Project stopped” until it starts again.
 Image DevHub détectée. 	DevHub image detected. 
 Image Docker personnalisée 	Custom Docker image 
 Image perso…	Custom image…
@@ -738,6 +783,7 @@ Images privées	Private images
 Importer	Import
 Importer un docker-compose.yml	Import a docker-compose.yml
 Impossible de retirer ton dernier passkey : tu ne pourrais plus te connecter.	You can't remove your last passkey: you could no longer sign in.
+Incomplets	Incomplete
 Indique ton domaine.	Enter your domain.
 Indique un chemin absolu, par ex. /data.	Enter an absolute path, e.g. /data.
 Installation de 	Installing 
@@ -752,10 +798,12 @@ Jeton Cloudflare	Cloudflare token
 Jeton GitHub	GitHub token
 Jeton d'API Cloudflare	Cloudflare API token
 Joignable · 	Reachable · 
+Joint	Reaches
 Joint par : 	Reached by: 
 Joker	Wildcard
 Journal	Log
 Journal d'audit	Audit log
+Journal des actions	Activity log
 Journal des assistants →	Assistants' log →
 Journal technique	Technical log
 Journal →	Log →
@@ -778,6 +826,7 @@ La mise à jour vers 	The update to
 La mise à jour automatique ne retentera pas ce commit : clique sur Réessayer ou pousse un nouveau commit.	Automatic deployment won't retry this commit: click Try again or push a new commit.
 La nouvelle version a démarré mais son panel ne répondait pas : DevHub est revenu tout seul à la version précédente, rien n'a changé.	The new version started but its panel didn't answer: DevHub went back to the previous version by itself, nothing changed.
 La nouvelle version n'a pas démarré : l'ancienne a été remise en route, rien n'a changé.	The new version didn't start: the old one was started again, nothing changed.
+La pile « 	The “
 La zone 	The zone 
 Laisse Claude ou ChatGPT créer, configurer et dépanner tes projets, avec les droits du profil qui les autorise.	Let Claude or ChatGPT create, set up and troubleshoot your projects, with the rights of the profile that allows them.
 Laisse vide pour ne pas limiter DevHub.	Leave empty not to limit DevHub.
@@ -787,6 +836,7 @@ Lancement	Startup
 Lancer la commande de l'image (service)	Run the image's command (service)
 Le DNS ne pointe pas (encore) vers le serveur. 	The DNS doesn't point to the server (yet). 
 Le certificat 	The certificate 
+Le chemin est retiré avant d'arriver au conteneur	The path is taken off before it reaches the container
 Le code de ce commit ne compile pas. Corrige-le et pousse un nouveau commit.	This commit's code doesn't compile. Fix it and push a new commit.
 Le code fait 8 caractères.	The code has 8 characters.
 Le code ne sert qu'une fois. Après 20 essais faux, un nouveau code s'affiche dans les journaux.	The code works only once. After 20 wrong tries, a new code shows in the logs.
@@ -800,6 +850,7 @@ Le conteneur est recréé sous le nouveau nom (quelques secondes d'interruption)
 Le conteneur n'existe pas encore.	The container doesn't exist yet.
 Le conteneur ne tourne pas	The container isn't running
 Le conteneur reste allumé et lance 	The container stays on and runs 
+Le conteneur reçoit	The container gets
 Le conteneur s'arrête, ses fichiers restent. Ses adresses affichent « Projet arrêté » jusqu'au redémarrage.	The container stops, its files stay. Its addresses show “Project stopped” until it restarts.
 Le conteneur, ses ports et ses sous-domaines sont supprimés. Cette action est définitive.	The container, its ports and its subdomains are deleted. This can't be undone.
 Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus (un volume encore monté par un autre projet est toujours gardé).	The container, its network, its addresses and its MCP URL go away. Volumes follow the box checked above (a volume still mounted by another project is always kept).
@@ -881,6 +932,8 @@ Mot de passe changé. Les autres appareils connectés par mot de passe sont déc
 Mot de passe pour 	Password for 
 Mot de passe trop court : 	Password too short: 
 Mémoire	Memory
+Mémoire du projet	Project memory
+Mémoire utilisée	Memory used
 Nettoyer	Clean up
 Nettoyer les images	Clean up images
 Nettoyer les images inutilisées ?	Clean up unused images?
@@ -919,6 +972,7 @@ Ouvrir	Open
 Ouvrir DevHub	Open DevHub
 Ouvrir dans DevHub	Open in DevHub
 Ouvrir https://	Open https://
+Ouvrir la page du conteneur	Open the container's page
 Ouvrir le DNS de Cloudflare ↗	Open Cloudflare's DNS ↗
 Ouvrir le site	Open the site
 Ouvrir le tableau de bord	Open the dashboard
@@ -926,6 +980,7 @@ Ouvrir le terminal	Open the terminal
 Ouvrir mon projet	Open my project
 PNG, JPEG, WebP ou GIF, 2 Mo max. Carré de préférence.	PNG, JPEG, WebP or GIF, 2 MB max. Square if possible.
 PNG, JPEG, WebP ou GIF, 2 Mo maximum. Elle s'affiche dans le menu et la liste des profils.	PNG, JPEG, WebP or GIF, 2 MB maximum. It shows in the menu and the profiles list.
+Page du conteneur 	Container page 
 Page précédente	Previous page
 Page web	Web page
 Page web (modèle avec le nom du projet)	Web page (template with the project's name)
@@ -952,6 +1007,9 @@ Passkey « 	Passkey “
 Passkeys, un sous-domaine par projet, certificat reconnu par tous les navigateurs.	Passkeys, one subdomain per project, a certificate recognized by every browser.
 Photo de profil	Profile picture
 Pic à 	Peak of 
+Plafond CPU (vCPU)	CPU ceiling (vCPU)
+Plafond RAM (Mo)	RAM ceiling (MB)
+Plafond du projet	Project ceiling
 Plafond du projet enregistré.	Project ceiling saved.
 Plus ancien →	Older →
 Plus d'actions	More actions
@@ -979,6 +1037,8 @@ Pris en compte : 	Taken into account:
 Privé	Private
 Privé : connexion à DevHub obligatoire pour toutes ces adresses	Private: signing in to DevHub required for all these addresses
 Privé : passkey obligatoire pour toutes ces adresses	Private: passkey required for all these addresses
+Privé = réservé aux profils DevHub connectés.	Private = only for signed-in DevHub profiles.
+Processeur du projet	Project CPU
 Profil 	Profile 
 Projet	Project
 Projet 	Project 
@@ -1002,6 +1062,7 @@ Public : tout le monde peut ouvrir ces adresses	Public: anyone can open these ad
 Publics	Public
 Période	Period
 Quelqu'un a	Someone
+Qui parle à qui	Who talks to whom
 RAM invalide : entre 	Invalid RAM: between 
 RAM invalide : entre 64 et 	Invalid RAM: between 64 and 
 RAM max (Mo)	Max RAM (MB)
@@ -1023,6 +1084,8 @@ Redémarre	Restarting
 Redémarrer	Restart
 Redémarrer 	Restart 
 Refuser	Deny
+Regrouper	Group
+Regrouper des conteneurs	Group containers
 Rejoindre le serveur	Join the server
 Relance le projet quand le serveur ou Docker redémarre.	Starts the project again when the server or Docker restarts.
 Remplacer toutes les variables	Replace all variables
@@ -1048,6 +1111,7 @@ Retirer le passkey « 	Remove the passkey “
 Retirer le port	Remove the port
 Retirer le port 	Remove port 
 Retour	Back
+Retour aux projets	Back to projects
 Revenir au passkey	Back to passkeys
 Revérifier	Check again
 Rien encore.	Nothing yet.
@@ -1070,12 +1134,15 @@ Régénérer l'URL	Regenerate the URL
 Régénérer l'URL MCP de 	Regenerate the MCP URL of 
 Répond	Responds
 Réseau	Network
+Réseau privé	Private network
 Réseau →	Network →
 Réservé au maximum : 	Reserved at most: 
 Révoquer	Revoke
 Révoquer 	Revoke 
 Révoquer les 	Revoke the 
+Rôle	Role
 Sa base est dans le volume 	Its database is in the volume 
+Sans nom de domaine : chaque conteneur exposé répond sur son port de l'IP (	Without a domain name: each exposed container answers on its port of the IP (
 Sans nom de domaine : le panel sur 	Without a domain name: the panel on 
 Sans nom de domaine, chaque projet web a son port sur l'IP du serveur	Without a domain name, each web project has its port on the server's IP
 Sans nom de domaine, chaque site a son port sur l'IP du serveur : 	Without a domain name, each site has its port on the server's IP: 
@@ -1092,6 +1159,7 @@ Serveur Minecraft Bedrock	Minecraft Bedrock server
 Serveur Minecraft Bedrock (PocketMine-MP, UDP 19132)	Minecraft Bedrock server (PocketMine-MP, UDP 19132)
 Serveur Minecraft Java	Minecraft Java server
 Serveur Minecraft Java (Paper par défaut)	Minecraft Java server (Paper by default)
+Servi sur 	Served on 
 Ses données sont effacées pour de bon.	Its data is erased for good.
 Seul le propriétaire peut donner accès à Docker du serveur.	Only the owner can give access to the server's Docker.
 Seul un administrateur peut supprimer des projets.	Only an administrator can delete projects.
@@ -1128,6 +1196,10 @@ Sécurité	Security
 Sélection	Selection
 Sélectionner	Select
 Sélectionner 	Select 
+Séparer	Split
+Séparer 	Split 
+Séparer le projet	Split the project
+Séparer ou supprimer	Split or delete
 Séparés par des virgules. 	Separated by commas. 
 Tableau de bord	Dashboard
 Taille	Size
@@ -1152,14 +1224,23 @@ Ton premier projet	Your first project
 Ton profil n'a pas accès à ce projet.	Your profile has no access to this project.
 Ton profil n'a pas accès à cette page	Your profile has no access to this page
 Tous	All
+Tous les conteneurs	All containers
+Tous les conteneurs sont déjà dans un projet.	Every container is already in a project.
 Tous les projets	All projects
+Tous ses conteneurs (	All its containers (
+Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus.	All its containers, their networks, their addresses and their MCP URLs go away. The volumes follow the box checked above.
 Tout	All
 Tout afficher	Show all
+Tout arrêter	Stop all
 Tout ce qui tourne dans ce projet, son terminal et son URL MCP pourront créer, lire et supprimer n'importe quel conteneur du serveur, DevHub compris, et lire tous les volumes. Le conteneur est recréé, les fichiers sont gardés.	Everything running in this project, its terminal and its MCP URL will be able to create, read and delete any container on the server, DevHub included, and read every volume. The container is recreated, files are kept.
+Tout démarrer	Start all
 Tout le conteneur	The whole container
 Tout le journal →	Whole log →
+Tout redémarrer	Restart all
+Tout redémarrer 	Restart all 
 Tout révoquer	Revoke all
 Tout tourne.	Everything is running.
+Tout voir	See all
 Toutes les actions, les tiennes comme celles des assistants IA. Rien ne peut être effacé depuis le panel.	Every action, yours and the AI assistants'. Nothing can be erased from the panel.
 Trier	Sort
 Trier : CPU	Sort: CPU
@@ -1175,6 +1256,7 @@ Tu pourras en ajouter d'autres (téléphone, clé USB) depuis Mon profil.	You ca
 Tu te connecteras avec ton mot de passe.	You'll sign in with your password.
 Tu te connecteras avec un passkey : l'empreinte, le visage ou le code de cet appareil. Aucun mot de passe.	You'll sign in with a passkey: this device's fingerprint, face or code. No password.
 Type de port	Port type
+Tâches de fond	Background jobs
 Téléchargement	Download
 Téléchargement de 	Downloading 
 Téléchargement de l'image	Downloading the image
@@ -1194,6 +1276,7 @@ Un par projet	One per project
 Un passkey ne peut pas être hameçonné : il ne fonctionne que sur 	A passkey can't be phished: it only works on 
 Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub. Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without signing in to DevHub. The container is recreated, files are kept.
 Un port TCP ou UDP est ouvert à tout Internet, sans passkey. Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without a passkey. The container is recreated, files are kept.
+Un projet rassemble plusieurs conteneurs (front, API, cache, base…) sur un réseau privé : ils s'y joignent par leur nom. Rien n'est recréé : les conteneurs, volumes et adresses restent les mêmes.	A project gathers several containers (front, API, cache, database…) on a private network: they reach each other there by name. Nothing is recreated: the containers, volumes and addresses stay the same.
 Un volume orphelin n'est monté par aucun projet (projet supprimé en gardant ses données, volume retiré). Pour retrouver ses données, choisis-le dans « Volumes » en créant un projet, ou dans les Paramètres d'un projet. Recréer un projet du même nom réutilise aussi son volume principal.	An orphan volume isn't mounted by any project (project deleted keeping its data, volume removed). To get its data back, choose it in “Volumes” when creating a project, or in a project's Settings. Recreating a project with the same name also reuses its main volume.
 Une base de données n'a besoin d'aucun port : les projets liés la joignent sur le réseau interne. Un port ici l'ouvre à tout Internet.	A database needs no port: linked projects reach it on the internal network. A port here opens it to the whole Internet.
 Une phrase, affichée sous le nom (140 caractères).	One sentence, shown under the name (140 characters).
@@ -1201,15 +1284,18 @@ Une variable par ligne : 	One variable per line:
 Utilisateur	User
 Utilisation	Usage
 Utilise ton passkey pour continuer.	Use your passkey to continue.
+Utilisé par	Used by
 Utilisée 	Used 
 Utilisée par	Used by
 Valeur	Value
 Variables d'environnement	Environment variables
 Variables enregistrées, conteneur recréé.	Variables saved, container recreated.
 Vaut aussi pour son terminal et son URL MCP	Also applies to its terminal and its MCP URL
+Vers	To
 Vers 	To 
 Version installée	Installed version
 Vide = 	Empty = 
+Vide = pas de plafond. Les limites de chaque conteneur se règlent dans ses propres Paramètres.	Empty = no ceiling. Each container's limits are set in its own Settings.
 Voici ce qui est configuré. Tout se change plus tard dans les réglages.	Here is what's set up. Everything can be changed later in the settings.
 Voir le journal →	See the log →
 Voir les projets	See the projects
@@ -1228,10 +1314,12 @@ Zone › DNS › Modifier	Zone › DNS › Edit
 [code de sortie 	[exit code 
 \n…[sortie tronquée]	\n…[output cut]
 a-z, 0-9 et tirets · 32 caractères max · 	a-z, 0-9 and hyphens · 32 characters max · 
+a-z, 0-9 et tirets · l'adresse du projet sert son conteneur d'entrée (le front).	a-z, 0-9 and dashes · the project's address serves its entry container (the front).
 accès : 	access: 
 accès refusé	access denied
 accès à Docker du serveur activé	access to the server's Docker on
 accès à Docker du serveur retiré	access to the server's Docker removed
+action impossible sur un projet de plusieurs conteneurs : fais-la depuis chaque conteneur	action not possible on a project of several containers: do it from each container
 action inconnue	unknown action
 activé	on
 adresse IP du serveur inconnue	server's IP address unknown
@@ -1261,12 +1349,18 @@ c'est l'application qui gère l'accès.	the application handles access.
 ce conteneur est celui de DevHub : il ne se pilote pas d'ici	this container is DevHub's: it isn't controlled from here
 ce projet n'expose aucun port web	this project exposes no web port
 ce qu'un assistant peut appeler, selon les droits du profil	what an assistant can call, according to the profile's rights
+ce que la liste des projets affiche	what the projects list shows
 ce que le conteneur fait au démarrage	what the container does at startup
+celui que sert l'adresse du projet	the one the project's address serves
 certificat provisoire de Caddy (pas encore émis par Let's Encrypt)	Caddy's temporary certificate (not issued by Let's Encrypt yet)
 cet appareil	this device
 cette image	this image
+ceux qui ne sont dans aucun projet	the ones in no project
+chacun joint les autres par son nom : 	each one reaches the others by name: 
 changé 	changed 
 changé les ressources de	changed the resources of
+chaque conteneur a les siens : choisis-en un	each container has its own: pick one
+chemin	path
 chemin de volume invalide : « 	invalid volume path: “
 chemin invalide	invalid path
 chemin invalide : 	invalid path: 
@@ -1296,6 +1390,7 @@ construite depuis 	built from
 conteneur de construction	build container
 conteneur impossible à supprimer : 	container can't be removed: 
 conteneur introuvable : 	container not found: 
+conteneurs	containers
 copie de 	copy of 
 corrigé	fixed
 couleur invalide	invalid color
@@ -1304,10 +1399,12 @@ créé	created
 cérémonie inconnue	unknown ceremony
 cœur	core
 cœurs	cores
+dans le projet 	in project 
 dernières 24 h	last 24 h
 disque plein sur le serveur.	server disk full.
 domaine inconnu	unknown domain
 domaine invalide : 	invalid domain: 
+domaine perso	custom domain
 dossier « 	folder “
 décompression 	unpacking 
 déconnecté — recharge la page	disconnected — reload the page
@@ -1328,8 +1425,10 @@ dépôt introuvable (monte-le sur /repo)	repository not found (mount it on /repo
 dépôt local	local repository
 dépôts privés	private repositories
 en cours	in progress
+en ligne	online
 en ligne en quelques secondes	online in a few seconds
 en marche	running
+entrée du projet	project entry
 entrée standard indisponible (clique sur Recréer pour l'activer) : 	standard input unavailable (click Recreate to turn it on): 
 environnement de dev	dev environment
 erreur : 	error: 
@@ -1341,6 +1440,7 @@ fichier illisible : 	unreadable file:
 flux actif	live stream
 format non pris en charge : PNG, JPEG, WebP ou GIF	unsupported format: PNG, JPEG, WebP or GIF
 fr-FR	en-GB
+front, API, cache, base, image Docker ou dépôt Git	front, API, cache, database, Docker image or Git repository
 garde ton mot de passe dans un gestionnaire de mots de passe. Avec un nom de domaine plus tard, tu passeras aux passkeys.	keep your password in a password manager. With a domain name later, you'll move to passkeys.
 garder les données	keep the data
 gardé	kept
@@ -1372,8 +1472,11 @@ jamais utilisé	never used
 jamais utilisée	never used
 jetable : Recréer, changer d'image, de port ou de nom repart de zéro	disposable: Recreate, changing image, port or name starts from scratch
 jeton fine-grained	fine-grained token
+joignable par tous les conteneurs du projet	reachable by every container of the project
+joint par 	reached by 
 joints par leur nom sur un réseau privé, rien d'autre des autres projets	reached by their name on a private network, nothing else of other projects
 l'adresse	the address
+l'adresse du projet	the project's address
 l'image de départ, tu pourras tout installer ensuite	the starting image, you can install everything afterwards
 l'image se construit depuis « 	the image is built from “
 la commande de l'image tourne (serveur, bot, app)	the image's command runs (server, bot, app)
@@ -1395,8 +1498,11 @@ lecture seule	read only
 les conteneurs ont déjà 	the containers already have 
 les derniers déploiements	the latest deployments
 les deux nouveaux mots de passe ne sont pas identiques	the two new passwords don't match
+les limites de ses conteneurs, additionnées, ne le dépassent pas	its containers' limits, added up, don't go over it
+les visiteurs entrent par DevHub, le reste ne sort pas du réseau du projet	visitors come in through DevHub, the rest never leaves the project's network
 les volumes	the volumes
 leur contenu survit quand le conteneur est recréé	their content survives when the container is recreated
+limite par conteneur, plafond du projet	limit per container, project ceiling
 limites max cumulées	combined max limits
 list, op Pseudo, whitelist add Pseudo…	list, op Name, whitelist add Name…
 maintenant	now
@@ -1427,6 +1533,7 @@ nom invalide (a-z, 0-9, -, 32 caractères max)	invalid name (a-z, 0-9, -, 32 cha
 nom manquant	name missing
 nom sur le réseau : 	name on the network: 
 nom, apparence et démarrage	name, look and startup
+noms et variables données aux conteneurs	names and variables given to the containers
 non trouvée	not found
 nouvelle version	new version
 op Pseudo	op Name
@@ -1457,8 +1564,11 @@ pour que DevHub accède à tes dépôts et images privés	so DevHub can reach yo
 privé	private
 privé (connexion requise)	private (sign-in required)
 privé (passkey)	private (passkey)
+privée	private
+privée, aucun port	private, no port
 profil 	profile 
 profil introuvable	profile not found
+projet	project
 projet introuvable	project not found
 projet introuvable : 	project not found: 
 projet.ton-domaine	project.your-domain
@@ -1482,6 +1592,7 @@ réglage 	setting
 réglage inconnu	unknown setting
 répond	responds
 réponse illisible de Cloudflare (	unreadable answer from Cloudflare (
+réseau	network
 réseau du serveur	server's network
 réseau privé : seuls les projets liés la joignent	private network: only linked projects reach it
 sans limite	no limit
@@ -1497,6 +1608,7 @@ taille…	size…
 texte envoyé à l'app (Entrée pour valider)	text sent to the app (Enter to send)
 toujours absente	still missing
 toujours gardé	always kept
+tous les conteneurs	all containers
 toutes les connexions	all connections
 triés par activité	sorted by activity
 trop d'essais : réessaie dans 	too many tries: try again in 
@@ -1506,7 +1618,9 @@ téléphone	phone
 un autre enregistrement (souvent un CNAME) porte déjà ce nom : supprime-le dans Cloudflare, puis réessaie. (	another record (often a CNAME) already has this name: delete it in Cloudflare, then try again. (
 un changement de réglages est déjà en cours	a settings change is already running
 un enregistrement A vers 	an A record to 
+un port par conteneur exposé, ou un chemin	one port per exposed container, or a path
 un projet ne peut pas se lier à lui-même	a project can't link to itself
+un sous-domaine par conteneur exposé, ou un chemin	one subdomain per exposed container, or a path
 une URL secrète par projet, sans connexion	a secret URL per project, no sign-in
 une mise à jour est déjà en cours	an update is already running
 une mise à jour est en cours : réessaie dans une minute	an update is running: try again in a minute
@@ -1515,8 +1629,10 @@ utilisé par 	used by
 utilisée 	used 
 utilisée par le projet « 	used by the project “
 valeur invalide : 	invalid value: 
+variables, ports et limites : dans les Paramètres de chacun	variables, ports and limits: in each one's Settings
 version cible inconnue : vérifie les mises à jour	target version unknown: check for updates
 version inconnue : image construite sans DEVHUB_REVISION	unknown version: image built without DEVHUB_REVISION
+visiteurs	visitors
 volume introuvable : 	volume not found: 
 volumes : seulement des chemins, ex. /data	volumes: paths only, e.g. /data
 volumes appliqués, mais contenu non recopié : 	volumes applied, but content not copied over: 
@@ -1526,6 +1642,7 @@ whitelist add Pseudo	whitelist add Name
 « dockerfile_inline » non pris en charge : mets le Dockerfile dans le dépôt	“dockerfile_inline” not supported: put the Dockerfile in the repository
 · chaque projet reçoit son propre volume pour chacun	· each project gets its own volume for each
 · démarré 	· started 
+» est encore en 	” is still 
 À créer	To create
 À donner aux joueurs	To give to players
 À jour	Up to date
@@ -1548,6 +1665,7 @@ whitelist add Pseudo	whitelist add Name
 — optionnel	— optional
 — seulement avec « Image perso »	— only with “Custom image”
 …) se tapent dans la console ci-dessous, ou dans l'onglet 	…) are typed in the console below, or in the tab 
+…). Un chemin passe par le port de l'adresse du projet. 	…). A path goes through the port of the project's address. 
 ← Plus récent	← Newer
 ← Retour	← Back
 ← Tous les projets	← All projects

@@ -15,6 +15,7 @@ pub mod projects;
 pub mod resources;
 pub mod security;
 pub mod setup;
+pub mod stack;
 pub mod stacks;
 pub mod update;
 pub mod volumes;
@@ -476,6 +477,8 @@ pub struct Ctx {
     pub colors: HashMap<String, i64>,
     /// Version of each project's logo, for the ones that have one.
     pub logos: HashMap<String, i64>,
+    /// Projects of several containers this profile sees (`projects` holds their containers).
+    pub stacks: Vec<db::Stack>,
 }
 
 impl Ctx {
@@ -497,6 +500,15 @@ impl Ctx {
     }
     pub fn hue(&self, name: &str) -> i64 {
         self.colors.get(name).copied().unwrap_or(25)
+    }
+    /// The project of several containers `p` belongs to, when this profile sees it.
+    pub fn stack_of(&self, p: &Project) -> Option<&db::Stack> {
+        let s = p.stack.as_deref()?;
+        self.stacks.iter().find(|x| x.name == s)
+    }
+    /// Projects as the list shows them: a project of several containers counts once.
+    pub fn project_count(&self) -> usize {
+        self.stacks.len() + self.projects.iter().filter(|p| self.stack_of(p).is_none()).count()
     }
     pub fn names(&self) -> Vec<String> {
         self.projects.iter().map(|p| p.name.clone()).collect()
@@ -524,9 +536,11 @@ pub fn ctx(st: &AppState, jar: &CookieJar) -> Result<Ctx, Response> {
     let profile = session::current_profile(st, jar).ok_or_else(|| axum::response::Redirect::to("/login").into_response())?;
     let c = st.db.lock().unwrap();
     let mut projects = db::list_projects(&c).unwrap_or_default();
-    let colors = db::colors(&c, &projects.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+    let mut stacks = db::list_stacks(&c);
+    let colors = db::colors(&c, &projects.iter().map(|p| p.name.clone()).chain(stacks.iter().map(|s| s.name.clone())).collect::<Vec<_>>());
     let logos = db::logo_versions(&c);
     projects.retain(|p| profile.sees(&p.name));
+    stacks.retain(|s| profile.sees(&s.name));
     let passkey_count = db::passkey_rows(&c).iter().filter(|k| k.profile_id == profile.id).count();
     let admin = db::setting(&c, crate::mcp_admin::ENABLED).is_some();
     drop(c);
@@ -543,6 +557,7 @@ pub fn ctx(st: &AppState, jar: &CookieJar) -> Result<Ctx, Response> {
         profile,
         colors,
         logos,
+        stacks,
     })
 }
 
@@ -786,7 +801,7 @@ fn sidebar(ctx: &Ctx, nav: Nav) -> Markup {
                 }
                 nav.rnav aria-label="Sections" {
                     (item("/", nav == Nav::Overview, "grid", "Vue d'ensemble", html! {}))
-                    (item("/projects", matches!(nav, Nav::Projects | Nav::Project(_)), "box", "Projets", html! { span.rend.mono { (ctx.projects.len()) } }))
+                    (item("/projects", matches!(nav, Nav::Projects | Nav::Project(_)), "box", "Projets", html! { span.rend.mono { (ctx.project_count()) } }))
                     @if ctx.profile.admin {
                         (item("/images", nav == Nav::Images, "layers", "Images", html! {}))
                         (item("/volumes", nav == Nav::Volumes, "disk", "Volumes", html! {}))

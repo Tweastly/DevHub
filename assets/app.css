@@ -1653,3 +1653,129 @@ body.setup-page { min-height: 100vh; display: grid; place-items: center; padding
 .set-card .upd-set { width: 100%; }
 .set-card .upd-set .t span { white-space: normal; overflow: visible; text-overflow: clip; }
 .settings #s-move { display: grid; gap: 14px; max-width: 720px; }
+
+/* ---------- Projets de plusieurs conteneurs : liste, page du projet (chantier « pages ») ---------- */
+/* Rôle d'un conteneur : une icône dans un carré, puis le nom du rôle */
+.cic { flex: none; width: 28px; height: 28px; border-radius: 7px; display: inline-grid; place-items: center; background: var(--card-2); border: 1px solid var(--border); color: var(--text-body); }
+.cic svg { width: 15px; height: 15px; }
+.cic.lg { width: 36px; height: 36px; border-radius: 9px; }
+.cic.lg svg { width: 18px; height: 18px; }
+.role { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--hover); font: 500 11.5px var(--sans); color: var(--text-body); white-space: nowrap; }
+
+/* Carte d'un projet dans la liste : ses conteneurs en lignes */
+.cstack { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card-2); }
+.crow { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 56px; gap: 10px; align-items: center; padding: 6px 10px 6px 8px; border-top: 1px solid var(--line); font-size: 13px; }
+.crow:first-child { border-top: 0; }
+.crow .cic { width: 24px; height: 24px; border-radius: 6px; }
+.crow .cic svg { width: 13px; height: 13px; }
+.crow .nm { font: 500 12.5px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crow .nm span { font-weight: 400; color: var(--faint); }
+.crow .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.crow .v { font: 11.5px var(--mono); color: var(--text-2); text-align: right; white-space: nowrap; }
+.crow.more { display: block; padding: 6px 10px; font-size: 12px; color: var(--text-2); }
+.agg { display: inline-flex; align-items: center; gap: 6px; font: 12.5px var(--mono); color: var(--text-body); white-space: nowrap; flex: none; }
+.segbar { display: flex; gap: 3px; }
+.segbar i { width: 14px; height: 6px; border-radius: 3px; background: var(--ok); }
+.selecting .pcard .hd .agg, .selecting .pcard .hd > .pill { margin-right: 30px; }
+.pcard .pill { flex: none; }
+.alert.pile { align-items: center; margin-bottom: 16px; }
+.alert.pile > div { flex: 1; min-width: 0; }
+.ptbl tr.srow td { background: var(--card-2); }
+.ptbl tr.sub td:first-child + td { padding-left: 34px; }
+.ptbl tr.sub .cell-p .cic { width: 26px; height: 26px; }
+
+/* Page du projet : en-tête de section, cartes des conteneurs */
+.shead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.shead h2 { font-size: 18px; font-weight: 600; }
+.shead .muted { font-size: 13px; }
+.shead .end { margin-left: auto; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 16px; }
+.ccard { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); border-radius: var(--r); min-width: 0; }
+.ccard .hd { display: flex; align-items: center; gap: 12px; padding: 14px 16px 0; }
+.ccard .hd .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ccard .hd .t a { color: inherit; text-decoration: none; }
+.ccard .hd .t b { display: block; font: 600 14px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccard .hd .t span { font: 12px var(--mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccard .bd { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+.ccard .kv { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 12.5px; }
+.ccard .kv dt { color: var(--text-2); }
+.ccard .kv dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccard .kv dd a { color: var(--accent); }
+.ccard .gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.ccard .g .row { justify-content: space-between; margin-bottom: 5px; font-size: 12px; color: var(--text-2); flex-wrap: nowrap; }
+.ccard .g b { font: 500 12px var(--mono); color: var(--text); white-space: nowrap; }
+.ccard .g .bar { height: 5px; }
+.ccard .stopnote { margin: 0; padding: 4px 10px; border-radius: 7px; background: var(--card-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--text-body); }
+.ccard .stopnote .err { font-family: var(--mono); color: var(--err); }
+.ccard .ft { display: flex; align-items: center; gap: 6px; margin-top: auto; padding: 10px 16px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.ccard .ft .end { margin-left: auto; }
+.ccard .ft .btn.sm { min-height: 32px; }
+.ccard .ft .icon-btn { width: 32px; height: 32px; }
+.ccard.add { align-items: center; justify-content: center; gap: 8px; min-height: 220px; border: 1.5px dashed var(--border-2); background: transparent; color: var(--text-2); font-size: 14px; text-align: center; padding: 16px; text-decoration: none; }
+.ccard.add:hover { background: var(--hover); }
+.ccard.add b { color: var(--text); font-weight: 500; }
+.ctbl .cell-p .cic { width: 26px; height: 26px; }
+.ctbl td.addr { font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctbl td.addr a { color: var(--accent); }
+.sbottom { margin-top: 24px; }
+.slogs .logs { border-radius: 0 0 calc(var(--r) - 1px) calc(var(--r) - 1px); }
+.sres .card-b { display: flex; flex-direction: column; gap: 14px; }
+.sres .help { margin: 0; }
+.bar.segs { display: flex; gap: 2px; }
+.bar.segs > i { flex: none; border-radius: 0; }
+.caps { align-items: flex-end; gap: 12px; }
+.caps .field { flex: 1 1 140px; min-width: 0; margin: 0; }
+.slogf { margin-bottom: 14px; }
+.logs .l .u { color: var(--term-3); }
+
+/* Réseau du projet : qui parle à qui */
+.flow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.flow .node { display: flex; flex-direction: column; gap: 4px; min-width: 150px; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--border-2); }
+.flow .node b { display: flex; align-items: center; gap: 8px; font: 600 13px var(--mono); }
+.flow .node span { font: 11.5px var(--mono); color: var(--text-2); }
+.flow .node .to { color: var(--text-body); }
+.flow .node.edge-in { background: var(--card-2); border-style: dashed; }
+.flow .node.sel { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.flow .arrow { font: 18px var(--mono); color: var(--faint); }
+.flow .arrow.pub { color: var(--accent); }
+.flow .zone { position: relative; flex: 1 1 420px; min-width: 0; padding: 20px 14px 14px; border: 1px dashed var(--border-2); border-radius: 14px; }
+.flow .zone .zl { position: absolute; top: -10px; left: 14px; padding: 0 8px; background: var(--card); font: 500 11px var(--mono); letter-spacing: .04em; color: var(--text-2); }
+.flow .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.snet { margin-top: 24px; }
+.snet .tbl td .tag { margin-left: 4px; }
+.route-add { border-top: 1px solid var(--line); }
+.route-add .row { align-items: flex-end; gap: 12px; }
+.route-add .field { flex: 1 1 180px; min-width: 0; margin: 0; }
+.nlinks .k { display: block; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); margin: 4px 0 8px; }
+.nlinks .k ~ .k { margin-top: 18px; }
+.sregroup .list-row { cursor: pointer; }
+.sregroup .card-f { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sregroup .card-f .end { margin-left: auto; }
+
+@media (max-width: 900px) {
+  .ptbl tr.sub td:first-child + td { padding-left: 16px; }
+}
+@media (max-width: 640px) {
+  /* Liste : nom, état et mémoire, comme la maquette mobile */
+  .crow { grid-template-columns: 24px minmax(0, 1fr) auto auto; gap: 8px; }
+  .crow .nm span { display: none; }
+  .crow .st { font-size: 0; gap: 0; }
+  .shead h2 { font-size: 16px; }
+  .ccard .hd { padding: 12px 14px 0; }
+  .ccard .bd { padding: 12px 14px; }
+  .ccard .ft { padding: 10px 14px 12px; }
+  .ccard .kv { grid-template-columns: 76px minmax(0, 1fr); }
+  .ccard.add { min-height: 0; }
+  .flow { flex-direction: column; align-items: stretch; }
+  .flow .arrow { align-self: center; transform: rotate(90deg); }
+  .flow .zone { flex-basis: auto; }
+  .flow .nodes { grid-template-columns: 1fr 1fr; }
+  .spage .phero-acts { width: 100%; }
+  .spage .phero-acts form { flex: 1 1 40%; display: flex; }
+  .spage .phero-acts .btn { flex: 1 1 40%; justify-content: center; }
+  .ccard .ft { flex-wrap: nowrap; }
+  .ccard .ft > a.icon-btn.bare { display: none; }
+}
+/* A log line marked as an error is not the error page's .err block. */
+.logs .l.err { width: auto; max-width: none; text-align: left; animation: none; }
+.phero-name a.tag.accent { gap: .3em; text-decoration: none; }

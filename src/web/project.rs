@@ -99,9 +99,12 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
     let ro = if tab == Tab::Files { !shell } else { !manage };
     let started = x.d.started_at.filter(|_| running);
     let mcp_url = format!("{}/mcp/{}", ctx.st.cfg.origin, x.p.mcp_token);
+    // A container of a project of several containers: its project comes first.
+    let stack = ctx.stack_of(&x.p).map(|s| s.name.clone());
     let head = html! {
         div.phero-wrap {
-            a.back href="/projects" { "← Tous les projets" }
+            @if let Some(s) = &stack { a.back href={"/stacks/" (s)} { "← " (s) } }
+            @else { a.back href="/projects" { "← Tous les projets" } }
             section.phero {
                 div.phero-top {
                     (ctx.avatar(n, "phero-av", x.p.is_game().then_some("cube")))
@@ -114,6 +117,7 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
                                 @if x.p.docker_access { span.pill.docker title="Ce projet a accès à Docker du serveur" { (icon_c("alert", "sm")) "Docker du serveur" } }
                             }
                             @if ro { span.tag { "lecture seule" } }
+                            @if let Some(s) = &stack { a.tag.accent href={"/stacks/" (s)} { "dans le projet " b { (s) } } }
                         }
                         @if !x.p.description.is_empty() { p.phero-desc { (x.p.description) } }
                         div.phero-meta {
@@ -165,7 +169,11 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
             }
         }
     };
-    let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into())), (n.clone(), Some(base.clone()))];
+    let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into()))];
+    if let Some(s) = &stack {
+        crumbs.push((s.clone(), Some(format!("/stacks/{s}"))));
+    }
+    crumbs.push((n.clone(), Some(base.clone())));
     if let Some(t) = title_crumb {
         crumbs.push((t.into(), None));
     }
