@@ -40,6 +40,8 @@ pub(crate) enum Kind {
 #[derive(Clone, Debug)]
 pub(crate) struct Web {
     pub owner: Owner,
+    /// The container (DevHub project) behind it: the one its access and domain belong to.
+    pub project: String,
     pub url: String,
     pub to: String,
     pub public: bool,
@@ -61,10 +63,10 @@ pub(crate) fn web_rows(st: &AppState, projects: &[Project], stacks: &[db::Stack]
         let Some(url) = proxy::stack_url(st, &s.name, entry.as_ref()) else { continue };
         let e = entry.expect("an address has an entry container");
         let o = Owner { project: s.name.clone(), container: None, href: format!("/stacks/{}/network", s.name) };
-        out.push(Web { owner: o.clone(), url: url.clone(), to: target(&e, e.first_http().map(|m| m.container).unwrap_or(0)), public: e.public, kind: Kind::Auto });
+        out.push(Web { owner: o.clone(), project: e.name.clone(), url: url.clone(), to: target(&e, e.first_http().map(|m| m.container).unwrap_or(0)), public: e.public, kind: Kind::Auto });
         for r in routes.get(&s.name).into_iter().flatten() {
             let Some(c) = members.iter().find(|m| m.name == r.project) else { continue };
-            out.push(Web { owner: o.clone(), url: format!("{url}{}", r.path), to: target(c, r.port), public: c.public, kind: Kind::Path });
+            out.push(Web { owner: o.clone(), project: c.name.clone(), url: format!("{url}{}", r.path), to: target(c, r.port), public: c.public, kind: Kind::Path });
         }
     }
     for p in projects {
@@ -72,11 +74,11 @@ pub(crate) fn web_rows(st: &AppState, projects: &[Project], stacks: &[db::Stack]
             let first = p.first_http().map(|m| m.container);
             for m in p.http_ports() {
                 let url = proxy::url_for(st, p, if Some(m.container) == first { None } else { Some(m.container) });
-                out.push(Web { owner: owner(p), url, to: target(p, m.container), public: p.public, kind: Kind::Auto });
+                out.push(Web { owner: owner(p), project: p.name.clone(), url, to: target(p, m.container), public: p.public, kind: Kind::Auto });
             }
         }
         for (h, port) in domains.get(&p.name).into_iter().flatten() {
-            out.push(Web { owner: owner(p), url: format!("https://{h}"), to: target(p, *port), public: p.public, kind: Kind::Domain });
+            out.push(Web { owner: owner(p), project: p.name.clone(), url: format!("https://{h}"), to: target(p, *port), public: p.public, kind: Kind::Domain });
         }
     }
     let mut seen = HashSet::new();
@@ -88,6 +90,9 @@ pub(crate) fn web_rows(st: &AppState, projects: &[Project], stacks: &[db::Stack]
 #[derive(Clone, Debug)]
 pub(crate) struct Open {
     pub owner: Owner,
+    pub project: String,
+    /// The port as the project's ports list writes it ("25565/tcp", "3000"), to close it.
+    pub spec: String,
     pub port: u16,
     pub app: u16,
     /// "TCP", "UDP" or "HTTPS" (a site without a domain, served by DevHub on a port of the IP).
@@ -103,11 +108,11 @@ pub(crate) fn open_ports(st: &AppState, projects: &[Project]) -> Vec<Open> {
     let mut out = Vec::new();
     for p in projects {
         for m in p.public_ports() {
-            out.push(Open { owner: owner(p), port: m.host, app: m.container, proto: if m.udp { "UDP" } else { "TCP" }, address: proxy::public_address(st, m), public: true });
+            out.push(Open { owner: owner(p), project: p.name.clone(), spec: m.spec(), port: m.host, app: m.container, proto: if m.udp { "UDP" } else { "TCP" }, address: proxy::public_address(st, m), public: true });
         }
         if st.cfg.ip_mode && p.auto_domain {
             for m in p.http_ports() {
-                out.push(Open { owner: owner(p), port: m.host, app: m.container, proto: "HTTPS", address: proxy::url_for(st, p, Some(m.container)), public: p.public });
+                out.push(Open { owner: owner(p), project: p.name.clone(), spec: m.spec(), port: m.host, app: m.container, proto: "HTTPS", address: proxy::url_for(st, p, Some(m.container)), public: p.public });
             }
         }
     }
@@ -301,6 +306,32 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         @if public { span.pill.public { (icon_c("globe", "sm")) "Public" } }
         @else { span.pill.private { (icon_c("lock", "sm")) "Privé" } }
     };
+    let back = html! { input type="hidden" name="back" value=(HERE_PATH); };
+    // Public / Privé as a button for a profile that manages the container (the project's tab does the same).
+    let toggle = |project: &str, public: bool| html! {
+        @if ctx.profile.manages(project) {
+            @let en = crate::i18n::en();
+            form.inline method="post" action={"/projects/" (project) "/" (if public { "private" } else { "public" })}
+                data-confirm=[(!public).then(|| if en { format!("Make {project} public?") } else { format!("Rendre {project} public ?") })]
+                data-confirm-body="Toutes ses adresses s'ouvriront sans connexion à DevHub." data-tone="warn" data-confirm-ok="Rendre public" {
+                (back)
+                button type="submit" class={"pill net-acc " (if public { "public" } else { "private" })} title=(if public { "Rendre privé" } else { "Rendre public" }) {
+                    @if public { (icon_c("globe", "sm")) "Public" } @else { (icon_c("lock", "sm")) "Privé" }
+                }
+            }
+        } @else { (access(public)) }
+    };
+    // Web ports a domain may point at: (value "container:port", label) of the containers this profile manages.
+    let domain_targets: Vec<(String, String)> = ctx
+        .projects
+        .iter()
+        .filter(|p| ctx.profile.manages(&p.name))
+        .flat_map(|p| {
+            let o = owner(p);
+            p.http_ports().map(move |m| (format!("{}:{}", p.name, m.container), format!("{}{} :{}", o.project, o.container.as_ref().map(|c| format!(" / {c}")).unwrap_or_default(), m.container)))
+        })
+        .collect();
+    let link_from: Vec<&Project> = ctx.projects.iter().filter(|p| ctx.profile.manages(&p.name)).collect();
     let who = |o: &Owner| html! {
         a.cell-p href=(o.href) {
             (ctx.avatar(&o.project, "sm", None))
@@ -380,13 +411,43 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                 td.net-url {
                                     a.mono.link href=(w.url) target="_blank" rel="noopener" { (w.url.split_once("://").map(|x| x.1).unwrap_or(&w.url)) }
                                     @match w.kind { Kind::Domain => { " " span.tag { "domaine perso" } }, Kind::Path => { " " span.tag { "chemin" } }, Kind::Auto => {} }
+                                    @if w.kind == Kind::Domain && ctx.profile.manages(&w.project) {
+                                        @let h = w.url.split_once("://").map(|x| x.1).unwrap_or(&w.url);
+                                        form.inline method="post" action={"/projects/" (w.project) "/domain-remove"} data-confirm={"Retirer " (h) " ?"} data-confirm-body={"Cette adresse ne mènera plus à " (w.project) ". Tu pourras la rajouter plus tard."} data-tone="neutral" data-confirm-ok="Retirer" {
+                                            (back) input type="hidden" name="host" value=(h);
+                                            button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (h)} { (icon_c("x", "sm")) }
+                                        }
+                                    }
                                     div.only-m.mono.dim style="font-size:11.5px;margin-top:2px" { "→ " (w.to) }
                                 }
                                 td.mono.hide-m { (w.to) }
-                                td { (access(w.public)) }
-                                td.num.hide-m { a.icon-btn.sm.bare href=(w.owner.href) title="Réglages réseau" aria-label={"Réglages réseau de " (w.owner.project)} { (icon_c("pencil", "sm")) } }
+                                td { (toggle(&w.project, w.public)) }
+                                td.num.net-act.hide-m { a.icon-btn.sm.bare href=(w.owner.href) title="Réglages réseau" aria-label={"Réglages réseau de " (w.owner.project)} { (icon_c("pencil", "sm")) } }
                             }
                         }
+                    }
+                }
+            }
+            @if !domain_targets.is_empty() {
+                @let bad = q.contains_key("err") && q.contains_key("host");
+                form.card-f.net-add method="post" action="/network/domain" {
+                    div.row {
+                        span class={"dinput" (if bad { " bad" } else { "" })} {
+                            @if let Some(apps) = &st.cfg.apps_domain {
+                                input name="host" placeholder="app" required pattern="[a-zA-Z0-9-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
+                                span { "." (apps) }
+                            } @else {
+                                input name="host" placeholder="app.example.com" required aria-label="Nom d'hôte" value=[q.get("host")];
+                            }
+                        }
+                        select.sel name="target" aria-label="Vers" required {
+                            @for (v, l) in &domain_targets { option value=(v) selected[q.get("target") == Some(v)] { (l) } }
+                        }
+                        button.btn.sm { (icon_c("plus", "sm")) "Ajouter le domaine" }
+                    }
+                    p.help {
+                        @if st.cfg.ip_mode { "Un enregistrement A vers " span.mono { (st.cfg.domain) } " ; le certificat HTTPS est créé à la première visite." }
+                        @else { "Le certificat HTTPS est créé à la première visite." }
                     }
                 }
             }
@@ -402,7 +463,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 div.card-b.muted { "Aucun port ouvert par les projets : tout passe par 80 et 443." }
             } @else {
                 table.tbl.net-tbl {
-                    thead { tr { th.num { "Port" } th.hide-m { "Type" } th { "Projet" } th.hide-m { "Port de l'app" } th.hide-m { "À donner" } th { "Accès" } } }
+                    thead { tr { th.num { "Port" } th.hide-m { "Type" } th { "Projet" } th.hide-m { "Port de l'app" } th.hide-m { "À donner" } th { "Accès" } th.num { "" } } }
                     tbody {
                         @for o in &open {
                             tr {
@@ -411,7 +472,15 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                 td { (who(&o.owner)) }
                                 td.mono.hide-m { (o.app) }
                                 td.mono.hide-m { (o.address) }
-                                td { @if o.proto == "HTTPS" { (access(o.public)) } @else { span.pill.public { (icon_c("globe", "sm")) "Ouvert à tous" } } }
+                                td { @if o.proto == "HTTPS" { (toggle(&o.project, o.public)) } @else { span.pill.public { (icon_c("globe", "sm")) "Ouvert à tous" } } }
+                                td.num.net-act {
+                                    @if ctx.profile.manages(&o.project) {
+                                        form.inline method="post" action={"/projects/" (o.project) "/port-remove"} data-confirm={"Fermer le port " (o.port) " ?"} data-confirm-body={"Il est retiré des ports de " (o.project) " : son adresse ne répondra plus. Le conteneur est recréé, les fichiers sont gardés."} data-tone="warn" data-confirm-ok="Fermer le port" {
+                                            (back) input type="hidden" name="spec" value=(o.spec);
+                                            button.icon-btn.sm.bare type="submit" title="Fermer le port" aria-label={"Fermer le port " (o.port)} { (icon_c("x", "sm")) }
+                                        }
+                                    }
+                                }
                             }
                         }
                         @for (o, h, c, pr) in &outside_ports {
@@ -422,6 +491,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                 td.mono.hide-m { (c) }
                                 td.mono.hide-m { (proxy::public_host(&st)) ":" (h) }
                                 td { span.pill.public { (icon_c("globe", "sm")) "Ouvert à tous" } }
+                                td.num.net-act { a.icon-btn.sm.bare href={"/containers/" (o.name)} title="Ouvrir" aria-label={"Ouvrir " (o.name)} { (icon_c("arrow-right", "sm")) } }
                             }
                         }
                     }
@@ -475,10 +545,10 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             // ---- Links ----
             div.card {
                 div.card-h { h3 { "Projets liés" } span.sub { "adresse donnée à chaque projet" } }
-                @if links.is_empty() {
-                    div.card-b.muted { "Aucun. Dans l'onglet Réseau d'un projet : « Lier un projet »." }
-                } @else {
-                    div.card-b {
+                div.card-b {
+                    @if links.is_empty() {
+                        p.muted style="margin:0" { "Aucun. Lie une base de données ou un autre projet pour qu'un projet le joigne par son nom." }
+                    } @else {
                         div.lk-list {
                             @for l in &links {
                                 div.lk-row {
@@ -487,9 +557,33 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                     span.muted { "→" }
                                     a.mono href={"/projects/" (l.to) "/network"} { (l.to) }
                                     span.mono.dim.end { @if let Some(a) = &l.address { (a) } @if let Some(v) = l.var { " · " (v) } }
+                                    @if ctx.profile.manages(&l.from.name) {
+                                        form.inline method="post" action={"/projects/" (l.from.name) "/unlink"} data-confirm={"Délier " (l.to) " ?"} data-confirm-body={(l.from.name) " ne joindra plus " (l.to) ". Ses variables restent telles quelles."} data-tone="neutral" data-confirm-ok="Délier" {
+                                            (back) input type="hidden" name="target" value=(l.to);
+                                            button.icon-btn.sm.bare type="submit" title="Délier" aria-label={"Délier " (l.to)} { (icon_c("x", "sm")) }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+                @if !link_from.is_empty() && ctx.projects.len() > 1 {
+                    form.card-f.net-add method="post" action="/network/link" {
+                        div.row {
+                            select.sel name="from" aria-label="Projet qui joint" required {
+                                @for p in &link_from { option value=(p.name) { (p.name) } }
+                            }
+                            span.muted { "joint" }
+                            select.sel name="target" aria-label="Projet à lier" required {
+                                option value="" { "Lier un projet…" }
+                                @for o in ctx.projects.iter().filter(|o| o.is_database()).chain(ctx.projects.iter().filter(|o| !o.is_database())) {
+                                    option value=(o.name) { (o.name) @if o.is_database() { " · " (o.template) } }
+                                }
+                            }
+                            button.btn.sm { "Lier" }
+                        }
+                        label.row.tight style="font-size:12.5px;margin-top:8px" { input type="checkbox" name="env" value="1" checked; span { "Ajouter son URL de connexion aux variables (bases de données)" } }
                     }
                 }
             }
@@ -516,6 +610,45 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     };
     Ok(render(&ctx, Shell { title: "Réseau", nav: Nav::Network, crumbs: vec![("DevHub".into(), Some("/".into())), ("Réseau".into(), None)], actions: html! {} }, body))
 }
+
+/// "Ajouter le domaine": a custom domain for one web port of a container the profile manages.
+pub async fn add_domain(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<HashMap<String, String>>) -> Result<axum::response::Redirect, Response> {
+    let field = |k: &str| f.get(k).map(String::as_str).unwrap_or("").trim();
+    let host = field("host").to_string();
+    let back = |e: &str| {
+        let q = url::form_urlencoded::Serializer::new(String::new()).append_pair("err", e).append_pair("host", &host).append_pair("target", field("target")).finish();
+        axum::response::Redirect::to(&format!("/network?{q}"))
+    };
+    let Some((project, port)) = field("target").rsplit_once(':').and_then(|(p, n)| Some((p.to_string(), n.parse::<u16>().ok()?))) else {
+        return Ok(back("Choisis le port web vers lequel le domaine mène."));
+    };
+    let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
+    match crate::ops::apply(&st, &project, crate::ops::Change::AddDomain { host: host.clone(), port: Some(port) }, &who.actor()).await {
+        Ok(()) => Ok(axum::response::Redirect::to(&crate::with_param(HERE_PATH, "ok", "Sous-domaine ajouté."))),
+        Err(e) => Ok(back(&e)),
+    }
+}
+
+/// "Lier": `from` reaches `target` by its name on its private network (the Réseau tab's
+/// « Lier un projet »): "manage" on `from`, and `target` must be one the profile sees.
+pub async fn link(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<HashMap<String, String>>) -> Result<axum::response::Redirect, Response> {
+    let field = |k: &str| f.get(k).map(String::as_str).unwrap_or("").trim().to_string();
+    let (from, target) = (field("from"), field("target"));
+    let who = crate::auth::require_project(&st, &jar, &from, crate::auth::Need::Manage)?;
+    let fail = |e: &str| axum::response::Redirect::to(&crate::with_param(HERE_PATH, "err", e));
+    if !who.sees(&target) {
+        return Ok(fail("projet introuvable"));
+    }
+    if target == from {
+        return Ok(fail("Un projet ne se lie pas à lui-même."));
+    }
+    match crate::ops::apply(&st, &from, crate::ops::Change::Link { target, env: field("env") == "1" }, &who.actor()).await {
+        Ok(()) => Ok(axum::response::Redirect::to(HERE_PATH)),
+        Err(e) => Ok(fail(&e)),
+    }
+}
+
+const HERE_PATH: &str = "/network";
 
 #[cfg(test)]
 mod tests {
@@ -633,5 +766,52 @@ mod tests {
         let mut n = nets[0].clone();
         merge(&mut n, live(), false, Some("devhub"));
         assert!(n.members.iter().all(|m| m.project.is_some()), "only an admin sees containers made outside DevHub");
+    }
+
+    fn signed_in(st: &AppState, profile: i64) -> CookieJar {
+        db::create_session(&st.db.lock().unwrap(), &format!("tok{profile}"), 3600, None, Some(profile)).unwrap();
+        CookieJar::new().add(axum_extra::extract::cookie::Cookie::new(crate::auth::COOKIE, format!("tok{profile}")))
+    }
+
+    #[tokio::test]
+    async fn quick_actions_for_who_manages() {
+        let st = state(":memory:");
+        {
+            let c = st.db.lock().unwrap();
+            let mut site = row("site");
+            site.ports = vec![web(3000, 20000)];
+            site.auto_domain = true;
+            site.links = vec!["pg".into()];
+            db::save_project(&c, &site).unwrap();
+            db::save_project(&c, &{ let mut pg = row("pg"); pg.template = "postgres".into(); pg }).unwrap();
+            db::add_domain(&c, "app.example.com", "site", 3000).unwrap();
+        }
+        let owner = page(State(st.clone()), signed_in(&st, 1), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        for form in [r#"action="/projects/site/public""#, r#"action="/projects/site/domain-remove""#, r#"action="/projects/site/port-remove""#, r#"action="/projects/site/unlink""#, r#"action="/network/domain""#, r#"action="/network/link""#] {
+            assert!(owner.contains(form), "{form}");
+        }
+        assert!(owner.contains(r#"<option value="site:3000">site :3000</option>"#));
+        // A profile that only sees the project: no form, the access shown as it is.
+        let viewer = db::save_profile(&st.db.lock().unwrap(), &db::Profile { id: 0, name: "Lecteur".into(), projects: vec!["site".into()], ..Default::default() }).unwrap();
+        let read = page(State(st.clone()), signed_in(&st, viewer), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(read.contains("app.example.com"), "it sees the project's addresses");
+        assert!(!read.contains(r#"action="/projects/site/"#), "no action on a project it doesn't manage");
+        assert!(!read.contains("/network/domain") && !read.contains("/network/link"));
+    }
+
+    #[tokio::test]
+    async fn link_form_checks() {
+        let st = state(":memory:");
+        db::save_project(&st.db.lock().unwrap(), &row("app")).unwrap();
+        let jar = signed_in(&st, 1);
+        let form = |from: &str, target: &str| axum::Form(HashMap::from([("from".to_string(), from.to_string()), ("target".to_string(), target.to_string())]));
+        let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
+        let r = link(State(st.clone()), jar.clone(), form("app", "app")).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).starts_with("/network?err="));
+        let r = link(State(st.clone()), jar.clone(), form("app", "nothing")).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).starts_with("/network?err=projet+introuvable"), "a project that doesn't exist");
+        let bad = axum::Form(HashMap::from([("host".to_string(), "x.example.com".to_string()), ("target".to_string(), "app".to_string())]));
+        let r = add_domain(State(st.clone()), jar.clone(), bad).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("host=x.example.com"), "the typed name is kept");
     }
 }

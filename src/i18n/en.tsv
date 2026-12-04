@@ -1933,3 +1933,22 @@ sans nom de domaine : un port de l'IP par site	no domain name: one port of the I
 sites web et ports TCP / UDP	websites and TCP / UDP ports
 un sous-domaine par projet, en HTTPS	one subdomain per project, over HTTPS
 À donner	To share
+ : son adresse ne répondra plus. Le conteneur est recréé, les fichiers sont gardés.	: its address will no longer answer. The container is recreated, files are kept.
+ ; le certificat HTTPS est créé à la première visite.	; the HTTPS certificate is created on the first visit.
+ ne joindra plus 	 will no longer reach 
+Ajouter le domaine	Add the domain
+Aucun. Lie une base de données ou un autre projet pour qu'un projet le joigne par son nom.	None. Link a database or another project so a project reaches it by its name.
+Choisis le port web vers lequel le domaine mène.	Choose the web port the domain leads to.
+Fermer le port 	Close port 
+Fermer le port	Close the port
+Il est retiré des ports de 	It is removed from the ports of 
+Le certificat HTTPS est créé à la première visite.	The HTTPS certificate is created on the first visit.
+Projet qui joint	Project that reaches
+Rendre privé	Make private
+Rendre public	Make public
+Toutes ses adresses s'ouvriront sans connexion à DevHub.	All its addresses will open without signing in to DevHub.
+Un enregistrement A vers 	An A record to 
+Un projet ne se lie pas à lui-même.	A project can't be linked to itself.
+joint	reaches
+Ses variables restent telles quelles.	Its variables stay as they are.
+Ouvrir 	Open 
