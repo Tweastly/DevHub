@@ -439,11 +439,17 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     if let Some(stack) = &p.stack {
         join_stack(docker, p, stack).await?;
     }
+    for x in &p.networks {
+        // A compose network removed since (`docker compose down`): nothing to reach there.
+        if let Err(e) = join_named(docker, &name, &x.network, &x.aliases).await {
+            tracing::warn!("{} : réseau {} non rejoint ({e:#})", p.name, x.network);
+        }
+    }
     docker.start_container::<String>(&name, None).await?;
     Ok(())
 }
 
-async fn ensure_network(docker: &Docker, net: &str) -> anyhow::Result<()> {
+pub(crate) async fn ensure_network(docker: &Docker, net: &str) -> anyhow::Result<()> {
     if docker.inspect_network::<String>(net, None).await.is_err() {
         let created = docker
             .create_network(CreateNetworkOptions { name: net.to_string(), driver: "bridge".into(), ..Default::default() })
@@ -487,6 +493,27 @@ pub async fn join_stack(docker: &Docker, p: &Project, stack: &str) -> anyhow::Re
         Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
         r => Ok(r?),
     }
+}
+
+/// Puts `container` (a name or id) on `net`, an existing network, under `aliases`. Already on
+/// it is fine.
+pub async fn join_named(docker: &Docker, container: &str, net: &str, aliases: &[String]) -> anyhow::Result<()> {
+    let endpoint = bollard::models::EndpointSettings { aliases: Some(aliases.to_vec()), ..Default::default() };
+    let opts = ConnectNetworkOptions { container: container.to_string(), endpoint_config: endpoint };
+    match docker.connect_network(net, opts).await {
+        Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
+        r => Ok(r?),
+    }
+}
+
+/// Takes `container` (a name or id) off `net`.
+pub async fn leave_named(docker: &Docker, container: &str, net: &str) {
+    let _ = docker.disconnect_network(net, DisconnectNetworkOptions { container: container.to_string(), force: true }).await;
+}
+
+/// One of the networks this DevHub makes for its projects (`devhub-net-…`, `devhub-stack-…`).
+pub fn is_devhub_network(net: &str) -> bool {
+    net.strip_prefix(prefix()).is_some_and(|r| r.starts_with("-net-") || r.starts_with("-stack-"))
 }
 
 /// Removes a project's network, once the project is gone (its containers leave it first).
@@ -947,13 +974,17 @@ pub struct Other {
     /// Ports published on the server: (server port, container port, protocol).
     pub ports: Vec<(u16, u16, String)>,
     pub kind: OtherKind,
+    /// The networks it is on.
+    pub networks: Vec<String>,
+    /// Its docker compose service, when compose made it.
+    pub service: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]
 pub enum OtherKind {
     /// DevHub's own container: never stopped from here.
     DevHub,
-    /// One of DevHub's short-lived helpers (update, move to a domain).
+    /// One of DevHub's short-lived helpers (update, move to a domain, image build, install).
     Helper(&'static str),
     /// A project of another DevHub (one run as a project here, with the server's Docker).
     Nested(String),
@@ -967,6 +998,39 @@ impl Other {
     /// May DevHub start, stop or restart it? Not itself, nor its helpers mid-task.
     pub fn controllable(&self) -> bool {
         matches!(self.kind, OtherKind::Nested(_) | OtherKind::Compose(_) | OtherKind::Plain)
+    }
+    /// May it join a project (« Suivre », « Reprendre »)? Never DevHub itself, its helpers,
+    /// nor the projects of another DevHub (that one manages them).
+    pub fn attachable(&self) -> bool {
+        matches!(self.kind, OtherKind::Compose(_) | OtherKind::Plain)
+    }
+    /// Its name on a project's network: its compose service ("db"), else its own name.
+    pub fn short_name(&self) -> &str {
+        self.service.as_deref().filter(|s| !s.is_empty()).unwrap_or(&self.name)
+    }
+}
+
+/// What a container of the server is, from its name, labels and image (see `OtherKind`).
+pub fn other_kind(name: &str, labels: &HashMap<String, String>, image: &str, me: Option<&str>) -> OtherKind {
+    if Some(name) == me {
+        OtherKind::DevHub
+    } else if name == crate::updater::UPDATER {
+        OtherKind::Helper("mise à jour")
+    } else if name == crate::updater::RECONFIGURE {
+        OtherKind::Helper("passage sur un domaine")
+    } else if labels.get("devhub.role").map(String::as_str) == Some("build") {
+        OtherKind::Helper("construction")
+    } else if labels.contains_key("devhub.role") {
+        OtherKind::Helper("tâche")
+    } else if let Some(p) = labels.get("devhub.project") {
+        OtherKind::Nested(p.clone())
+    } else if is_devhub_image(image) {
+        // The installer, a copy of data, another DevHub panel: DevHub's own.
+        OtherKind::Helper("tâche")
+    } else if let Some(p) = labels.get("com.docker.compose.project") {
+        OtherKind::Compose(p.clone())
+    } else {
+        OtherKind::Plain
     }
 }
 
@@ -985,19 +1049,10 @@ pub async fn others(d: &Docker, projects: &[String], me: Option<&str>) -> Vec<Ot
                 return None;
             }
             let labels = c.labels.unwrap_or_default();
-            let kind = if Some(name.as_str()) == me {
-                OtherKind::DevHub
-            } else if name == crate::updater::UPDATER {
-                OtherKind::Helper("mise à jour")
-            } else if name == crate::updater::RECONFIGURE {
-                OtherKind::Helper("passage sur un domaine")
-            } else if let Some(p) = labels.get("devhub.project") {
-                OtherKind::Nested(p.clone())
-            } else if let Some(p) = labels.get("com.docker.compose.project") {
-                OtherKind::Compose(p.clone())
-            } else {
-                OtherKind::Plain
-            };
+            let image = c.image.unwrap_or_default();
+            let kind = other_kind(&name, &labels, &image, me);
+            let mut networks: Vec<String> = c.network_settings.and_then(|n| n.networks).map(|n| n.into_keys().collect()).unwrap_or_default();
+            networks.sort();
             let mut ports: Vec<(u16, u16, String)> = c
                 .ports
                 .unwrap_or_default()
@@ -1010,11 +1065,13 @@ pub async fn others(d: &Docker, projects: &[String], me: Option<&str>) -> Vec<Ot
             Some(Other {
                 id: c.id.unwrap_or_default(),
                 name,
-                image: c.image.unwrap_or_default(),
+                image,
                 state: c.state.unwrap_or_else(|| "unknown".into()),
                 created: c.created.unwrap_or(0),
                 ports,
                 kind,
+                networks,
+                service: labels.get("com.docker.compose.service").cloned(),
             })
         })
         .collect();

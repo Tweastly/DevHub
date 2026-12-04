@@ -79,6 +79,20 @@ pub struct Project {
     /// The project (several containers) it belongs to, if any: see `Stack`. None = a project of
     /// its own, of one container, as before projects held several.
     pub stack: Option<String>,
+    /// Docker networks made outside DevHub that it is also on, with its names there: those of
+    /// a container created outside DevHub that DevHub took over (« Reprendre »), so the
+    /// containers still run by compose keep reaching it by its service name.
+    pub networks: Vec<ExtraNet>,
+    /// Taken over from a container of this docker compose project: `docker compose up` there
+    /// would make the old container again, next to this one.
+    pub taken_from: Option<String>,
+}
+
+/// A network made outside DevHub (a compose project's) and the names the container has on it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExtraNet {
+    pub network: String,
+    pub aliases: Vec<String>,
 }
 
 /// A project of several containers (front, API, cache, database…). Each container is a row of
@@ -215,6 +229,11 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     // Projects of several containers: the containers stay rows of `projects` (nothing of the
     // projects of one container changes), the project itself is a row of `stacks`.
     let _ = c.execute("ALTER TABLE projects ADD COLUMN stack TEXT", []);
+    // Containers created outside DevHub: those it follows in a project (« Suivre »), by their
+    // Docker name, and what the ones it took over (« Reprendre ») kept of their old life.
+    let _ = c.execute("ALTER TABLE projects ADD COLUMN networks TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = c.execute("ALTER TABLE projects ADD COLUMN taken_from TEXT", []);
+    c.execute_batch("CREATE TABLE IF NOT EXISTS followed(container TEXT PRIMARY KEY, project TEXT NOT NULL, created_at INTEGER NOT NULL)")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS stacks(
             name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', entry TEXT,
@@ -467,10 +486,12 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         entrypoint: serde_json::from_str(&r.get::<_, String>(23)?).unwrap_or_default(),
         build: r.get::<_, Option<String>>(24)?.and_then(|b| serde_json::from_str(&b).ok()),
         stack: r.get(25)?,
+        networks: serde_json::from_str(&r.get::<_, String>(26)?).unwrap_or_default(),
+        taken_from: r.get(27)?,
     })
 }
 
-const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack";
+const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from";
 
 pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
     let mut s = c.prepare(&format!("SELECT {COLS} FROM projects ORDER BY name"))?;
@@ -490,8 +511,8 @@ pub fn project_by_token(c: &Connection, token: &str) -> anyhow::Result<Option<Pr
 
 pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)",
+        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
         params![
             p.name,
             p.template,
@@ -518,7 +539,9 @@ pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
             serde_json::to_string(&p.command)?,
             serde_json::to_string(&p.entrypoint)?,
             p.build.as_ref().map(serde_json::to_string).transpose()?,
-            p.stack
+            p.stack,
+            serde_json::to_string(&p.networks)?,
+            p.taken_from
         ],
     )?;
     Ok(())
@@ -530,6 +553,7 @@ pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("DELETE FROM projects WHERE name=?1", [name])?;
     c.execute("DELETE FROM domains WHERE project=?1", [name])?;
     c.execute("DELETE FROM project_logos WHERE name=?1", [name])?;
+    c.execute("DELETE FROM followed WHERE project=?1", [name])?;
     Ok(())
 }
 
@@ -544,6 +568,7 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     tx.execute("UPDATE metrics SET scope=?2 WHERE scope=?1", params![old, new])?;
     tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
     tx.execute("UPDATE stack_routes SET project=?2 WHERE project=?1", params![old, new])?;
+    tx.execute("UPDATE followed SET project=?2 WHERE project=?1", params![old, new])?;
     tx.commit()?;
     rename_in_profiles(c, old, Some(new));
     Ok(())
@@ -598,9 +623,32 @@ pub fn delete_stack(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("UPDATE projects SET stack=NULL WHERE stack=?1", [name])?;
     c.execute("DELETE FROM stack_routes WHERE stack=?1", [name])?;
     c.execute("DELETE FROM stacks WHERE name=?1", [name])?;
+    c.execute("DELETE FROM followed WHERE project=?1", [name])?;
     c.execute("DELETE FROM project_colors WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
     c.execute("DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
     Ok(())
+}
+
+// ---------- Containers created outside DevHub, followed in a project ----------
+
+/// Every followed container (its Docker name) and the project it is shown in.
+pub fn followed(c: &Connection) -> Vec<(String, String)> {
+    let Ok(mut s) = c.prepare("SELECT container, project FROM followed ORDER BY container") else { return Vec::new() };
+    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+/// The project a container created outside DevHub is followed in, if any.
+pub fn followed_in(c: &Connection, container: &str) -> Option<String> {
+    c.query_row("SELECT project FROM followed WHERE container=?1", [container], |r| r.get(0)).ok()
+}
+
+pub fn follow(c: &Connection, container: &str, project: &str) -> anyhow::Result<()> {
+    c.execute("INSERT OR REPLACE INTO followed(container, project, created_at) VALUES (?1,?2,?3)", params![container, project, now()])?;
+    Ok(())
+}
+
+pub fn unfollow(c: &Connection, container: &str) {
+    let _ = c.execute("DELETE FROM followed WHERE container=?1", [container]);
 }
 
 /// The containers of a project of several containers, by name.

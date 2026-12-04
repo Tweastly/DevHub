@@ -382,6 +382,8 @@ mod tests {
             entrypoint: vec![],
             build: None,
             stack: None,
+            networks: Vec::new(),
+            taken_from: None,
         }
     }
 
@@ -742,6 +744,8 @@ mod add_tests {
             entrypoint: vec![],
             build: None,
             stack: Some("shop".into()),
+            networks: vec![],
+            taken_from: None,
         }
     }
 

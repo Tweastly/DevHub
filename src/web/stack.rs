@@ -1389,6 +1389,8 @@ mod tests {
             entrypoint: vec![],
             build: None,
             stack: Some("shop".into()),
+            networks: vec![],
+            taken_from: None,
         }
     }
     fn http(mut p: Project, port: u16) -> Project {

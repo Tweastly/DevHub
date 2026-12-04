@@ -489,6 +489,116 @@ Autoriser	Allow
 Autoriser 	Allow 
 Autre image	Other image
 Autres conteneurs du serveur	Other containers on the server
+Suivi dans ce projet : DevHub le pilote sans l'avoir créé	Followed in this project: DevHub runs it without having created it
+suivi · 	followed · 
+ · plusieurs conteneurs	 · several containers
+(masquée)	(hidden)
+Impossible : 	Not possible: 
+ monté sur 	 mounted on 
+ : copié dans un volume DevHub, le dossier reste tel quel	: copied into a DevHub volume, the folder stays as it is
+ : copié dans un volume DevHub, l'ancien est gardé	: copied into a DevHub volume, the old one is kept
+Dossier du serveur 	Server folder 
+ variable(s) : 	 variable(s): 
+Point d'entrée 	Entrypoint 
+ : rejoint, sous le nom 	: joined, under the name 
+Pas de limite : DevHub lui donne celles par défaut (	No limit: DevHub gives it the default ones (
+ vCPU), modifiables ensuite	 vCPU), editable afterwards
+Limites : 	Limits: 
+Ne redémarrait pas seul : il restera ainsi (réglable ensuite)	Did not restart on its own: it stays that way (can be changed afterwards)
+Non repris : 	Not kept: 
+Suivi dans le projet 	Followed in the project 
+ : DevHub le démarre, l'arrête, ouvre son terminal et change ses limites, sans l'avoir créé. 	: DevHub starts it, stops it, opens its terminal and changes its limits, without having created it. 
+Ses variables, ses ports et son image restent gérés par ce qui l'a lancé	Its variables, ports and image stay managed by whatever started it
+Ce conteneur n'a pas été créé par DevHub. Pour le gérer d'ici, rattache-le à un projet : suivi tel quel, ou repris par DevHub.	This container wasn't created by DevHub. To manage it from here, attach it to a project: followed as it is, or taken over by DevHub.
+Limite de RAM 	RAM limit 
+Limite de CPU 	CPU limit 
+Appliquées à chaud, sans redémarrage. Vide = tout le serveur (	Applied live, without a restart. Empty = the whole server (
+Enregistrer les limites	Save the limits
+>aucune	none
+un shell dans le conteneur (bash, sinon sh)	a shell in the container (bash, else sh)
+Changer de projet ou reprendre	Change project or take over
+Rattacher à un projet	Attach to a project
+pour le gérer depuis DevHub	to manage it from DevHub
+Comment DevHub le prend en main	How DevHub takes charge of it
+Rien n'est recréé, aucune coupure. DevHub le montre dans le projet, le démarre, l'arrête, lit ses journaux, ouvre un terminal et change ses limites CPU et RAM à chaud. Ce qui l'a lancé reste son propriétaire.	Nothing is recreated, no downtime. DevHub shows it in the project, starts it, stops it, reads its logs, opens a terminal and changes its CPU and RAM limits live. Whatever started it remains its owner.
+DevHub le recrée à l'identique sous son nom, avec la même image, les mêmes variables, ports et données. Ensuite tout se modifie comme un conteneur DevHub. Quelques secondes de coupure.	DevHub recreates it identically under its own name, with the same image, variables, ports and data. After that, everything can be changed like a DevHub container. A few seconds of downtime.
+Suivre	Follow
+Reprendre	Take over
+Aucun projet pour l'instant : crée-en un, ou choisis « Reprendre ».	No project yet: create one, or choose “Take over”.
+Il rejoint le réseau privé du projet sous le nom 	It joins the project's private network under the name 
+, et les profils qui voient ce projet le voient aussi.	, and the profiles that see this project see it too.
+Où le mettre	Where to put it
+Un projet à lui seul	A project of its own
+Nouveau projet avec toute la pile compose (	New project with the whole compose stack (
+ conteneurs)	 containers)
+Dans le projet 	In the project 
+Nom du conteneur	Container name
+(toute la pile)	(the whole stack)
+Avec toute la pile, chaque conteneur garde le nom de son service : 	With the whole stack, each container keeps the name of its service: 
+Ports ouverts sur le serveur	Ports open on the server
+(serveur seul)	(server only)
+Ouvert sur Internet	Open to the Internet
+Adresse HTTPS de DevHub	DevHub HTTPS address
+Fermé (réseau privé seulement)	Closed (private network only)
+Les projets le joignent toujours par le réseau privé : un port fermé ne coupe que l'accès depuis Internet.	Projects still reach it over the private network: a closed port only cuts access from the Internet.
+Ce que DevHub a trouvé	What DevHub found
+DevHub supprime l'ancien conteneur.	DevHub removes the old container.
+ Les autres services de la pile continuent de tourner et le fichier compose n'est pas touché. Mais un 	 The other services of the stack keep running and the compose file is not touched. But a 
+ le recréerait en double : retire ce service du fichier compose.	 would create it again as a duplicate: remove this service from the compose file.
+Rattacher	Attach
+Ne plus suivre 	Stop following 
+Il quitte le projet et son réseau, et redevient un conteneur hors DevHub. Il continue de tourner.	It leaves the project and its network, and becomes a container outside DevHub again. It keeps running.
+Ne plus suivre	Stop following
+Suivre ou reprendre	Follow or take over
+Ce que DevHub peut faire	What DevHub can do
+Démarrer, arrêter, redémarrer	Start, stop, restart
+Journaux, terminal, statistiques	Logs, terminal, statistics
+Limites CPU et RAM	CPU and RAM limits
+>oui, à chaud	yes, live
+Joindre le réseau du projet	Join the project's network
+Variables, ports, image, commande	Variables, ports, image, command
+Fichiers, volumes, adresse HTTPS	Files, volumes, HTTPS address
+>oui	yes
+>non	no
+>ne plus suivre	stop following
+Jamais rattachables : DevHub lui-même, ses conteneurs temporaires (installation, mise à jour, construction) et ceux d'un autre DevHub.	Never attachable: DevHub itself, its temporary containers (installation, update, build) and those of another DevHub.
+ n'est plus suivi : il redevient un conteneur hors DevHub.	 is no longer followed: it becomes a container outside DevHub again.
+ est suivi dans le projet 	 is followed in the project 
+RAM : entre 6 et 	RAM: between 6 and 
+CPU : entre 0,01 et 	CPU: between 0.01 and 
+Limites enregistrées.	Limits saved.
+ce conteneur n'est pas dans une pile compose	this container isn't part of a compose stack
+Reprise en cours : 	Takeover in progress: 
+. Les données sont copiées, puis l'ancien conteneur est supprimé.	. The data is copied, then the old container is removed.
+ Retire ces services du fichier compose de 	 Remove these services from the compose file of 
+ : un docker compose up les recréerait en double.	: a docker compose up would create them again as duplicates.
+ ne peut pas rejoindre un projet : il appartient à DevHub ou à un autre DevHub	 can't join a project: it belongs to DevHub or to another DevHub
+ est sur le réseau du serveur (network_mode: host) : il joint déjà tout, il ne peut pas rejoindre le réseau d'un projet	 is on the server's network (network_mode: host): it already reaches everything, it can't join a project's network
+aucun conteneur à reprendre	no container to take over
+deux conteneurs ne peuvent pas s'appeler 	two containers can't both be named 
+ ne peut pas être repris : 	 can't be taken over: 
+ appartient à DevHub ou à un autre DevHub	 belongs to DevHub or to another DevHub
+ est en UDP : il ne peut pas avoir d'adresse HTTPS	 is UDP: it can't have an HTTPS address
+ est un fichier du serveur, pas un dossier : DevHub ne peut le mettre dans un volume. Garde ce conteneur en « Suivre », ou monte un dossier à la place.	 is a file of the server, not a folder: DevHub can't put it in a volume. Keep this container in “Follow”, or mount a folder instead.
+ illisible (code 	 unreadable (code 
+il est sur le réseau du serveur (network_mode: host) : DevHub ne met ses conteneurs que sur leurs propres réseaux	it is on the server's network (network_mode: host): DevHub only puts its containers on their own networks
+il partage le réseau d'un autre conteneur (network_mode: container) : DevHub ne sait pas le refaire	it shares another container's network (network_mode: container): DevHub can't recreate that
+il pilote Docker ou un autre service du serveur (	it controls Docker or another service of the server (
+) : garde-le en « Suivre »	): keep it in “Follow”
+l'utilisateur 	the user 
+ (celui de l'image à la place)	 (the image's instead)
+le dossier de travail 	the working folder 
+le mode privilégié	privileged mode
+les droits ajoutés (	added capabilities (
+les périphériques du serveur	the server's devices
+les noms d'hôtes ajoutés (extra_hosts)	added host names (extra_hosts)
+le montage temporaire 	the temporary mount 
+En attente : reprise de 	Waiting: takeover of 
+Arrêt de 	Stopping 
+Copie des données de 	Copying the data of 
+Suppression de 	Removing 
+ impossible (code 	 failed (code 
+ remis comme avant	 put back as it was
 Autres profils : seulement leurs projets, selon leurs droits (terminal et fichiers compris ou non)	Other profiles: only their projects, according to their rights (terminal and files included or not)
 Autres projets liés	Other linked projects
 Avec les droits du profil qui l'autorise : tout le panel pour un administrateur, ses projets pour les autres.	With the rights of the profile that allows it: the whole panel for an administrator, their projects for others.

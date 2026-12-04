@@ -6,6 +6,7 @@ mod db;
 mod deploy;
 mod docker;
 mod files;
+mod followed;
 mod github;
 mod host;
 mod i18n;
@@ -19,6 +20,7 @@ mod ops;
 mod password;
 mod proxy;
 mod stacks;
+mod takeover;
 mod terminal;
 mod timefmt;
 mod tls;
@@ -371,6 +373,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/projects/{name}/logs/stream", get(live::logs))
         .route("/containers/{name}", get(web::containers::page))
         .route("/containers/{name}/logs/stream", get(live::container_logs))
+        .route("/containers/{name}/terminal/ws", get(terminal::ws_container))
         .route("/containers/{name}/{action}", post(web::containers::action))
         .route("/projects/{name}/logs/download", get(web::project::logs_download))
         .route("/projects/{name}/files", get(web::files::browse))
@@ -448,6 +451,8 @@ fn spawn_stats_collector(st: AppState) {
                 .collect();
             // The server's other containers too (shown to administrators in the projects list).
             let others = docker::others(&st.docker, &names, st.cfg.self_container.as_deref()).await;
+            // Followed containers back on their project's network (made again by compose…).
+            followed::reconcile(&st, &others).await;
             let others: Vec<docker::Other> = others.into_iter().filter(|o| o.kind != docker::OtherKind::DevHub).collect();
             let (all, me, other_stats) = tokio::join!(
                 futures_util::future::join_all(names.iter().map(|n| docker::status(&st.docker, n))),

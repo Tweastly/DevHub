@@ -940,7 +940,7 @@ pub async fn logs(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
 }
 
 /// Interactive shell (xterm over a WebSocket), connected the first time its panel opens.
-const TERMINAL_JS: &str = r#"
+pub(super) const TERMINAL_JS: &str = r#"
 (()=>{
 const det=document.getElementById('shell'),box=document.getElementById('term');if(!det||!box)return;
 let term=null,fit=null;

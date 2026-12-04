@@ -12,7 +12,7 @@ pub struct Build {
     pub error: Option<String>,
 }
 
-fn set_step(st: &AppState, name: &str, step: String) {
+pub(crate) fn set_step(st: &AppState, name: &str, step: String) {
     st.builds.lock().unwrap().insert(name.to_string(), Build { step, error: None });
 }
 
@@ -524,6 +524,8 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
         entrypoint: np.entrypoint.clone(),
         build: np.build.clone(),
         stack: np.stack.clone(),
+        networks: Vec::new(),
+        taken_from: None,
     };
     {
         let c = st.db.lock().unwrap();
