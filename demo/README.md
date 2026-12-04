@@ -1,6 +1,6 @@
 # Démo en lecture seule
 
-La démo publiée sur GitHub Pages est faite de vraies pages de DevHub, enregistrées depuis un DevHub lancé à part avec de faux projets. Elle ne touche aucun serveur réel : aucune adresse IP, aucun domaine ni secret d'une installation en service ne peut s'y retrouver.
+La démo publiée sur Cloudflare Pages est faite de vraies pages de DevHub, enregistrées depuis un DevHub lancé à part avec de faux projets. Elle ne touche aucun serveur réel : aucune adresse IP, aucun domaine ni secret d'une installation en service ne peut s'y retrouver.
 
 ## Comment elle est faite
 
@@ -9,7 +9,8 @@ Le workflow `.github/workflows/demo.yml` tourne après chaque image publiée de 
 1. il lance le binaire DevHub de ce commit sur la machine de GitHub, sans nom de domaine (`DEVHUB_DOMAIN=127.0.0.1`) ;
 2. `build.js` termine l'installation dans le navigateur (compte « Camille », mot de passe aléatoire), branche le MCP comme le ferait Claude, puis crée les projets de démo avec les mêmes outils qu'un assistant : un projet de plusieurs conteneurs importé d'un `docker-compose.yml` (nginx, API Node.js, PostgreSQL, Redis), un site public, un bot, une base et un projet arrêté ;
 3. il ajoute 30 jours d'historique CPU et mémoire, enregistre toutes les pages (en français et en anglais), puis les réécrit en fichiers statiques ;
-4. il remplace `127.0.0.1` par `localhost` et s'arrête si une adresse IP publique reste dans les fichiers.
+4. il remplace `127.0.0.1` par `localhost` et s'arrête si une adresse IP publique reste dans les fichiers ;
+5. il publie le dossier sur Cloudflare Pages (`wrangler pages deploy`), avec les secrets du dépôt `CLOUDFLARE_API_TOKEN` (droit « Cloudflare Pages : Modifier ») et `CLOUDFLARE_ACCOUNT_ID`. Le projet Pages (`devhub-demo`, ou la variable `CLOUDFLARE_PAGES_PROJECT`) est créé au premier passage, et la variable `DEMO_DOMAIN` lui ajoute son domaine. Sans ces secrets, la démo est construite mais pas publiée.
 
 ## Ce que fait la démo
 

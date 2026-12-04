@@ -1,10 +1,12 @@
-# Publishes the read-only demo of DevHub on GitHub Pages (https://<owner>.github.io/<repo>/),
-# each time the image of a new commit of main is published (workflow "image"): DevHub of
-# that commit runs here on its own, with made-up projects, and its pages are recorded as
-# static files (demo/build.js, demo/README.md). Nothing comes from a real server: no
-# address, domain or secret of a DevHub in use can end up in the demo.
+# Publishes the read-only demo of DevHub on Cloudflare Pages, each time the image of a new
+# commit of main is published (workflow "image"): DevHub of that commit runs here on its
+# own, with made-up projects, and its pages are recorded as static files (demo/build.js,
+# demo/README.md). Nothing comes from a real server: no address, domain or secret of a
+# DevHub in use can end up in the demo.
 #
-# GitHub Pages must use "GitHub Actions" as its source (Settings > Pages).
+# Repository secrets: CLOUDFLARE_API_TOKEN (permission "Cloudflare Pages: Edit") and
+# CLOUDFLARE_ACCOUNT_ID. Optional variables: CLOUDFLARE_PAGES_PROJECT (default devhub-demo),
+# created on the first run, and DEMO_DOMAIN, the demo's own domain, attached to it. Without the secrets the demo is built but not published.
 # A failed run changes nothing: the previous demo stays online.
 name: demo
 
@@ -17,8 +19,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # A run in progress always finishes (main can move faster than a demo is built): the
 # newest commit waits for it, older waiting ones are dropped.
@@ -81,18 +81,27 @@ jobs:
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/devhub.log"
 
-      - name: Upload
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: ${{ runner.temp }}/site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - name: Publish on GitHub Pages
-        id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Publish on Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'devhub-demo' }}
+          DOMAIN: ${{ vars.DEMO_DOMAIN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing: the demo is built, not published."
+            exit 0
+          fi
+          npm install --no-save --no-package-lock --silent wrangler@4
+          # The project is made on the first run (it fails, harmlessly, once it exists).
+          npx wrangler pages project create "$PROJECT" --production-branch main || true
+          npx wrangler pages deploy "$RUNNER_TEMP/site" --project-name "$PROJECT" --branch main \
+            --commit-hash "$SHA" --commit-message "DevHub ${SHA::7}" --commit-dirty=true
+          # The demo's own domain (variable DEMO_DOMAIN), attached to the project once. Its DNS
+          # record (CNAME to <project>.pages.dev) is added in Cloudflare, see demo/README.md.
+          if [ -n "$DOMAIN" ]; then
+            curl -sS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+              --data "{\"name\":\"$DOMAIN\"}" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT/domains" \
+              | grep -q '"success":true' && echo "Domaine ajouté." || echo "Domaine déjà là (ou refusé, voir Cloudflare)."
+          fi
