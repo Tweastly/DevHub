@@ -32,6 +32,11 @@ webauthn-rs = "0.5"
 serde_yaml = "0.9"
 
 [profile.release]
-# Rebuilds on the server (no prebuilt binary yet) only recompile what changed:
-# the target dir lives in a Docker cache mount (see Dockerfile).
+# Rebuilds only recompile what changed: GitHub keeps the previous target directory
+# (:target-cache, see .github/workflows/image.yml).
 incremental = true
+
+# DevHub's own code isn't optimised (its dependencies are, at the default level): it compiles
+# in ~17 s instead of ~55 s, for an image published sooner after each commit.
+[profile.release.package.devhub]
+opt-level = 0
