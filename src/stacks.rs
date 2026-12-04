@@ -466,3 +466,420 @@ mod tests {
         assert_eq!(db::stack_entry(&chosen, &members).unwrap().name, "s-api");
     }
 }
+
+// ---------- Adding a container to a project (« Ajouter un conteneur ») ----------
+
+/// Where a new container's image comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A key of `docker::TEMPLATES` (not a game server).
+    Template(String),
+    /// Any image of a registry.
+    Image(String),
+    /// Built from a Git repository (its Dockerfile at the root), like a docker-compose `build:`.
+    Git { repo: String, branch: Option<String> },
+}
+
+/// Who reaches a new container.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Access {
+    /// Only the project's containers, by its short name: no address.
+    Internal,
+    /// An address of its own, `<projet>-<court>.<domaine>` (private until made public).
+    Subdomain,
+    /// A path of the project's address (`<projet>.<domaine>/admin`); `keep`: the app gets
+    /// the path as it is, else it is taken off.
+    Path { path: String, keep: bool },
+}
+
+/// A container to add to a project, as chosen in the form.
+#[derive(Clone, Debug)]
+pub struct NewContainer {
+    /// Its name in the project (and on its network): the container is `<projet>-<court>`.
+    pub short: String,
+    pub source: Source,
+    /// The app's web port (None: no web port, a worker).
+    pub port: Option<u16>,
+    pub access: Access,
+    /// Databases and caches of the project whose connection URL it gets (DATABASE_URL…).
+    pub receive: Vec<String>,
+    /// Containers of the project that get its address (`<COURT>_URL`, or its connection URL
+    /// for a database). Their container is recreated.
+    pub give: Vec<String>,
+    /// Its limits (None = the server-wide defaults).
+    pub memory_mb: Option<i64>,
+    pub cpus: Option<f64>,
+}
+
+/// A short name: a-z, 0-9 and dashes, starting with a letter, not ending with a dash.
+pub fn valid_short(short: &str) -> R<()> {
+    let ok = short.len() <= 31
+        && short.starts_with(|c: char| c.is_ascii_lowercase())
+        && !short.ends_with('-')
+        && short.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok { Ok(()) } else { Err(format!("nom dans le projet invalide : « {short} » (a-z, 0-9 et tirets, en commençant par une lettre)")) }
+}
+
+/// The container's name: `<projet>-<court>`, 32 characters at most.
+pub fn member_name(stack: &str, short: &str) -> R<String> {
+    valid_short(short)?;
+    let name = format!("{stack}-{short}");
+    if name.len() > 32 {
+        return Err(format!("{name} est trop long (32 caractères max) : choisis un nom plus court dans le projet"));
+    }
+    ops::valid_name(&name)?;
+    Ok(name)
+}
+
+/// The variable another container gets with its address: "admin" → "ADMIN_URL".
+pub fn url_var(short: &str) -> String {
+    format!("{}_URL", short.to_ascii_uppercase().replace('-', "_"))
+}
+
+/// Its address on the project's network: "http://admin:4000".
+pub fn given_url(short: &str, port: u16) -> String {
+    format!("http://{short}:{port}")
+}
+
+/// The variables a new container gets from the project's databases and caches. Two of the
+/// same kind: the second one's variable is prefixed with its short name (SHOP2_DATABASE_URL).
+pub fn received_env(sources: &[&db::Project]) -> std::collections::BTreeMap<String, String> {
+    let mut env = std::collections::BTreeMap::new();
+    for p in sources {
+        let Some((key, url, _)) = p.connection() else { continue };
+        let key = if env.contains_key(key) { format!("{}_{key}", p.short_name().to_ascii_uppercase().replace('-', "_")) } else { key.to_string() };
+        env.insert(key, url);
+    }
+    env
+}
+
+/// What the containers it is given to get: a database's connection URL, else its address.
+pub fn given_var(p: &db::Project) -> Option<(String, String)> {
+    if let Some((key, url, _)) = p.connection() {
+        return Some((key.to_string(), url));
+    }
+    let port = p.first_http()?.container;
+    Some((url_var(p.short_name()), given_url(p.short_name(), port)))
+}
+
+/// Templates a container of a project may start from: not the game servers.
+pub fn container_templates() -> impl Iterator<Item = &'static str> {
+    docker::TEMPLATES.iter().map(|t| t.0).filter(|t| !matches!(*t, "minecraft" | "pocketmine"))
+}
+
+/// What adding the container does, checked before anything is created.
+pub struct Plan {
+    pub np: ops::NewProject,
+    pub extras: ops::Extras,
+    /// Path of the project's address and whether it is taken off.
+    pub route: Option<(String, bool)>,
+    /// Its web port (the one asked, or the template's).
+    pub port: Option<u16>,
+}
+
+/// Checks the new container against the project and its containers (`members`).
+pub fn plan(stack: &db::Stack, members: &[db::Project], nc: &NewContainer) -> R<Plan> {
+    let s = &stack.name;
+    let short = nc.short.trim();
+    let name = member_name(s, short)?;
+    if members.iter().any(|m| m.short_name() == short || m.name == name) {
+        return Err(format!("« {short} » est déjà un conteneur de {s}"));
+    }
+    let (template, image, build, service) = match &nc.source {
+        Source::Template(t) if container_templates().any(|x| x == t) => (t.clone(), None, None, false),
+        Source::Template(t) => return Err(format!("modèle inconnu : {t}")),
+        Source::Image(i) => {
+            let i = i.trim();
+            if i.is_empty() {
+                return Err("indique l'image Docker".into());
+            }
+            ("custom".to_string(), Some(crate::web::images::reference(i)?), None, true)
+        }
+        Source::Git { repo, branch } => {
+            let r = repo.trim();
+            if r.is_empty() {
+                return Err("indique le dépôt Git".into());
+            }
+            let full = match branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                Some(b) if !r.contains('#') => format!("{r}#{b}"),
+                _ => r.to_string(),
+            };
+            let (repo, git_ref) = crate::imagebuild::parse_repo(&full)?;
+            ("custom".to_string(), None, Some(crate::imagebuild::BuildSpec { repo, git_ref, ..Default::default() }), true)
+        }
+    };
+    let is_db = matches!(template.as_str(), "postgres" | "redis" | "mariadb");
+    // A database or a cache has no web port: the others reach it on the project's network.
+    let port = if is_db { None } else { nc.port.or((template == "site").then_some(8000)) };
+    let route = match &nc.access {
+        _ if is_db && nc.access != Access::Internal => {
+            return Err("une base de données ou un cache ne se sert pas sur le web : choisis « Seulement les conteneurs du projet »".into());
+        }
+        Access::Internal => None,
+        _ if port.is_none() => return Err("indique le port de l'appli pour lui donner une adresse".into()),
+        Access::Subdomain => None,
+        Access::Path { path, keep } => {
+            if db::stack_entry(stack, members).is_none() {
+                return Err(format!("{s} n'a pas encore de conteneur d'entrée (un conteneur avec une adresse) : un chemin sur son adresse n'est pas possible. Choisis un sous-domaine."));
+            }
+            Some((normalize_path(path)?, !keep))
+        }
+    };
+    let mut sources = Vec::new();
+    for r in nc.receive.iter().filter(|r| !r.is_empty()) {
+        match members.iter().find(|m| (m.name == *r || m.short_name() == r) && m.connection().is_some()) {
+            Some(m) => sources.push(m),
+            None => return Err(format!("{r} n'est pas une base de données ou un cache de {s}")),
+        }
+    }
+    for g in nc.give.iter().filter(|g| !g.is_empty()) {
+        match members.iter().find(|m| m.name == *g || m.short_name() == g) {
+            None => return Err(format!("{g} n'est pas un conteneur de {s}")),
+            Some(m) if m.is_database() => return Err(format!("{g} est une base de données : elle n'a pas besoin d'adresse")),
+            Some(_) if !is_db && port.is_none() => return Err(format!("indique le port de l'appli pour donner son adresse à {g}")),
+            Some(_) => {}
+        }
+    }
+    let np = ops::NewProject {
+        name,
+        template,
+        image,
+        ports: port.map(ops::PortSpec::http).into_iter().collect(),
+        service,
+        alias: Some(short.to_string()),
+        env: received_env(&sources),
+        build,
+        stack: Some(s.clone()),
+        ..Default::default()
+    };
+    let extras = ops::Extras { memory_mb: nc.memory_mb, cpus: nc.cpus, no_domain: nc.access != Access::Subdomain };
+    Ok(Plan { np, extras, route, port })
+}
+
+/// Adds a container to the project: created (its image pulled or built in the background),
+/// then its path on the project's address and its address given to the containers chosen.
+/// Returns it, and what could not be done after it was created.
+pub async fn add_container(st: &AppState, stack: &str, nc: &NewContainer, actor: &str) -> R<(db::Project, Vec<String>)> {
+    let (s, members) = load(st, stack)?;
+    let plan = plan(&s, &members, nc)?;
+    if let Some((path, _)) = &plan.route {
+        if db::routes_of(&st.db.lock().unwrap(), stack).iter().any(|r| &r.path == path) {
+            return Err(format!("{path} est déjà utilisé dans {stack}"));
+        }
+    }
+    // The project's address stays on the container that serves it now.
+    let entry = db::stack_entry(&s, &members).map(|e| e.name).filter(|_| s.entry.is_none());
+    let p = ops::create_with(st, plan.np, plan.extras, actor).await?;
+    let mut warnings = Vec::new();
+    if let Some(e) = entry.filter(|_| p.first_http().is_some()) {
+        if let Err(e) = set_entry(st, stack, Some(&e), actor) {
+            warnings.push(e);
+        }
+    }
+    if let Some((path, strip)) = &plan.route {
+        if let Err(e) = add_route(st, stack, path, &p.name, plan.port, *strip, actor) {
+            warnings.push(e);
+        }
+    }
+    if let Some((key, url)) = given_var(&p) {
+        for g in nc.give.iter().filter(|g| !g.is_empty()) {
+            let Some(m) = members.iter().find(|m| m.name == *g || m.short_name() == g) else { continue };
+            let mut env = m.env.clone();
+            env.insert(key.clone(), url.clone());
+            if let Err(e) = ops::apply(st, &m.name, ops::Change::Env(env), actor).await {
+                warnings.push(format!("{key} non donné à {} : {e}", m.short_name()));
+            }
+        }
+    }
+    db::audit(&st.db.lock().unwrap(), actor, "stack.add", &format!("{stack} + {}", p.short_name()));
+    Ok((p, warnings))
+}
+
+/// A project of one container becomes a project of several: a project of the same name is
+/// made around it (it keeps its address), then the new container is added.
+pub async fn grow(st: &AppState, container: &str, nc: &NewContainer, actor: &str) -> R<(db::Project, Vec<String>)> {
+    let p = ops::load(st, container)?;
+    if let Some(s) = &p.stack {
+        return Err(format!("{container} est déjà dans le projet {s}"));
+    }
+    // Checked first: nothing changes if the new container can't be added.
+    let stack = db::Stack { name: container.to_string(), ..Default::default() };
+    plan(&stack, &[db::Project { stack: Some(container.to_string()), ..p }], nc)?;
+    regroup(st, container, &[container.to_string()], actor).await?;
+    add_container(st, container, nc, actor).await
+}
+
+#[cfg(test)]
+mod add_tests {
+    use super::{Access, NewContainer, Source};
+    use crate::db::{self, PortMap, Project};
+
+    fn member(name: &str, alias: Option<&str>, template: &str, port: Option<u16>) -> Project {
+        Project {
+            name: name.into(),
+            template: template.into(),
+            image: "alpine".into(),
+            git_url: None,
+            ports: port.map(|p| PortMap { container: p, host: 20000, tcp: false, udp: false }).into_iter().collect(),
+            env: Default::default(),
+            mcp_token: format!("t-{name}"),
+            created_at: 0,
+            public: false,
+            memory_mb: None,
+            cpus: None,
+            pinned: false,
+            mcp_last_used: None,
+            service: true,
+            mounts: vec![],
+            description: String::new(),
+            volume: None,
+            autostart: true,
+            auto_domain: true,
+            docker_access: false,
+            links: vec![],
+            alias: alias.map(String::from),
+            command: vec![],
+            entrypoint: vec![],
+            build: None,
+            stack: Some("shop".into()),
+        }
+    }
+
+    fn shop() -> (db::Stack, Vec<Project>) {
+        let mut pg = member("shop-db", None, "postgres", None);
+        pg.env.insert("POSTGRES_PASSWORD".into(), "pw".into());
+        let members = vec![member("shop-web", None, "custom", Some(3000)), pg, member("shop-cache", None, "redis", None)];
+        (db::Stack { name: "shop".into(), ..Default::default() }, members)
+    }
+
+    fn admin() -> NewContainer {
+        NewContainer {
+            short: "admin".into(),
+            source: Source::Git { repo: "https://example.com/shop-admin.git".into(), branch: Some("main".into()) },
+            port: Some(4000),
+            access: Access::Subdomain,
+            receive: vec!["db".into(), "shop-cache".into()],
+            give: vec!["web".into()],
+            memory_mb: Some(256),
+            cpus: Some(0.5),
+        }
+    }
+
+    #[test]
+    fn short_names() {
+        for ok in ["api", "admin-2", "w"] {
+            assert!(super::valid_short(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "2api", "-api", "api-", "Api", "a_b", "a.b", "a b"] {
+            assert!(super::valid_short(bad).is_err(), "{bad}");
+        }
+        assert_eq!(super::member_name("shop", "api").unwrap(), "shop-api");
+        // 32 characters at most for the whole name.
+        assert!(super::member_name("a-very-long-project-name", "worker").is_ok());
+        assert!(super::member_name("a-very-long-project-name", "workers2").is_err());
+    }
+
+    #[test]
+    fn urls_given_to_the_others() {
+        assert_eq!(super::url_var("admin"), "ADMIN_URL");
+        assert_eq!(super::url_var("back-office"), "BACK_OFFICE_URL");
+        assert_eq!(super::given_url("admin", 4000), "http://admin:4000");
+        let mut api = member("shop-api", Some("api"), "custom", Some(8080));
+        assert_eq!(super::given_var(&api), Some(("API_URL".into(), "http://api:8080".into())));
+        api.ports.clear();
+        assert_eq!(super::given_var(&api), None);
+        let cache = member("shop-cache", None, "redis", None);
+        assert_eq!(super::given_var(&cache), Some(("REDIS_URL".into(), "redis://shop-cache:6379".into())));
+    }
+
+    #[test]
+    fn received_variables_dont_clash() {
+        let (_, m) = shop();
+        let mut pg2 = member("shop-stats", None, "postgres", None);
+        pg2.env.insert("POSTGRES_PASSWORD".into(), "x".into());
+        let env = super::received_env(&[&m[1], &m[2], &pg2]);
+        assert_eq!(env["DATABASE_URL"], "postgres://postgres:pw@shop-db:5432/postgres");
+        assert_eq!(env["REDIS_URL"], "redis://shop-cache:6379");
+        assert!(env["STATS_DATABASE_URL"].contains("@shop-stats:5432"));
+    }
+
+    #[test]
+    fn a_container_from_git() {
+        let (s, m) = shop();
+        let p = super::plan(&s, &m, &admin()).unwrap();
+        assert_eq!(p.np.name, "shop-admin");
+        assert_eq!(p.np.alias.as_deref(), Some("admin"));
+        assert_eq!(p.np.stack.as_deref(), Some("shop"));
+        assert_eq!(p.np.template, "custom");
+        assert!(p.np.service);
+        let b = p.np.build.unwrap();
+        assert_eq!((b.repo.as_str(), b.git_ref.as_deref()), ("https://example.com/shop-admin.git", Some("main")));
+        assert_eq!(p.np.ports.len(), 1);
+        assert_eq!(p.np.env.keys().collect::<Vec<_>>(), ["DATABASE_URL", "REDIS_URL"]);
+        assert!(!p.extras.no_domain);
+        assert_eq!((p.extras.memory_mb, p.extras.cpus), (Some(256), Some(0.5)));
+        assert!(p.route.is_none());
+    }
+
+    #[test]
+    fn what_is_refused() {
+        let (s, m) = shop();
+        let with = |f: &dyn Fn(&mut NewContainer)| {
+            let mut nc = admin();
+            f(&mut nc);
+            super::plan(&s, &m, &nc).err().unwrap_or_default()
+        };
+        assert!(with(&|n| n.short = "web".into()).contains("déjà"));
+        assert!(with(&|n| n.short = "Admin".into()).contains("invalide"));
+        assert!(with(&|n| n.receive = vec!["web".into()]).contains("n'est pas une base"));
+        assert!(with(&|n| n.give = vec!["db".into()]).contains("base de données"));
+        assert!(with(&|n| n.give = vec!["nope".into()]).contains("n'est pas un conteneur"));
+        assert!(with(&|n| n.port = None).contains("port"));
+        assert!(with(&|n| {
+            n.port = None;
+            n.access = Access::Internal;
+        })
+        .contains("donner son adresse"));
+        assert!(with(&|n| n.source = Source::Template("minecraft".into())).contains("modèle inconnu"));
+        assert!(with(&|n| n.source = Source::Git { repo: "git@example.com:a.git".into(), branch: None }).contains("dépôt Git"));
+        assert!(with(&|n| n.source = Source::Image(" ".into())).contains("image"));
+        assert!(with(&|n| {
+            n.source = Source::Template("redis".into());
+            n.give.clear();
+        })
+        .contains("ne se sert pas sur le web"));
+        assert!(with(&|n| n.access = Access::Path { path: "/".into(), keep: false }).contains("chemin invalide"));
+    }
+
+    #[test]
+    fn databases_paths_and_workers() {
+        let (s, m) = shop();
+        let mut nc = admin();
+        nc.short = "stats".into();
+        nc.source = Source::Template("mariadb".into());
+        nc.access = Access::Internal;
+        nc.receive.clear();
+        let p = super::plan(&s, &m, &nc).unwrap();
+        // No port for a database, even one typed, and no address.
+        assert!(p.np.ports.is_empty() && p.extras.no_domain && !p.np.service);
+        let mut nc = admin();
+        nc.access = Access::Path { path: "admin/".into(), keep: false };
+        let p = super::plan(&s, &m, &nc).unwrap();
+        assert_eq!(p.route, Some(("/admin".to_string(), true)));
+        assert!(p.extras.no_domain);
+        // No container serves the project's address yet: no path on it.
+        let no_web: Vec<Project> = m.iter().filter(|x| x.first_http().is_none()).cloned().collect();
+        assert!(super::plan(&s, &no_web, &nc).err().unwrap().contains("conteneur d'entrée"));
+        let mut nc = admin();
+        nc.short = "worker".into();
+        nc.port = None;
+        nc.access = Access::Internal;
+        nc.give.clear();
+        nc.source = Source::Image("ghcr.io/example/worker:1".into());
+        let p = super::plan(&s, &m, &nc).unwrap();
+        assert!(p.np.ports.is_empty() && p.np.image.as_deref() == Some("ghcr.io/example/worker:1"));
+        // The page template has its port.
+        nc.source = Source::Template("site".into());
+        assert_eq!(super::plan(&s, &m, &nc).unwrap().port, Some(8000));
+    }
+}
