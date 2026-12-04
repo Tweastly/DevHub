@@ -11,6 +11,7 @@ mod github;
 mod host;
 mod i18n;
 mod imagebuild;
+mod lan;
 mod install;
 mod live;
 mod mcp;
@@ -344,6 +345,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/network", get(web::network::page))
         .route("/network/domain", post(web::network::add_domain))
         .route("/network/link", post(web::network::link))
+        .route("/network/shared", post(web::network::shared_create))
+        .route("/network/shared/{name}/delete", post(web::network::shared_delete))
+        .route("/network/shared/{name}/join", post(web::network::shared_join))
+        .route("/network/shared/{name}/leave", post(web::network::shared_leave))
+        .route("/network/preset", post(web::network::preset_save))
+        .route("/network/preset/delete", post(web::network::preset_delete))
+        .route("/network/preset/apply", post(web::network::preset_apply))
         .route("/volumes/sizes", get(web::volumes::sizes))
         .route("/volumes/prune", post(web::volumes::prune))
         .route("/volumes/{volume}/delete", post(web::volumes::delete))

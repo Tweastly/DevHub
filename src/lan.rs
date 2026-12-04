@@ -1,0 +1,217 @@
+//! Networks and network configurations made from the Réseau page.
+//!
+//! A shared network (`db::SharedNet`, Docker network `devhub-lan-<name>`) is one the projects
+//! chosen join, to reach each other by their names, besides their own networks. Membership
+//! is kept in `Project.networks`, so a recreated container joins it again (`docker::create`).
+//! Isolation stays the rule: only the projects added to it are on it.
+//!
+//! A network configuration (`db::NetPreset`) is a named set of settings applied to a project
+//! in one go: public or private, automatic address, shared networks, linked projects. It is
+//! applied once: changing it later doesn't change the projects it was applied to.
+
+use crate::{db, docker, ops, AppState};
+
+type R<T> = Result<T, String>;
+
+/// A message built in each language (its words move around the name).
+pub fn say(fr: String, en: String) -> String {
+    if crate::i18n::en() { en } else { fr }
+}
+
+/// A shared network's name: lowercase letters, digits and dashes, starting with a letter,
+/// as it becomes part of the Docker network's name.
+pub fn valid_network_name(name: &str) -> R<()> {
+    let ok = (1..=30).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.ends_with('-');
+    if ok { Ok(()) } else { Err("Nom de réseau invalide : minuscules, chiffres et tirets (30 au plus), en commençant par une lettre.".into()) }
+}
+
+/// A configuration's name: any text, kept short.
+pub fn valid_preset_name(name: &str) -> R<()> {
+    let n = name.chars().count();
+    if n == 0 || n > 40 { Err("Donne un nom à la configuration (40 caractères au plus).".into()) } else { Ok(()) }
+}
+
+/// The projects on a shared network.
+pub fn members(projects: &[db::Project], name: &str) -> Vec<String> {
+    let net = docker::lan_network(name);
+    projects.iter().filter(|p| p.networks.iter().any(|x| x.network == net)).map(|p| p.name.clone()).collect()
+}
+
+pub async fn create(st: &AppState, name: &str, description: &str, actor: &str) -> R<()> {
+    let name = name.trim().to_ascii_lowercase();
+    valid_network_name(&name)?;
+    if db::shared_networks(&st.db.lock().unwrap()).iter().any(|n| n.name == name) {
+        return Err(say(format!("Le réseau {name} existe déjà."), format!("The network {name} already exists.")));
+    }
+    docker::ensure_network(&st.docker, &docker::lan_network(&name)).await.map_err(|e| format!("{e:#}"))?;
+    let c = st.db.lock().unwrap();
+    db::add_shared_network(&c, &db::SharedNet { name: name.clone(), description: description.trim().to_string(), created_at: db::now() }).map_err(|e| format!("{e:#}"))?;
+    db::audit(&c, actor, "network.create", &name);
+    Ok(())
+}
+
+/// Takes every project off the network, then removes it. The configurations that named it
+/// forget it.
+pub async fn delete(st: &AppState, name: &str, actor: &str) -> R<()> {
+    let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
+    for p in members(&projects, name) {
+        leave(st, name, &p, actor).await?;
+    }
+    let net = docker::lan_network(name);
+    // Containers put on it outside DevHub leave it too, so it can go.
+    if let Ok(n) = st.docker.inspect_network::<String>(&net, None).await {
+        for c in n.containers.unwrap_or_default().into_values().filter_map(|c| c.name) {
+            docker::leave_named(&st.docker, &c, &net).await;
+        }
+    }
+    let _ = st.docker.remove_network(&net).await;
+    let c = st.db.lock().unwrap();
+    for mut p in db::net_presets(&c).into_iter().filter(|p| p.networks.iter().any(|n| n == name)) {
+        p.networks.retain(|n| n != name);
+        let _ = db::save_net_preset(&c, &p);
+    }
+    db::remove_shared_network(&c, name).map_err(|e| format!("{e:#}"))?;
+    db::audit(&c, actor, "network.delete", name);
+    Ok(())
+}
+
+/// Puts `project` on the network, live when its container exists (else at its creation).
+pub async fn join(st: &AppState, name: &str, project: &str, actor: &str) -> R<()> {
+    if !db::shared_networks(&st.db.lock().unwrap()).iter().any(|n| n.name == name) {
+        return Err(say(format!("réseau introuvable : {name}"), format!("network not found: {name}")));
+    }
+    let mut p = ops::load(st, project)?;
+    let net = docker::lan_network(name);
+    if p.networks.iter().any(|x| x.network == net) {
+        return Err(say(format!("{project} est déjà sur le réseau {name}."), format!("{project} is already on the network {name}.")));
+    }
+    p.networks.push(db::ExtraNet { network: net.clone(), aliases: docker::lan_aliases(&p) });
+    {
+        let c = st.db.lock().unwrap();
+        db::save_project(&c, &p).map_err(|e| format!("{e:#}"))?;
+        db::audit(&c, actor, "network.join", &format!("{project} → {name}"));
+    }
+    if docker::state(&st.docker, project).await != "absent" {
+        docker::ensure_network(&st.docker, &net).await.map_err(|e| format!("{e:#}"))?;
+        docker::join_named(&st.docker, &docker::container_name(project), &net, &docker::lan_aliases(&p)).await.map_err(|e| format!("{e:#}"))?;
+    }
+    Ok(())
+}
+
+pub async fn leave(st: &AppState, name: &str, project: &str, actor: &str) -> R<()> {
+    let mut p = ops::load(st, project)?;
+    let net = docker::lan_network(name);
+    p.networks.retain(|x| x.network != net);
+    {
+        let c = st.db.lock().unwrap();
+        db::save_project(&c, &p).map_err(|e| format!("{e:#}"))?;
+        db::audit(&c, actor, "network.leave", &format!("{project} ← {name}"));
+    }
+    docker::leave_named(&st.docker, &docker::container_name(project), &net).await;
+    Ok(())
+}
+
+/// What applying `preset` to `p` changes, in order: (change, description). Nothing for what
+/// is already so; a project linked to itself or a missing one is left out.
+pub fn plan(preset: &db::NetPreset, p: &db::Project, projects: &[db::Project]) -> Vec<Step> {
+    let mut out = Vec::new();
+    if let Some(public) = preset.public.filter(|v| *v != p.public) {
+        out.push(Step::Public(public));
+    }
+    if let Some(auto) = preset.auto_domain.filter(|v| *v != p.auto_domain) {
+        out.push(Step::AutoDomain(auto));
+    }
+    for n in &preset.networks {
+        if !p.networks.iter().any(|x| x.network == docker::lan_network(n)) {
+            out.push(Step::Join(n.clone()));
+        }
+    }
+    for t in &preset.links {
+        if t != &p.name && !p.links.contains(t) && projects.iter().any(|o| &o.name == t) {
+            out.push(Step::Link(t.clone()));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Public(bool),
+    AutoDomain(bool),
+    Join(String),
+    Link(String),
+}
+
+/// Applies a configuration to a project; returns how many changes it made.
+pub async fn apply(st: &AppState, preset: &db::NetPreset, project: &str, actor: &str) -> R<usize> {
+    let p = ops::load(st, project)?;
+    let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
+    let steps = plan(preset, &p, &projects);
+    for s in &steps {
+        match s {
+            Step::Public(v) => ops::apply(st, project, ops::Change::SetPublic(*v), actor).await?,
+            Step::AutoDomain(v) => ops::apply(st, project, ops::Change::AutoDomain(*v), actor).await?,
+            Step::Join(n) => join(st, n, project, actor).await?,
+            Step::Link(t) => ops::apply(st, project, ops::Change::Link { target: t.clone(), env: preset.link_env }, actor).await?,
+        }
+    }
+    db::audit(&st.db.lock().unwrap(), actor, "network.preset-apply", &format!("{} → {project}", preset.name));
+    Ok(steps.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compose::tests::row;
+
+    #[test]
+    fn names() {
+        assert!(valid_network_name("backend").is_ok());
+        assert!(valid_network_name("app-2").is_ok());
+        for bad in ["", "Backend", "2app", "a_b", "app-", "a b", &"a".repeat(31)] {
+            assert!(valid_network_name(bad).is_err(), "{bad}");
+        }
+        assert!(valid_preset_name("Site public + base").is_ok());
+        assert!(valid_preset_name("").is_err() && valid_preset_name(&"x".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn a_configuration_changes_only_what_differs() {
+        let mut p = row("site");
+        p.public = true;
+        p.links = vec!["pg".into()];
+        p.networks = vec![db::ExtraNet { network: docker::lan_network("front"), aliases: vec![] }];
+        let projects = vec![p.clone(), row("pg"), row("cache")];
+        let preset = db::NetPreset {
+            name: "Interne".into(),
+            public: Some(false),
+            auto_domain: None,
+            networks: vec!["front".into(), "back".into()],
+            links: vec!["pg".into(), "cache".into(), "site".into(), "gone".into()],
+            ..Default::default()
+        };
+        assert_eq!(plan(&preset, &p, &projects), vec![Step::Public(false), Step::Join("back".into()), Step::Link("cache".into())]);
+        assert_eq!(members(&projects, "front"), vec!["site".to_string()]);
+        // Already so: nothing to do.
+        let same = db::NetPreset { public: Some(true), networks: vec!["front".into()], ..Default::default() };
+        assert!(plan(&same, &p, &projects).is_empty());
+    }
+
+    #[test]
+    fn stored_and_read_back() {
+        let c = db::open(":memory:").unwrap();
+        let p = db::NetPreset { name: "Site public".into(), public: Some(true), auto_domain: Some(true), networks: vec!["front".into()], ..Default::default() };
+        db::save_net_preset(&c, &p).unwrap();
+        assert_eq!(db::net_preset(&c, "Site public"), Some(p.clone()));
+        db::save_net_preset(&c, &db::NetPreset { description: "changée".into(), ..p.clone() }).unwrap();
+        assert_eq!(db::net_presets(&c).len(), 1, "same name replaces");
+        db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: String::new(), created_at: 1 }).unwrap();
+        assert!(db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: String::new(), created_at: 2 }).is_err());
+        assert_eq!(db::shared_networks(&c).len(), 1);
+        assert_eq!(docker::lan_name(&docker::lan_network("front")), Some("front"));
+        assert!(docker::is_devhub_network(&docker::lan_network("front")));
+    }
+}

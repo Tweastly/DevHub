@@ -1929,3 +1929,38 @@ body.setup-page { min-height: 100vh; display: grid; place-items: center; padding
   .gflow .nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gflow .zone:not(.multi) .nodes { grid-template-columns: minmax(0, 1fr); }
 }
+/* Réseau: shared networks and named network configurations. */
+.netpage .net-made .net-h b { font-size: 14px; }
+.netpage .ndesc { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.netpage .net-h form.end { margin-left: auto; }
+.netpage .net-h .end + form { margin-left: 4px; }
+.netpage .net-join { margin-top: 8px; gap: 8px; }
+.netpage .net-join .sel { height: 32px; min-height: 32px; padding: 0 28px 0 10px; font-size: 13px; width: auto; min-width: 180px; }
+.netpage .pchips { margin-top: 8px; gap: 6px; flex-wrap: wrap; }
+.netpage .pchips .tag svg { width: 11px; height: 11px; }
+.netpage .net-add input:not([type=checkbox]) { height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--card); color: var(--text); font-size: 13px; min-width: 0; }
+.netpage .pnew > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--accent); }
+.netpage .pnew > summary::-webkit-details-marker { display: none; }
+.netpage .pnew[open] > summary { margin-bottom: 12px; }
+.netpage .pform { display: grid; gap: 14px; }
+.netpage .net-add .row > input { width: auto; flex: 1 1 160px; }
+.netpage .net-add .row > input[name=description] { flex-grow: 2; }
+.netpage .pgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.netpage .pgrid .sel { height: 34px; min-height: 34px; width: 100%; }
+.netpage .pgrid input { width: 100%; }
+.netpage .pform input[type=checkbox] { width: auto; flex: none; }
+.netpage .net-made .lk-row { min-width: 0; }
+.netpage .net-made .lk-row form { margin-left: auto; }
+.netpage .net-made .lk-row .end + form { margin-left: 6px; }
+.netpage .pform label.row { flex-wrap: nowrap; align-items: center; }
+.netpage .pform label.row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow .node .ways .w.lan { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--text-body); }
+@media (max-width: 900px) {
+  .netpage .pgrid { grid-template-columns: minmax(0, 1fr); }
+  .netpage .net-join { flex-wrap: nowrap; }
+  .netpage .net-join .sel { flex: 1 1 0; width: 0; min-width: 0; }
+  .netpage .net-add .row > input:not([type=checkbox]) { flex: 1 1 100%; }
+  .netpage .checks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .netpage .net-made .lk-row form, .netpage .net-made .lk-row .end + form { margin-left: auto; }
+  .netpage .pform .field > label.row > span { white-space: normal; }
+}

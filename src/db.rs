@@ -236,6 +236,12 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS followed(container TEXT PRIMARY KEY, project TEXT NOT NULL, created_at INTEGER NOT NULL)")?;
     // Containers created outside DevHub that an administrator hid from the projects list.
     c.execute_batch("CREATE TABLE IF NOT EXISTS hidden_containers(container TEXT PRIMARY KEY)")?;
+    // Networks made from the Réseau page, that the projects chosen join, and the named network
+    // configurations applied to projects (see src/lan.rs).
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS shared_networks(name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS net_presets(name TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    )?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS stacks(
             name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', entry TEXT,
@@ -665,6 +671,79 @@ pub fn set_hidden(c: &Connection, container: &str, hidden: bool) -> anyhow::Resu
     } else {
         c.execute("DELETE FROM hidden_containers WHERE container=?1", [container])?;
     }
+    Ok(())
+}
+
+/// A network made from the Réseau page (`docker::lan_network`): the projects chosen join it
+/// and reach each other there by their names. Its members are the projects whose `networks`
+/// hold it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedNet {
+    pub name: String,
+    pub description: String,
+    pub created_at: i64,
+}
+
+pub fn shared_networks(c: &Connection) -> Vec<SharedNet> {
+    let Ok(mut s) = c.prepare("SELECT name, description, created_at FROM shared_networks ORDER BY name") else { return Vec::new() };
+    s.query_map([], |r| Ok(SharedNet { name: r.get(0)?, description: r.get(1)?, created_at: r.get(2)? }))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+pub fn add_shared_network(c: &Connection, n: &SharedNet) -> anyhow::Result<()> {
+    c.execute("INSERT INTO shared_networks(name, description, created_at) VALUES (?1,?2,?3)", params![n.name, n.description, n.created_at])?;
+    Ok(())
+}
+
+pub fn remove_shared_network(c: &Connection, name: &str) -> anyhow::Result<()> {
+    c.execute("DELETE FROM shared_networks WHERE name=?1", [name])?;
+    Ok(())
+}
+
+/// A named network configuration, applied to a project in one go: its access, its automatic
+/// address, the shared networks it joins and the projects it links to. None = left as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetPreset {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub public: Option<bool>,
+    #[serde(default)]
+    pub auto_domain: Option<bool>,
+    #[serde(default)]
+    pub networks: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    /// Linking a database also adds its connection URL to the variables.
+    #[serde(default)]
+    pub link_env: bool,
+}
+
+pub fn net_presets(c: &Connection) -> Vec<NetPreset> {
+    let Ok(mut s) = c.prepare("SELECT data FROM net_presets ORDER BY name") else { return Vec::new() };
+    s.query_map([], |r| r.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).filter_map(|d| serde_json::from_str(&d).ok()).collect())
+        .unwrap_or_default()
+}
+
+pub fn net_preset(c: &Connection, name: &str) -> Option<NetPreset> {
+    let d: String = c.query_row("SELECT data FROM net_presets WHERE name=?1", [name], |r| r.get(0)).ok()?;
+    serde_json::from_str(&d).ok()
+}
+
+/// Adds the configuration, or replaces the one of the same name.
+pub fn save_net_preset(c: &Connection, p: &NetPreset) -> anyhow::Result<()> {
+    c.execute(
+        "INSERT INTO net_presets(name, data, created_at) VALUES (?1,?2,?3) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
+        params![p.name, serde_json::to_string(p)?, now()],
+    )?;
+    Ok(())
+}
+
+pub fn remove_net_preset(c: &Connection, name: &str) -> anyhow::Result<()> {
+    c.execute("DELETE FROM net_presets WHERE name=?1", [name])?;
     Ok(())
 }
 
