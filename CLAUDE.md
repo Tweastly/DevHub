@@ -49,6 +49,9 @@
 - CSP sur toutes les pages (`auth::CSP`, `CSP_MOVING` pour le guide et `/address`) : rien ne se charge d'un autre site. Polices (`assets/fonts`) et xterm.js (`assets/xterm`, `web::xterm_assets`) sont servis par DevHub ; une mise à jour de xterm remplace les fichiers et le `?v=`.
 - Projet avec accès Docker (`docker_access`) : seul le propriétaire le gère ou y ouvre un terminal, et ni le MCP par projet ni le MCP admin n'y agissent (sauf `project_info` et `project_action`). Le MCP par projet ne répond que si l'accès IA est activé. Monter un volume : seulement ceux des projets que le profil voit (`ops::volumes_allowed`), les volumes orphelins pour un admin.
 - Réponses d'un projet : jamais de `Set-Cookie` pour `devhub_session` (`proxy::drop_session_cookies`). Défis WebAuthn, codes de passage et essais de mot de passe ont une durée et un nombre bornés.
+- Sessions : la base ne garde que le sha256 du cookie (`db::session_key`). Donner l'accès à Docker à un projet, activer les assistants IA, ajouter un passkey ou changer le mode de connexion demandent une connexion de moins de 15 minutes (`auth::recent`, sinon `/login?confirm=1`, `auth::confirm_url`).
+- Sans session, une adresse de projet qui ne mène à rien affiche la même page « Projet privé » qu'un projet privé (`proxy::private_page`) ; `/_caddy/ask` ne répond qu'à Caddy (pas d'`X-Forwarded-For`).
+- Connexions des assistants IA : un admin les révoque toutes (`/ia`), un autre profil les siennes (« Mon profil »).
 - Dépendances : `cargo audit` (`.github/workflows/audit.yml`), Dependabot, images de base épinglées par empreinte dans le `Dockerfile`, actions par commit.
 
 ## Façon de travailler

@@ -108,6 +108,24 @@ pub fn is_logged_in(st: &AppState, jar: &CookieJar) -> bool {
         .unwrap_or(false)
 }
 
+/// How long a sign-in counts as recent: giving the whole server away (Docker access, the
+/// assistants' access) or adding a way in (a passkey, the sign-in mode) asks for one, so a
+/// stolen or forgotten session alone can't.
+pub const RECENT: i64 = 15 * 60;
+
+/// The current session was opened less than `RECENT` ago.
+pub fn recent(st: &AppState, jar: &CookieJar) -> bool {
+    jar.get(COOKIE)
+        .and_then(|c| db::session_created(&st.db.lock().unwrap(), c.value()))
+        .is_some_and(|t| db::now() - t < RECENT)
+}
+
+/// Where to sign in again before such an action, then come back to `next` (a path of DevHub).
+pub fn confirm_url(st: &AppState, next: &str) -> String {
+    let next = format!("{}/{}", st.cfg.origin, next.trim_start_matches('/'));
+    format!("/login?{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("confirm", "1").append_pair("next", &next).finish())
+}
+
 /// Profile behind the current session.
 pub fn current_profile(st: &AppState, jar: &CookieJar) -> Option<db::Profile> {
     jar.get(COOKIE).and_then(|c| db::session_profile(&st.db.lock().unwrap(), c.value()))
@@ -252,6 +270,9 @@ pub async fn login_mode_set(State(st): State<AppState>, jar: CookieJar, axum::Fo
     let back = |kind: &str, msg: &str| Redirect::to(&crate::with_param("/security#login-mode", kind, msg)).into_response();
     if st.cfg.ip_mode {
         return Ok(back("err", "sans nom de domaine, la connexion se fait toujours par mot de passe"));
+    }
+    if !recent(&st, &jar) {
+        return Ok(Redirect::to(&confirm_url(&st, "/security#login-mode")).into_response());
     }
     let password = f.get("mode").map(String::as_str) == Some("password");
     let c = st.db.lock().unwrap();
@@ -405,6 +426,9 @@ pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b):
         }
         (db::OWNER, None)
     } else if let Some(p) = current_profile(&st, &jar) {
+        if !recent(&st, &jar) {
+            return Ok((StatusCode::FORBIDDEN, "reconnecte-toi d'abord : ajouter un passkey demande une connexion de moins de 15 minutes").into_response());
+        }
         (p.id, None)
     } else {
         return Ok((StatusCode::UNAUTHORIZED, "connecte-toi d'abord").into_response());

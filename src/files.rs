@@ -213,15 +213,26 @@ pub async fn download(
         check(&st, &jar, &name, auth::Need::Shell)?;
     }
     let bytes = docker::read_file(&st.docker, &name, &abs(&rel)).await.map_err(fail)?;
-    let file = rel.rsplit('/').next().unwrap_or("fichier").replace('"', "");
+    let file = rel.rsplit('/').next().unwrap_or("fichier");
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),
+            (header::CONTENT_DISPOSITION, attachment(file)),
         ],
         Body::from(bytes),
     )
         .into_response())
+}
+
+/// `Content-Disposition` of a download: the file's name can't add a parameter or a header
+/// (quotes, `;`, control characters); an accented name goes in `filename*` (RFC 6266).
+fn attachment(file: &str) -> String {
+    let plain: String = file.chars().map(|c| if c.is_ascii_graphic() && !matches!(c, '"' | '\\' | ';' | '%') || c == ' ' { c } else { '_' }).collect();
+    let encoded: String = file
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
 }
 
 fn audit(st: &AppState, who: &str, action: &str, detail: &str) {
@@ -358,6 +369,15 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_name_stays_inside_its_header() {
+        assert_eq!(attachment("notes.txt"), "attachment; filename=\"notes.txt\"; filename*=UTF-8''notes.txt");
+        let h = attachment("a\";b\r\nSet-Cookie: x=1;été.txt");
+        assert!(axum::http::HeaderValue::from_str(&h).is_ok());
+        assert_eq!(h.matches('"').count(), 2);
+        assert!(!h.contains('\r') && !h.contains('\n') && h.ends_with("%C3%A9t%C3%A9.txt"));
+    }
 
     #[test]
     fn stat_output() {

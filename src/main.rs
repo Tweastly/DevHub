@@ -532,7 +532,9 @@ async fn login_page(
     axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
 ) -> Response {
     let next = q.get("next").and_then(|n| proxy::safe_next(&st, n));
-    if auth::is_logged_in(&st, &jar) {
+    // An action that wants a recent sign-in sent the profile here: sign in again first.
+    let confirm = q.contains_key("confirm") && auth::is_logged_in(&st, &jar) && !auth::recent(&st, &jar);
+    if auth::is_logged_in(&st, &jar) && !confirm {
         return Redirect::to(next.as_deref().unwrap_or("/")).into_response();
     }
     let needs_setup = st.setup_token.lock().unwrap().is_some();
@@ -540,7 +542,7 @@ async fn login_page(
     if needs_setup {
         return Redirect::to("/setup").into_response();
     }
-    web::auth::login(needs_setup, auth::password_mode(&st), !st.cfg.ip_mode, next.as_deref(), proxy::base_host(&st)).into_response()
+    web::auth::login(needs_setup, auth::password_mode(&st), !st.cfg.ip_mode, next.as_deref(), proxy::base_host(&st), confirm).into_response()
 }
 
 /// Your own passkeys (never the last one, unless you sign in by password), or, for an administrator, those of another profile.
@@ -767,6 +769,8 @@ async fn project_action(
         "auto-domain" => ops::Change::AutoDomain(field("on") == "1"),
         // Mounting the server's Docker gives the project the whole server: the owner only.
         "docker-access" if !who.is_owner() => return Ok(fail("Seul le propriétaire peut donner accès à Docker du serveur.".into())),
+        // Giving it, a recent sign-in first (taking it back, never).
+        "docker-access" if field("on") == "1" && !auth::recent(&st, &jar) => return Ok(Redirect::to(&auth::confirm_url(&st, &back))),
         "docker-access" => ops::Change::DockerAccess(field("on") == "1"),
         "launch" => ops::Change::Launch { service: field("mode") == "service" },
         // Linking gives this project access to the other one's ports: it must be one the

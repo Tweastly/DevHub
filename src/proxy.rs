@@ -348,7 +348,14 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
         Some(t) => Some(route_path(&st, t, &mut req)),
         None => None,
     };
+    // The dashboard's sessions, and on a project's own domain the one opened for it only.
+    let viewer = CookieJar::from_headers(req.headers()).get(auth::COOKIE).and_then(|c| db::session_profile_on(&st.db.lock().unwrap(), c.value(), Some(&host)));
     let Some(t) = found else {
+        // Signed out, an address that leads nowhere looks like a private project: no one
+        // can tell from outside which projects exist.
+        if viewer.is_none() && !matches!(ip_port, Some(Some(_))) {
+            return private_page(&st, &req, &host, on_ip, None);
+        }
         // The Host header comes from the client: escaped before going into the HTML message.
         let label = match ip_port {
             Some(Some(port)) => format!("port {port}"),
@@ -359,31 +366,8 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
     };
     // Private projects: a signed-in profile that may see this project. Others get the private page
     // (whose login link also lets them switch to a profile that can).
-    // The dashboard's sessions, and on a project's own domain the one opened for it only.
-    let viewer = CookieJar::from_headers(req.headers()).get(auth::COOKIE).and_then(|c| db::session_profile_on(&st.db.lock().unwrap(), c.value(), Some(&host)));
     if !t.project.public && !viewer.as_ref().is_some_and(|p| p.sees(&t.project.name)) {
-        // Arriving from another site, the browser holds back DevHub's SameSite=Strict cookie
-        // (the one of the IP and of the subdomains): a signed-in profile would see the private
-        // page. The page reloads itself once, from this site, and the cookie comes along.
-        let fetch = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
-        if req.method() == axum::http::Method::GET && fetch("sec-fetch-site") == "cross-site" && fetch("sec-fetch-dest") == "document" {
-            // Absolute, on this very host: a path like "//other.site" can't send it elsewhere.
-            let scheme = if st.cfg.origin.starts_with("https") { "https" } else { "http" };
-            let here = format!("{scheme}://{host}{}", req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
-            let page = maud::html! {
-                (maud::DOCTYPE)
-                html { head { meta charset="utf-8"; meta name="robots" content="noindex"; meta http-equiv="refresh" content={"0;url=" (here)}; title { "DevHub" } } body {} }
-            };
-            return (StatusCode::OK, [(header::CACHE_CONTROL, "no-store")], page).into_response();
-        }
-        let scheme = if st.cfg.origin.starts_with("https") { "https" } else { "http" };
-        let back = format!("{scheme}://{host}{}", req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
-        // Custom domains don't share the dashboard cookie: go through the session handoff.
-        let entry = if on_ip || host.ends_with(&format!(".{}", base_host(&st))) { "login" } else { "auth/handoff" };
-        let login = url::Url::parse_with_params(&format!("{}/{entry}", st.cfg.origin), [("next", back)])
-            .map(|u| u.to_string())
-            .unwrap_or_else(|_| format!("{}/login", st.cfg.origin));
-        return (StatusCode::UNAUTHORIZED, crate::web::auth::private_project(&t.project.name, &login, &st.cfg.origin, base_host(&st), auth::password_mode(&st))).into_response();
+        return private_page(&st, &req, &host, on_ip, Some(&t.project.name));
     }
     let owner = viewer.as_ref().is_some_and(|p| p.sees(&t.project.name));
     let private = !t.project.public;
@@ -535,8 +519,44 @@ fn strip_session_cookie(h: &mut axum::http::HeaderMap, ours: &dyn Fn(&str) -> bo
     }
 }
 
+/// The page of a private project, whose sign-in link comes back to this address. It names
+/// the address asked for, not the project: the same page for an address that leads nowhere
+/// (on the IP, where each project has its port, the project's name).
+fn private_page(st: &AppState, req: &Request, host: &str, on_ip: bool, project: Option<&str>) -> Response {
+    let sub = host.strip_suffix(&format!(".{}", base_host(st)));
+    let name = match (on_ip, project) {
+        (true, Some(p)) => p,
+        _ => sub.unwrap_or(host),
+    };
+    // Absolute, on this very host: a path like "//other.site" can't send it elsewhere.
+    let scheme = if st.cfg.origin.starts_with("https") { "https" } else { "http" };
+    let here = format!("{scheme}://{host}{}", req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
+    // Arriving from another site, the browser holds back DevHub's SameSite=Strict cookie
+    // (the one of the IP and of the subdomains): a signed-in profile would see the private
+    // page. The page reloads itself once, from this site, and the cookie comes along.
+    let fetch = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if req.method() == axum::http::Method::GET && fetch("sec-fetch-site") == "cross-site" && fetch("sec-fetch-dest") == "document" {
+        let page = maud::html! {
+            (maud::DOCTYPE)
+            html { head { meta charset="utf-8"; meta name="robots" content="noindex"; meta http-equiv="refresh" content={"0;url=" (here)}; title { "DevHub" } } body {} }
+        };
+        return (StatusCode::OK, [(header::CACHE_CONTROL, "no-store")], page).into_response();
+    }
+    // Custom domains don't share the dashboard cookie: go through the session handoff.
+    let entry = if on_ip || sub.is_some() { "login" } else { "auth/handoff" };
+    let login = url::Url::parse_with_params(&format!("{}/{entry}", st.cfg.origin), [("next", here)])
+        .map(|u| u.to_string())
+        .unwrap_or_else(|_| format!("{}/login", st.cfg.origin));
+    (StatusCode::UNAUTHORIZED, crate::web::auth::private_project(name, &login, &st.cfg.origin, base_host(st), auth::password_mode(st))).into_response()
+}
+
 /// Caddy on-demand TLS: only issue certificates for subdomains that map to a project.
-pub async fn caddy_ask(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> StatusCode {
+/// Only Caddy itself asks: a request that came through Caddy (from the Internet, with
+/// `X-Forwarded-For`) learns nothing of the projects' addresses.
+pub async fn caddy_ask(State(st): State<AppState>, headers: axum::http::HeaderMap, Query(q): Query<HashMap<String, String>>) -> StatusCode {
+    if headers.contains_key("x-forwarded-for") {
+        return StatusCode::NOT_FOUND;
+    }
     let d = q.get("domain").map(String::as_str).unwrap_or("");
     if d == base_host(&st) || resolve(&st, d).is_some() || resolve_custom(&st, d).is_some() { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }
