@@ -42,6 +42,24 @@
     if (e.target.matches('[data-autosubmit]')) e.target.form.requestSubmit();
   });
 
+  // ---------- Forms in a window: a button names the <dialog class="fdlg"> it opens ----------
+  // Annuler ([data-close]), Échap or a click outside closes it. Sent, the form's answer
+  // replaces the page (below), window included.
+  let pressed = null;
+  document.addEventListener('mousedown', e => { pressed = e.target; });
+  document.addEventListener('click', e => {
+    const o = e.target.closest('[data-dialog]');
+    if (o) {
+      const d = document.getElementById(o.dataset.dialog);
+      if (d && !d.open) { d.showModal(); (d.querySelector('input:not([type=hidden]):not([type=checkbox]), select') || d).focus(); }
+      return;
+    }
+    const c = e.target.closest('.fdlg [data-close]');
+    if (c) c.closest('dialog').close();
+    // Outside: the press and the release both on the backdrop (not a selection dragged out).
+    else if (e.target.matches('dialog.fdlg') && pressed === e.target) e.target.close();
+  });
+
   // A field named "action", "method" or "target" shadows the form's property (form.action
   // is then that element, e.g. the bulk bar's buttons): always read the attributes.
   const fAttr = (f, k) => f.getAttribute(k) || '';
@@ -1090,7 +1108,9 @@
     return span;
   }
 
-  const init = () => { live(); widgets(); watchRestart(); };
+  // A form sent back with an error opens its window again, with what was typed.
+  const windows = () => $$('dialog.fdlg[data-open-now]').forEach(d => { d.removeAttribute('data-open-now'); if (!d.open) d.showModal(); });
+  const init = () => { live(); widgets(); watchRestart(); windows(); };
   document.addEventListener('DOMContentLoaded', init);
   document.addEventListener('devhub:load', init);
 })();

@@ -54,7 +54,7 @@ C'est tout. Cette commande installe DevHub sur ton serveur, puis le reste se fai
 <td><img src="docs/images/terminal.png" alt="Console et shell interactif"><br><sub><b>Terminal</b> : la console de l'app et un vrai shell interactif dans le navigateur.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/reseau.png" alt="Page Réseau et schéma Qui parle à qui"><br><sub><b>Réseau</b> : le schéma « Qui parle à qui » de tout le serveur, adresses, ports et liaisons.</sub></td>
+<td><img src="docs/images/reseau.png" alt="Page Réseau, onglet Vue d'ensemble, et schéma Qui parle à qui"><br><sub><b>Réseau</b> : un résumé et le schéma « Qui parle à qui », puis un onglet par usage (depuis Internet, entre projets, configurations).</sub></td>
 <td><img src="docs/images/nouveau-projet.png" alt="Création d'un projet"><br><sub><b>Nouveau projet</b> : un modèle (Node, Rust, Python, Go, bases de données, Minecraft…) ou n'importe quelle image.</sub></td>
 </tr>
 <tr>
@@ -227,7 +227,7 @@ Par défaut, chaque projet reçoit son certificat à sa première visite, et un 
 - **Privé par défaut** : un projet ne s'ouvre qu'aux profils connectés qui y ont accès ; un clic le rend public. Le cookie de DevHub n'est jamais transmis aux projets.
 - **Domaines personnalisés** (`app.example.com`) avec HTTPS automatique, même pour un projet privé.
 - **Ports TCP / UDP** (jeux) publiés directement sur l'IP du serveur ; les ports web restent derrière Caddy.
-- **Page Réseau** : le schéma « Qui parle à qui » de tout le serveur, avec les actions rapides (public ou privé, domaine, port, liaison).
+- **Page Réseau**, en quatre onglets : **Vue d'ensemble** (résumé et schéma « Qui parle à qui » de tout le serveur), **Depuis Internet** (adresses web et ports ouverts, public ou privé en un clic), **Entre projets** (liaisons et réseaux partagés) et **Configurations** (réglages réseau nommés, appliqués à un projet en une fois). Un filtre limite la page à un projet ; chaque ajout (domaine, liaison, réseau, configuration) s'ouvre dans une fenêtre.
 
 ### Serveur
 
