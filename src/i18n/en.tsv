@@ -1974,6 +1974,8 @@ Changer l'icône	Change the icon
 >Icônes	Icons
 Selon le rôle (	By role (
 Icône enregistrée.	Icon saved.
+>Icône	Icon
+Affichée sur la carte du conteneur et dans son projet. Par défaut, celle de son rôle.	Shown on the container's card and in its project. By default, its role's.
 icône inconnue	unknown icon
 >Administration	Admin
 >Authentification	Authentication

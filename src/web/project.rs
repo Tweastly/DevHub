@@ -211,26 +211,62 @@ fn rebuild_form(base: &str, here: &str, n: &str, class: &str, label: Markup) -> 
 /// Hues offered in the colour picker (the slider allows any other).
 const HUES: [i64; 10] = [25, 45, 95, 145, 175, 200, 225, 260, 295, 335];
 
-/// Name, description, logo, colour, start on boot and pin: the project's identity.
+/// The « Icône » row of a container's settings: its icon, chosen among `CONTAINER_ICONS`,
+/// or its role's.
+fn icon_row(ctx: &Ctx, x: &P, role: super::stack::Role, back: &str) -> Markup {
+    let current = super::stack::container_icon(ctx, &x.p, role);
+    let chosen = ctx.icons.contains_key(&x.p.name);
+    html! {
+        form.gen-row #gen-icon method="post" action={"/projects/" (x.p.name) "/icon"} {
+            (back_field(back))
+            div.gen-l {
+                b { "Icône" }
+                p.help { "Affichée sur la carte du conteneur et dans son projet. Par défaut, celle de son rôle." }
+            }
+            div.gen-r.gen-icon {
+                span.cic.xl title=(role.label()) { (icon(current)) }
+                div.gen-icons {
+                    div.icon-grid.wide role="group" aria-label="Icônes" {
+                        @for (k, label) in super::stack::CONTAINER_ICONS {
+                            button type="submit" name="icon" value=(k) class=(if *k == current { "on" } else { "" }) title=(label) aria-label=(label) aria-pressed=(if *k == current { "true" } else { "false" }) { (icon(k)) }
+                        }
+                    }
+                    button.btn.sm.ghost type="submit" name="icon" value="" disabled[!chosen] {
+                        (icon_c("refresh", "sm")) "Selon le rôle (" (role.label()) ")"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Name, description, logo (icon for a container), colour, start on boot and pin: the project's identity.
 fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) -> Markup {
     let n = &x.p.name;
     let hue = ctx.hue(n);
     let back = format!("{here}#general");
+    // A container of a project of several containers shows an icon, not a logo: it is
+    // chosen here among `CONTAINER_ICONS` (the project keeps its logo).
+    let role = ctx.stack_of(&x.p).map(|s| super::stack::Role::of(&x.p, super::stack::members_of(ctx, s).1.as_deref()));
     html! {
         div.card #general {
             div.card-h { h3 { "Général" } span.sub { "nom, apparence et démarrage" } }
             div.card-b.gen {
-                div.gen-row {
-                    div.gen-l { b { "Logo" } p.help { "PNG, JPEG, WebP ou GIF, 2 Mo max. Carré de préférence." } }
-                    div.gen-r.row {
-                        span #gen-av style={"--pc:" (ctx.color(n))} { (ctx.avatar(n, "xl", None)) }
-                        form.row.tight method="post" action={(base) "/logo"} enctype="multipart/form-data" {
-                            label.btn.sm {
-                                (icon("upload")) @if ctx.logos.contains_key(n.as_str()) { "Changer" } @else { "Ajouter un logo" }
-                                input.sr type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" onchange="this.form.requestSubmit()";
-                            }
-                            @if ctx.logos.contains_key(n.as_str()) {
-                                button.btn.sm.ghost formaction={(base) "/logo/remove"} formenctype="application/x-www-form-urlencoded" { "Retirer" }
+                @if let Some(r) = role {
+                    (icon_row(ctx, x, r, &back))
+                } @else {
+                    div.gen-row {
+                        div.gen-l { b { "Logo" } p.help { "PNG, JPEG, WebP ou GIF, 2 Mo max. Carré de préférence." } }
+                        div.gen-r.row {
+                            span #gen-av style={"--pc:" (ctx.color(n))} { (ctx.avatar(n, "xl", None)) }
+                            form.row.tight method="post" action={(base) "/logo"} enctype="multipart/form-data" {
+                                label.btn.sm {
+                                    (icon("upload")) @if ctx.logos.contains_key(n.as_str()) { "Changer" } @else { "Ajouter un logo" }
+                                    input.sr type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" onchange="this.form.requestSubmit()";
+                                }
+                                @if ctx.logos.contains_key(n.as_str()) {
+                                    button.btn.sm.ghost formaction={(base) "/logo/remove"} formenctype="application/x-www-form-urlencoded" { "Retirer" }
+                                }
                             }
                         }
                     }
