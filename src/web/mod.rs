@@ -436,6 +436,7 @@ pub fn sentence(actor: &str, ev: &Event) -> Markup {
         "container.stop" => ("arrêté le conteneur", "stopped the container"),
         "container.restart" => ("redémarré le conteneur", "restarted the container"),
         "login.ok" => ("ouvert une session", "signed in"),
+        "devhub.rollback" => ("remis l'ancienne version de DevHub après une mise à jour qui ne répondait pas", "put back DevHub's previous version after an update that didn't answer"),
         _ => ("fait", "did"),
     };
     let verb = if en { english } else { fr };

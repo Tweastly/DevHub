@@ -161,6 +161,8 @@ async fn main() -> anyhow::Result<()> {
             let a = deploy::parse(&argv[1..]).map_err(anyhow::Error::msg)?;
             return deploy::run(a).await;
         }
+        // Asked inside DevHub's container by an update: the panel answers (deploy.rs).
+        Some("health") => return deploy::health().await,
         Some("install") => Some(&argv[1..]),
         _ if install::bare_container() => {
             // The long command (`--name devhub`, server's network, volumes) is the panel
@@ -385,6 +387,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/projects/{name}/{action}", post(project_action))
         .route("/live/stats", get(live::stats))
         .route("/_caddy/ask", get(proxy::caddy_ask))
+        .route("/_health", get(updater::health))
         .route("/mcp/{token}", post(mcp::handle).get(mcp::get_not_allowed))
         .route("/mcp", post(mcp_admin::handle).get(mcp::get_not_allowed))
         .route("/.well-known/oauth-protected-resource", get(oauth::protected_resource))
