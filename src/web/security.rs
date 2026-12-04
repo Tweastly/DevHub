@@ -1,4 +1,5 @@
-//! "Mes passkeys": the signed-in profile's devices, its last sign-ins, add / remove.
+//! "Mon profil": the signed-in profile's passkeys and password, its last sign-ins, and
+//! (administrators) whether DevHub signs in by passkey or by password.
 
 use super::*;
 use axum::extract::{Query, State};
@@ -77,7 +78,7 @@ fn github_card(st: &AppState) -> Markup {
     }
 }
 
-/// Without a domain: change the password (the current one first).
+/// The profile's password: the first one, or a new one (the current one first).
 fn password_card(st: &AppState, me: &db::Profile) -> Markup {
     let updated = db::password_updated(&st.db.lock().unwrap(), me.id);
     html! {
@@ -93,6 +94,28 @@ fn password_card(st: &AppState, me: &db::Profile) -> Markup {
                 }
                 p.help { (crate::password::MIN_LEN) " caractères minimum. Les autres appareils connectés par mot de passe seront déconnectés." }
                 button.btn.primary style="margin-top:12px" { "Changer le mot de passe" }
+            }
+        }
+    }
+}
+
+/// Administrators, with a domain name: passkey or password at sign-in. Each way needs what
+/// it signs in with first (`auth::login_mode_set`).
+fn login_mode_card(password_mode: bool, has_password: bool) -> Markup {
+    html! {
+        div.card #login-mode style="margin-bottom:24px" {
+            div.card-h { h3 { "Mode de connexion" } span.sub { @if password_mode { "mot de passe" } @else { "passkey" } } }
+            form.card-b method="post" action="/security/login-mode" {
+                @if password_mode {
+                    p { "On se connecte à DevHub avec son mot de passe. Les passkeys déjà ajoutés restent utilisables en secours." }
+                    input type="hidden" name="mode" value="passkey";
+                    button.btn style="margin-top:12px" { (icon("key")) "Revenir au passkey" }
+                } @else {
+                    p { "On se connecte à DevHub avec un passkey. Tu peux passer au mot de passe à la place : tes passkeys resteront utilisables en secours." }
+                    @if !has_password { p.help { "Choisis d'abord ton mot de passe ci-dessous." } }
+                    input type="hidden" name="mode" value="password";
+                    button.btn.primary style="margin-top:12px" disabled[!has_password] { (icon("lock")) "Passer au mot de passe" }
+                }
             }
         }
     }
@@ -115,17 +138,23 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         (keys, logins)
     };
     let me = ctx.passkey.as_ref().map(|p| p.0);
-    let only_one = keys.len() <= 1;
+    let password_mode = crate::auth::password_mode(&st);
+    let has_password = db::password_updated(&st.db.lock().unwrap(), ctx.profile.id).is_some();
+    // Signing in by password, with one set: the last passkey may go too.
+    let only_one = keys.len() <= 1 && !(password_mode && has_password);
     let body = html! {
         div.page-head { div { h1 { "Mon profil" } p.lead { "Profil " b { (ctx.profile.name) } " · " (ctx.profile.role()) ". "
             @if st.cfg.ip_mode { "Sans nom de domaine, on entre avec un mot de passe (les passkeys exigent un domaine)." }
+            @else if password_mode { "On entre avec un mot de passe. Les passkeys restent utilisables en secours." }
             @else { "DevHub n'a pas de mot de passe : on entre uniquement avec un passkey. Garde-en au moins deux, sur deux appareils différents." } } } }
         @if let Some(n) = q.get("added") { div.flash { (alert("ok", html! { "Passkey « " (n) " » ajouté. Tu peux maintenant te connecter depuis cet appareil." })) } }
         (flash(&q))
         div style="margin-bottom:24px" { (super::profiles::avatar_card(&ctx.profile, "/security")) }
         @if ctx.profile.admin { div style="margin-bottom:24px" { (github_card(&st)) } }
+        @if ctx.profile.admin && !st.cfg.ip_mode { (login_mode_card(password_mode, has_password)) }
         div.split {
             @if st.cfg.ip_mode { (password_card(&st, &ctx.profile)) } @else {
+            div.stack {
             div.card {
                 div.card-h { h3 { "Mes passkeys" } span.sub { (keys.len()) " appareil" @if keys.len() > 1 { "s" } } }
                 @for k in &keys {
@@ -141,7 +170,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                 "Ajouté le " (crate::timefmt::date_short(k.created_at)) " · "
                                 @if let Some(t) = k.last_used { "utilisé " (ago(t)) } @else { "jamais utilisé" }
                             }
-                            @if only_one { div.dim style="font-size:12px;margin-top:2px" { "Impossible de retirer ton dernier passkey : tu ne pourrais plus te connecter." } }
+                            @if only_one && keys.len() == 1 { div.dim style="font-size:12px;margin-top:2px" { "Impossible de retirer ton dernier passkey : tu ne pourrais plus te connecter." } }
                         }
                         form.inline method="post" action={"/security/" (k.id) "/delete"} data-confirm={"Retirer le passkey « " (k.name) " » ?"} data-confirm-body="Cet appareil ne pourra plus se connecter. Garde au moins un autre passkey sous la main." data-tone="danger" data-confirm-ok="Retirer le passkey" {
                             button.btn.sm disabled[only_one] { "Retirer" }
@@ -156,6 +185,8 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                     }
                     p #msg.err-text {}
                 }
+            }
+            (password_card(&st, &ctx.profile))
             }
             }
             div.stack {

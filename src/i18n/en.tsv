@@ -442,6 +442,7 @@ Chaque service devient un projet 	Each service becomes a project
 Chez Cloudflare, laisse-les en « DNS only » (nuage gris). Ils sont pris en compte en quelques secondes à quelques minutes.	At Cloudflare, leave them “DNS only” (grey cloud). They take effect within seconds to minutes.
 Chez ton fournisseur de domaine, crée ces deux enregistrements :	At your domain provider, create these two records:
 Choisir une image	Choose an image
+Choisis d'abord ton mot de passe ci-dessous.	Choose your password below first.
 Choisis un point de départ. Tu pourras en créer d'autres depuis le tableau de bord, aussi depuis une image Docker ou un dépôt Git.	Choose a starting point. You can create more from the dashboard, also from a Docker image or a Git repository.
 Clique sur un fichier texte pour l'éditer ici.	Click a text file to edit it here.
 Clonage du dépôt Git	Cloning the Git repository
@@ -478,7 +479,9 @@ Connexion GitHub non configurée : ajoute DEVHUB_GITHUB_CLIENT_ID et DEVHUB_GITH
 Connexion impossible	Can't sign in
 Connexion impossible · DevHub	Can't sign in · DevHub
 Connexion par 	Sign-in by 
+Connexion par mot de passe activée. Tes passkeys restent utilisables en secours.	Password sign-in turned on. Your passkeys still work as a backup.
 Connexion par mot de passe, et chaque projet web sur son port : 	Password sign-in, and each web project on its port: 
+Connexion par passkey rétablie.	Passkey sign-in restored.
 Connexion perdue : action non envoyée.	Connection lost: action not sent.
 Connexion perdue : réessaie.	Connection lost: try again.
 Connexion · DevHub	Sign in · DevHub
@@ -800,6 +803,7 @@ Mise à jour · 	Update ·
 Mise à jour échouée	Update failed
 Mises à jour	Updates
 Mises à jour 	Updates 
+Mode de connexion	Sign-in method
 Mode de lancement changé, conteneur recréé.	Start mode changed, container recreated.
 Modifier	Edit
 Modifier en texte brut (coller un .env entier)	Edit as plain text (paste a whole .env)
@@ -840,6 +844,9 @@ Nouveau volume	New volume
 Nouvel appareil	New device
 Nouvelle URL MCP générée.	New MCP URL generated.
 Nouvelle version	New version
+On entre avec un mot de passe. Les passkeys restent utilisables en secours.	You sign in with a password. Passkeys still work as a backup.
+On se connecte à DevHub avec son mot de passe. Les passkeys déjà ajoutés restent utilisables en secours.	You sign in to DevHub with your password. Passkeys already added still work as a backup.
+On se connecte à DevHub avec un passkey. Tu peux passer au mot de passe à la place : tes passkeys resteront utilisables en secours.	You sign in to DevHub with a passkey. You can switch to a password instead: your passkeys will still work as a backup.
 Opérateur	Operator
 Origine et ports	Origin and ports
 Ou colle un jeton d'accès	Or paste an access token
@@ -872,6 +879,7 @@ Passage sur l'adresse IP	Moving to the IP address
 Passage sur ton domaine	Moving to your domain
 Passer DevHub entièrement dans Docker ?	Move DevHub entirely into Docker?
 Passer au certificat joker (recommandé)	Switch to the wildcard certificate (recommended)
+Passer au mot de passe	Switch to a password
 Passer cette étape	Skip this step
 Passer dans Docker	Move into Docker
 Passer entièrement dans Docker	Move entirely into Docker
@@ -976,6 +984,7 @@ Retirer le passkey « 	Remove the passkey “
 Retirer le port	Remove the port
 Retirer le port 	Remove port 
 Retour	Back
+Revenir au passkey	Back to passkeys
 Revérifier	Check again
 Rien encore.	Nothing yet.
 Rien n'a changé : 	Nothing changed: 
@@ -1165,6 +1174,7 @@ adresse IP du serveur inconnue	server's IP address unknown
 adresse IP invalide	invalid IP address
 adresse automatique activée	automatic address on
 adresse automatique désactivée	automatic address off
+ajoute d'abord un passkey sur cet appareil	add a passkey on this device first
 ajoute un passkey de secours (ton téléphone, une clé USB) pour ne jamais perdre l'accès. 	add a backup passkey (your phone, a USB key) so you never lose access. 
 app · entrée standard	app · standard input
 appliquées à chaud, sans redémarrage	applied live, without a restart
@@ -1195,6 +1205,7 @@ changé les ressources de	changed the resources of
 chemin de volume invalide : « 	invalid volume path: “
 chemin invalide	invalid path
 chemin manquant	missing path
+choisis d'abord ton mot de passe, juste en dessous	choose your password first, just below
 choisis un projet	choose a project
 choisis une image	choose an image
 client, redirect_uri ou code_verifier incorrect	wrong client, redirect_uri or code_verifier
@@ -1207,7 +1218,7 @@ colle seulement le nom de l'image, sans la commande docker run (ex. nginx:latest
 commande invalide	invalid command
 connecte GitHub	connect GitHub
 connecté	connected
-connexion par mot de passe désactivée : DevHub a un nom de domaine, utilise ton passkey	password sign-in disabled: DevHub has a domain name, use your passkey
+connexion par mot de passe désactivée : utilise ton passkey	password sign-in disabled: use your passkey
 connexion…	connecting…
 construction déjà en cours	build already running
 construction en cours : attends qu'elle finisse	build running: wait for it to finish
@@ -1394,6 +1405,7 @@ réponse illisible de Cloudflare (	unreadable answer from Cloudflare (
 réseau du serveur	server's network
 réseau privé : seuls les projets liés la joignent	private network: only linked projects reach it
 sans limite	no limit
+sans nom de domaine, la connexion se fait toujours par mot de passe	without a domain name, sign-in always uses the password
 sans nom · 	unnamed · 
 site web :	website :
 sous-domaine invalide : indique seulement le nom, par ex. « new » pour new.	invalid subdomain: give only the name, e.g. “new” for new.
