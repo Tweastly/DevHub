@@ -1456,6 +1456,8 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                     button.btn style="margin-top:12px" { "Enregistrer" }
                 }
                 div.card-b.gen style="border-top:1px solid var(--border)" {
+                    // Same storage and routes as a project of one container: under its identifier.
+                    (super::project::logo_row(&ctx, n, &format!("/projects/{n}")))
                     form.gen-row method="post" action={(base) (if v.stack.pinned { "/unpin" } else { "/pin" })} {
                         (back_field(&format!("{here}#general")))
                         div.gen-l { b { "Épinglé" } p.help { "Affiché en haut de la barre latérale." } }

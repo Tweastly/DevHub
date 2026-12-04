@@ -596,7 +596,8 @@ pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("DELETE FROM stack_routes WHERE project=?1", [name])?;
     c.execute("DELETE FROM projects WHERE name=?1", [name])?;
     c.execute("DELETE FROM domains WHERE project=?1", [name])?;
-    c.execute("DELETE FROM project_logos WHERE name=?1", [name])?;
+    // A container may bear its project's name: the project's logo stays.
+    c.execute("DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)", [name])?;
     c.execute("DELETE FROM container_icons WHERE name=?1", [name])?;
     c.execute("DELETE FROM followed WHERE project=?1", [name])?;
     Ok(())
@@ -608,8 +609,9 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     let tx = c.unchecked_transaction()?;
     tx.execute("UPDATE projects SET name=?2, volume=COALESCE(volume, ?3) WHERE name=?1", params![old, new, crate::docker::volume_name(old)])?;
     tx.execute("UPDATE domains SET project=?2 WHERE project=?1", params![old, new])?;
-    tx.execute("UPDATE project_colors SET name=?2 WHERE name=?1", params![old, new])?;
-    tx.execute("UPDATE project_logos SET name=?2 WHERE name=?1", params![old, new])?;
+    // A container named like its project leaves the project its colour and logo.
+    tx.execute("UPDATE project_colors SET name=?2 WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)", params![old, new])?;
+    tx.execute("UPDATE project_logos SET name=?2 WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)", params![old, new])?;
     tx.execute("UPDATE container_icons SET name=?2 WHERE name=?1", params![old, new])?;
     tx.execute("UPDATE metrics SET scope=?2 WHERE scope=?1", params![old, new])?;
     tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
@@ -1613,6 +1615,28 @@ mod icon_tests {
         assert_eq!(container_icons(&c).get("shop-jobs").map(String::as_str), Some("clock"));
         delete_project(&c, "shop-jobs").unwrap();
         assert!(container_icons(&c).is_empty());
+    }
+
+    #[test]
+    fn a_project_of_several_containers_keeps_its_logo() {
+        let c = open(":memory:").unwrap();
+        save_stack(&c, &Stack { name: "shop".into(), ..Default::default() }).unwrap();
+        set_logo(&c, "shop", Some((b"png", "image/png"))).unwrap();
+        set_color(&c, "shop", 200).unwrap();
+        assert!(logo_versions(&c).contains_key("shop"));
+        // Its container named like it is renamed, then removed: the project's logo stays.
+        rename_project(&c, "shop", "shop-web").unwrap();
+        delete_project(&c, "shop-web").unwrap();
+        delete_project(&c, "shop").unwrap();
+        assert_eq!(logo(&c, "shop").map(|l| l.1), Some("image/png".to_string()));
+        assert_eq!(colors(&c, &[]).get("shop"), Some(&200));
+        // The project gone, its logo goes too.
+        delete_stack(&c, "shop").unwrap();
+        assert!(logo(&c, "shop").is_none());
+        // A project of one container still takes its logo along when renamed.
+        set_logo(&c, "blog", Some((b"png", "image/png"))).unwrap();
+        rename_project(&c, "blog", "journal").unwrap();
+        assert!(logo(&c, "journal").is_some() && logo(&c, "blog").is_none());
     }
 
     #[test]
