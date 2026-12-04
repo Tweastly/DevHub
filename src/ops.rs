@@ -380,14 +380,42 @@ fn check_links_in(st: &AppState, name: &str, wanted: &[String], batch: &[String]
 }
 
 pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project> {
+    create_with(st, np, Extras::default(), actor).await
+}
+
+/// What a new container may get besides `NewProject`, set before its first start.
+#[derive(Default)]
+pub struct Extras {
+    /// Its own limits (None = the server-wide defaults).
+    pub memory_mb: Option<i64>,
+    pub cpus: Option<f64>,
+    /// No automatic address: only the containers of its project reach it (or a path).
+    pub no_domain: bool,
+}
+
+/// `create`, with limits of its own or without an automatic address.
+pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) -> R<db::Project> {
     let name = np.name.trim().to_string();
     valid_name(&name)?;
     name_free(st, &name, None)?;
+    if x.memory_mb.is_some() || x.cpus.is_some() {
+        let (ncpu, mem_total) = docker::host_resources(&st.docker).await;
+        if let Some(mb) = x.memory_mb {
+            if mb < 64 || (mem_total > 0 && mb > mem_total) {
+                return Err(format!("RAM invalide : entre 64 et {mem_total} Mo"));
+            }
+        }
+        if let Some(c) = x.cpus {
+            if !(0.1..=ncpu as f64).contains(&c) {
+                return Err(format!("CPU invalide : entre 0.1 et {ncpu}"));
+            }
+        }
+    }
     if let Some(s) = &np.stack {
         if db::get_stack(&st.db.lock().unwrap(), s).is_none() {
             return Err(format!("projet introuvable : {s}"));
         }
-        crate::stacks::check_caps(st, s, &name, None, None)?;
+        crate::stacks::check_caps(st, s, &name, x.memory_mb, x.cpus)?;
     }
     let image = if np.build.is_some() {
         crate::imagebuild::tag(&name)
@@ -479,8 +507,8 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         mcp_token: random_token(32),
         created_at: db::now(),
         public: false,
-        memory_mb: None,
-        cpus: None,
+        memory_mb: x.memory_mb,
+        cpus: x.cpus,
         pinned: false,
         mcp_last_used: None,
         service,
@@ -488,7 +516,7 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         description: String::new(),
         volume: None,
         autostart: true,
-        auto_domain: true,
+        auto_domain: !x.no_domain,
         docker_access: false,
         links,
         alias: np.alias.clone(),
