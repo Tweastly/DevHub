@@ -175,9 +175,9 @@ C'est le mode de départ de toute installation, et le choix « Non » du guide :
 
 | | Avec un domaine | Sans domaine |
 |---|---|---|
-| Adresse du panel | `https://dev.example.com` | `https://203.0.113.7` |
+| Adresse du panel | `https://dev.example.com` | `https://localhost` |
 | Connexion | passkey (ou mot de passe) | mot de passe (12 caractères min.) |
-| Projets web | `https://projet.dev.example.com` | `https://203.0.113.7:20000`, `:20001`… |
+| Projets web | `https://projet.dev.example.com` | `https://localhost:20000`, `:20001`… |
 | Certificat | Let's Encrypt par projet, ou joker | Let's Encrypt pour l'IP (6 jours, renouvelé seul), sinon celui de Caddy avec un avertissement |
 | Ports à ouvrir | 80, 443 | 80, 443 et 20000-20099 |
 
@@ -408,5 +408,5 @@ Les tests : `cargo test` (et `cargo test -- --ignored` pour ceux qui ont besoin 
 
 <div align="center">
 <br>
-<sub>Les captures de ce README viennent d'un DevHub de démonstration, sans domaine, avec des projets fictifs.</sub>
+<sub>Les captures de ce README viennent d'un DevHub de démonstration, sans domaine, sur localhost, avec des projets fictifs.</sub>
 </div>
