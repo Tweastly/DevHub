@@ -689,7 +689,8 @@ pub fn render(ctx: &Ctx, sh: Shell, body: Markup) -> Markup {
         (DOCTYPE)
         html lang="fr" data-theme=[ctx.theme] {
             head { (head(&format!("{} · DevHub", sh.title))) }
-            body {
+            // Where the page hears that DevHub is about to restart (app.js).
+            body data-watch="/live/events" {
                 div.app {
                     header.topbar {
                         div.srv-chip title="Serveur" {

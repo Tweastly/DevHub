@@ -137,6 +137,27 @@ pub async fn stats(State(st): State<AppState>, jar: CookieJar) -> Response {
     Sse::new(s).keep_alive(KeepAlive::default()).into_response()
 }
 
+/// Every page of the panel listens here: DevHub says a few seconds before it restarts (an
+/// update, new settings), so the pages show their waiting page while it still answers, not
+/// once it is gone. One event right away (which DevHub answers, and a restart already
+/// announced), then one at each announcement.
+pub async fn events(State(st): State<AppState>, jar: CookieJar) -> Response {
+    if auth::current_profile(&st, &jar).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let rx = crate::updater::restart_watch();
+    let s = stream::unfold((rx, true), |(mut rx, first)| async move {
+        if !first && rx.changed().await.is_err() {
+            return None;
+        }
+        let why = crate::updater::restart_pending();
+        rx.mark_unchanged();
+        let ev = Event::default().event("restart").data(json!({ "boot": crate::updater::boot_id(), "restart": why.map(|w| w.key()) }).to_string());
+        Some((Ok::<_, Infallible>(ev), (rx, false)))
+    });
+    Sse::new(s).keep_alive(KeepAlive::default()).into_response()
+}
+
 /// Follows the container's logs from now on; the page already rendered the backlog.
 pub async fn logs(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Response {
     if let Err(r) = auth::require_project(&st, &jar, &name, auth::Need::See) {

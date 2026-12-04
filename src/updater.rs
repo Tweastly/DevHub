@@ -45,6 +45,72 @@ fn pre_log(line: &str) {
     l.push_str(line);
     l.push('\n');
 }
+
+// ---------- Restart announced to the open pages ----------
+// DevHub stops while an update or new settings replace its container, Caddy with it: a page
+// that only noticed then would show the browser's own error. So DevHub tells every open page
+// a moment before (`/live/events`), and they show their waiting page while it still answers.
+
+/// This process, as the waiting pages see it (`/_health`, `/live/events`): another one
+/// answering means DevHub came back.
+pub fn boot_id() -> &'static str {
+    static B: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    B.get_or_init(|| crate::random_token(9))
+}
+
+/// Why DevHub is about to restart: the waiting pages say it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Restart {
+    Update,
+    Settings,
+}
+
+impl Restart {
+    pub fn key(self) -> &'static str {
+        match self {
+            Restart::Update => "update",
+            Restart::Settings => "settings",
+        }
+    }
+}
+
+/// How long the open pages get to show the waiting page before the helper stops DevHub.
+pub const ANNOUNCE_LEAD: Duration = Duration::from_secs(3);
+/// A restart announced that didn't come (the helper failed before stopping DevHub) is
+/// forgotten after this, in seconds: the waiting pages go back to normal.
+const ANNOUNCE_TTL: i64 = 150;
+
+/// The restart announced: why, and when (unix seconds).
+fn announced() -> &'static tokio::sync::watch::Sender<Option<(Restart, i64)>> {
+    static T: std::sync::OnceLock<tokio::sync::watch::Sender<Option<(Restart, i64)>>> = std::sync::OnceLock::new();
+    T.get_or_init(|| tokio::sync::watch::channel(None).0)
+}
+
+/// The restart coming, if one was announced a moment ago.
+pub fn restart_pending() -> Option<Restart> {
+    pending_at(*announced().borrow(), db::now())
+}
+
+fn pending_at(a: Option<(Restart, i64)>, now: i64) -> Option<Restart> {
+    a.filter(|(_, at)| now - at < ANNOUNCE_TTL).map(|(r, _)| r)
+}
+
+/// Follows the announcements, for `/live/events`.
+pub fn restart_watch() -> tokio::sync::watch::Receiver<Option<(Restart, i64)>> {
+    announced().subscribe()
+}
+
+/// Tells every open page that DevHub is about to restart, then leaves them the time to show
+/// it before going on.
+async fn announce_restart(why: Restart) {
+    announced().send_replace(Some((why, db::now())));
+    tokio::time::sleep(ANNOUNCE_LEAD).await;
+}
+
+/// The restart won't come (the helper didn't start): the waiting pages go back.
+fn cancel_restart() {
+    announced().send_replace(None);
+}
 /// Setting: deploy every new commit of the branch as soon as it is pushed.
 pub const AUTO_SETTING: &str = "auto_deploy";
 /// How often the branch head is polled, so a new commit shows within seconds (and is
@@ -417,10 +483,19 @@ pub async fn check_now(State(st): State<AppState>, jar: CookieJar) -> Result<Red
 pub async fn health(State(st): State<AppState>) -> Response {
     let db = st.db.clone();
     let check = tokio::task::spawn_blocking(move || db.lock().map(|c| c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()).unwrap_or(false));
+    // Which DevHub answers, and whether it is about to restart: the waiting pages reload once
+    // another one answers.
+    use axum::http::{header, HeaderMap, HeaderValue};
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert("x-devhub-boot", HeaderValue::from_static(boot_id()));
+    if restart_pending().is_some() {
+        headers.insert("x-devhub-restart", HeaderValue::from_static("1"));
+    }
     match tokio::time::timeout(Duration::from_secs(5), check).await {
-        Ok(Ok(true)) => (StatusCode::OK, "ok").into_response(),
-        Ok(_) => (StatusCode::SERVICE_UNAVAILABLE, "base de données indisponible").into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "base de données bloquée depuis 5 s").into_response(),
+        Ok(Ok(true)) => (StatusCode::OK, headers, "ok").into_response(),
+        Ok(_) => (StatusCode::SERVICE_UNAVAILABLE, headers, "base de données indisponible").into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, headers, "base de données bloquée depuis 5 s").into_response(),
     }
 }
 
@@ -474,12 +549,14 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
                     db::deploy_timing(&c, last.id, "pull_s", pull);
                 }
             }
+            announce_restart(Restart::Update).await;
             start_helper(&st, UPDATER, &image, Vec::new()).await
         }
         .await;
         PREPARING.store(false, std::sync::atomic::Ordering::Relaxed);
         *PREP.lock().unwrap() = None;
         if let Err(e) = res {
+            cancel_restart();
             pre_log(&format!("erreur : {e:#}"));
             st.update.lock().unwrap().running = false;
             let c = st.db.lock().unwrap();
@@ -584,7 +661,22 @@ pub async fn reconfigure(st: &AppState, settings: Vec<String>) -> anyhow::Result
     }
     anyhow::ensure!(!updater_running(st).await, "une mise à jour est en cours : réessaie dans une minute");
     let image = own_image(st).await?;
-    start_helper(st, RECONFIGURE, &image, settings).await
+    // At a new address, the open pages couldn't find DevHub again where they are: the page
+    // that asked for it shows where to go.
+    let moves = new_address(&st.cfg.domain, &settings);
+    if !moves {
+        announce_restart(Restart::Settings).await;
+    }
+    let res = start_helper(st, RECONFIGURE, &image, settings).await;
+    if res.is_err() && !moves {
+        cancel_restart();
+    }
+    res
+}
+
+/// The settings move DevHub to another domain or IP.
+fn new_address(domain: &str, settings: &[String]) -> bool {
+    settings.iter().filter_map(|s| s.strip_prefix("DEVHUB_DOMAIN=")).any(|d| d != domain)
 }
 
 /// From the server's IP to a domain name, during the installation guide.
@@ -912,6 +1004,25 @@ pub async fn stream(State(st): State<AppState>, jar: CookieJar) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn announced_restart_is_forgotten_if_it_never_comes() {
+        use super::{pending_at, Restart, ANNOUNCE_TTL};
+        assert_eq!(pending_at(None, 1000), None);
+        assert_eq!(pending_at(Some((Restart::Update, 1000)), 1003), Some(Restart::Update));
+        assert_eq!(pending_at(Some((Restart::Settings, 1000)), 1000 + ANNOUNCE_TTL - 1), Some(Restart::Settings));
+        assert_eq!(pending_at(Some((Restart::Update, 1000)), 1000 + ANNOUNCE_TTL), None);
+    }
+
+    #[test]
+    fn only_a_new_address_skips_the_announce() {
+        use super::new_address;
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(!new_address("dev.example.com", &s(&["--env", "DEVHUB_TLS=wildcard"])));
+        assert!(!new_address("dev.example.com", &s(&[])));
+        assert!(!new_address("dev.example.com", &s(&["--env", "DEVHUB_DOMAIN=dev.example.com"])));
+        assert!(new_address("dev.example.com", &s(&["--env", "DEVHUB_DOMAIN=203.0.113.7", "--unset", "DEVHUB_PORT_RANGE"])));
+    }
+
     #[test]
     fn progress_slows_down_but_never_stops() {
         assert!((super::ease(0.5) - 0.5).abs() < 1e-9);

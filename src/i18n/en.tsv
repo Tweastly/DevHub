@@ -2046,3 +2046,10 @@ le serveur n'a que 	the server only has
  vCPU : il en faudrait 	 vCPU: the project would need 
  au projet. Baisse la limite d'un conteneur.	. Lower a container's limit.
  Plafond du projet relevé à 	 Project ceiling raised to 
+Une mise à jour est en cours. La page reprend toute seule dans quelques secondes.	An update is in progress. The page resumes by itself in a few seconds.
+DevHub applique ses nouveaux réglages. La page reprend toute seule dans quelques secondes.	DevHub is applying its new settings. The page resumes by itself in a few seconds.
+DevHub ne répond pas pour l'instant. La page reprend toute seule dès qu'il revient.	DevHub isn't answering right now. The page resumes by itself as soon as it is back.
+Toujours en cours… essai 	Still in progress… attempt 
+Nouvel essai automatique	Retrying automatically
+Reconnexion à DevHub…	Reconnecting to DevHub…
+DevHub redémarre…	DevHub is restarting…
