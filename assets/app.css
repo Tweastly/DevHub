@@ -2073,3 +2073,40 @@ body.setup-page { min-height: 100vh; display: grid; place-items: center; padding
   .netpage .net-made .lk-row form, .netpage .net-made .lk-row .end + form { margin-left: auto; }
   .netpage .pform .field > label.row > span { white-space: normal; }
 }
+/* Right-click menu of a project or a container (web::ctxmenu); a long press on a phone
+   opens it as a sheet at the bottom of the screen. Submenus open beside it on a computer,
+   unfold in place in the sheet. */
+[data-ctx].ctx-on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.crow[data-ctx].ctx-on { outline-offset: -2px; border-radius: 6px; }
+.ctxm.pmenu { position: fixed; top: 0; left: 0; right: auto; z-index: 50; width: 236px; }
+.ctxm[hidden], .ctxm [hidden] { display: none !important; }
+.ctxm form { display: block; }
+.ctxm .pmi { padding: 7px 10px; }
+.ctxm .pmi:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ctxm .pmi.danger, .ctxm .pmi.danger svg { color: var(--err); }
+.ctxm .pmi.stop svg { color: var(--err); }
+.ctx-sep { height: 1px; background: var(--line); margin: 4px 2px; flex: none; }
+.ctx-hd { display: none; }
+.ctx-has { position: relative; }
+.ctx-has.open > .pmi { background: var(--hover); }
+.ctx-chev { margin-left: auto; display: inline-flex; color: var(--text-3); transition: transform .15s; }
+.ctx-chev svg { color: inherit; }
+.ctxm .ctx-sub { display: none; position: absolute; top: -7px; left: calc(100% + 4px); right: auto; width: 214px; }
+.ctxm .ctx-sub.icon-menu { width: 268px; }
+.ctxm .ctx-has.open > .ctx-sub { display: flex; }
+.ctxm .ctx-has.left > .ctx-sub { left: auto; right: calc(100% + 4px); }
+.ctxm-scrim { position: fixed; inset: 0; z-index: 49; background: rgba(0, 0, 0, .5); }
+.ctxm.sheet { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 82vh; overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px calc(14px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-width: 1px 0 0; box-shadow: 0 -18px 40px rgba(0, 0, 0, .4); }
+.ctxm.sheet::before { content: ""; flex: none; width: 38px; height: 4px; margin: 2px auto 8px; border-radius: 4px; background: var(--border-2); }
+.ctxm.sheet .ctx-hd { display: flex; align-items: center; gap: 12px; padding: 4px 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.ctx-hd > div { min-width: 0; }
+.ctx-hd b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-hd small { display: block; font: 12px var(--mono); color: var(--text-2); }
+.ctxm.sheet .pmi { min-height: 48px; padding: 0 12px; gap: 14px; font-size: 15px; }
+.ctxm.sheet .pmi svg { width: 18px; height: 18px; }
+.ctxm.sheet .ctx-sub { position: static; width: auto; padding: 0 0 4px 30px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.ctxm.sheet .ctx-sub .pmi { min-height: 44px; }
+.ctxm.sheet .ctx-has.open .ctx-chev { transform: rotate(90deg); }
+.ctxm.sheet .icon-grid { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+.ctxm.sheet .icon-grid button { height: 44px; }
+@media (pointer: coarse) { [data-ctx] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }

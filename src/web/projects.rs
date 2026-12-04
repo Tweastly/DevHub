@@ -184,7 +184,8 @@ pub fn card(ctx: &Ctx, r: &Row, back: &str) -> Markup {
     };
     let chip = |body: Markup, class: &str| html! { span class={"chip " (class)} { (body) } };
     html! {
-        article.card.pcard.lift.ptint style={"--pc:" (ctx.color(n))} {
+        article.card.pcard.lift.ptint style={"--pc:" (ctx.color(n))} data-ctx=(super::ctxmenu::key_solo(n)) {
+            (super::ctxmenu::solo(ctx, r, Some(site.as_str()).filter(|s| http && !s.is_empty()), back))
             (pick(ctx, n))
             a.ptop href=(base) aria-label={"Aperçu de " (p.label())} {
                 div.hd {

@@ -1090,6 +1090,158 @@
     return span;
   }
 
+  // ---------- Right-click menu of a project or container (long press on a phone) ----------
+  // A card carries data-ctx="<key>" and the page a <template id="ctx-<key>"> (web::ctxmenu).
+  // Only the items that fit the live state show (data-when: run = one of the containers of
+  // data-of runs, stop = one is stopped). Shift + right-click keeps the browser's menu.
+  // The menu is hidden, not removed, when it closes: a form waiting on its confirmation
+  // dialog must stay in the page to be sent.
+  let cm = null, cmFrom = null, cmPress = false, lastTouch = 0;
+  const STOPPED = ['exited', 'created', 'dead', 'paused'];
+  const STATE_RE = /\b(running|exited|absent|created|restarting|paused|dead|failed|missing)\b/;
+  function ctxState(n, fallback) {
+    const q = CSS.escape(n), el = $(`[data-live="${q}:state"], [data-live="${q}:dot"]`);
+    return (el && el.className.match(STATE_RE)?.[1]) || fallback;
+  }
+  // No separator first, last or twice in a row once items are hidden.
+  function ctxTidy(box) {
+    let prev = null;
+    [...box.children].forEach(el => {
+      if (el.hidden) return;
+      if (el.classList.contains('ctx-sep') && (!prev || prev.classList.contains('ctx-sep') || prev.classList.contains('ctx-hd'))) { el.hidden = true; return; }
+      prev = el;
+    });
+    if (prev?.classList.contains('ctx-sep')) prev.hidden = true;
+  }
+  const ctxItems = box => $$(':scope > .pmi, :scope > form > .pmi, :scope > .ctx-has > .pmi', box).filter(el => !el.closest('[hidden]') && !el.disabled);
+  function ctxClose(refocus) {
+    if (!cm || cm.hidden) return;
+    cm.hidden = true;
+    $('.ctxm-scrim')?.remove();
+    cmFrom?.classList.remove('ctx-on');
+    if (refocus) cmFrom?.focus?.();
+    cmFrom = null;
+  }
+  function ctxSub(has, open) {
+    $$('.ctx-has.open', cm).forEach(h => { if (h !== has) { h.classList.remove('open'); $('.pmi', h).setAttribute('aria-expanded', 'false'); } });
+    if (!has) return;
+    has.classList.toggle('open', open);
+    $(':scope > .pmi', has).setAttribute('aria-expanded', String(open));
+    if (!open || cm.classList.contains('sheet')) return;
+    // Beside the menu, on the side where it fits, and within the window's height.
+    const s = $(':scope > .ctx-sub', has);
+    has.classList.remove('left'); s.style.top = '';
+    if (s.getBoundingClientRect().right > innerWidth - 8) has.classList.add('left');
+    const r = s.getBoundingClientRect();
+    if (r.bottom > innerHeight - 8) s.style.top = (-7 - (r.bottom - innerHeight + 8)) + 'px';
+  }
+  function ctxOpen(target, x, y, sheet, keyboard) {
+    const tpl = document.getElementById('ctx-' + target.dataset.ctx);
+    if (!tpl) return false;
+    ctxClose();
+    if (!cm) {
+      cm = document.createElement('div');
+      cm.id = 'ctxm';
+      cm.setAttribute('role', 'menu');
+      document.body.append(cm);
+      cm.addEventListener('pointerover', e => {
+        if (e.pointerType !== 'mouse' || cm.classList.contains('sheet')) return;
+        const has = e.target.closest('.ctx-has');
+        if (has) { if (!has.classList.contains('open')) ctxSub(has, true); } else if (e.target.closest('.pmi')) ctxSub(null);
+      });
+      cm.addEventListener('click', e => {
+        const opener = e.target.closest('.ctx-has > .pmi');
+        if (opener) { const has = opener.parentElement; ctxSub(has, !has.classList.contains('open')); return; }
+        const it = e.target.closest('a.pmi, button.pmi, .icon-grid button');
+        if (!it || it.disabled) return;
+        if ('copy' in it.dataset) setTimeout(() => toast('ok', 'Copié'), 0);
+        // After the link or the form has done its part.
+        setTimeout(() => ctxClose(), 0);
+      });
+    }
+    cm.className = 'ctxm pmenu' + (sheet ? ' sheet' : '');
+    cm.replaceChildren(tpl.content.cloneNode(true));
+    const names = (tpl.dataset.of || '').split(' ').filter(Boolean), st = (tpl.dataset.st || '').split(' ');
+    const states = names.map((n, i) => ctxState(n, st[i] || ''));
+    const run = states.includes('running'), stop = states.some(s => STOPPED.includes(s));
+    $$('[data-when]', cm).forEach(el => { el.hidden = !(el.dataset.when === 'run' ? run : stop); });
+    ctxTidy(cm);
+    cm.hidden = false;
+    cmFrom = target;
+    target.classList.add('ctx-on');
+    if (sheet) {
+      const s = document.createElement('div');
+      s.className = 'ctxm-scrim';
+      s.addEventListener('click', () => ctxClose());
+      cm.before(s);
+      cm.style.left = cm.style.top = '';
+    } else {
+      const w = cm.offsetWidth, h = cm.offsetHeight;
+      cm.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+      cm.style.top = Math.max(8, y + h > innerHeight - 8 ? y - h : y) + 'px';
+    }
+    if (keyboard) ctxItems(cm)[0]?.focus();
+    return true;
+  }
+  document.addEventListener('contextmenu', e => {
+    if (cm?.contains(e.target)) { e.preventDefault(); return; }
+    const t = !e.shiftKey && e.target.closest('[data-ctx]');
+    if (!t || e.target.closest('input, textarea, select, [contenteditable]')) { ctxClose(); return; }
+    e.preventDefault();
+    // The long press already opened it (some phones send both).
+    if (cmPress) return;
+    let x = e.clientX, y = e.clientY;
+    const keyboard = !x && !y;
+    if (keyboard) { const r = t.getBoundingClientRect(); x = r.left + 24; y = r.top + 24; }
+    ctxOpen(t, x, y, e.pointerType === 'touch' || Date.now() - lastTouch < 1000, keyboard);
+  });
+  // A long press (iPhone and iPad send no contextmenu): the sheet, and no click after it.
+  let pressTimer = 0, pressAt = null;
+  document.addEventListener('touchstart', e => {
+    lastTouch = Date.now();
+    cmPress = false;
+    clearTimeout(pressTimer);
+    const t = e.touches.length === 1 && !(cm && cm.contains(e.target)) && e.target.closest('[data-ctx]');
+    if (!t || e.target.closest('input, textarea, select')) return;
+    pressAt = [e.touches[0].clientX, e.touches[0].clientY];
+    pressTimer = setTimeout(() => {
+      if (ctxOpen(t, 0, 0, true)) { cmPress = true; navigator.vibrate?.(10); }
+    }, 500);
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (pressAt && Math.hypot(e.touches[0].clientX - pressAt[0], e.touches[0].clientY - pressAt[1]) > 10) clearTimeout(pressTimer);
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    lastTouch = Date.now();
+    clearTimeout(pressTimer);
+    if (cmPress) { e.preventDefault(); setTimeout(() => { cmPress = false; }, 400); }
+  });
+  document.addEventListener('touchcancel', () => clearTimeout(pressTimer));
+  document.addEventListener('pointerdown', e => { if (cm && !cm.hidden && !cm.contains(e.target) && !e.target.closest('.ctxm-scrim')) ctxClose(); }, true);
+  addEventListener('resize', () => ctxClose());
+  addEventListener('scroll', () => { if (cm && !cm.classList.contains('sheet')) ctxClose(); }, { passive: true });
+  document.addEventListener('devhub:load', () => ctxClose());
+  document.addEventListener('keydown', e => {
+    if (!cm || cm.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); ctxClose(true); return; }
+    const cur = document.activeElement, inSub = cur?.closest('.ctx-sub'), box = inSub || cm;
+    const items = ctxItems(box), i = items.indexOf(cur);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      items[(i + d + items.length) % items.length]?.focus();
+    } else if (e.key === 'ArrowRight' && cur?.matches('.ctx-has > .pmi')) {
+      e.preventDefault();
+      ctxSub(cur.parentElement, true);
+      $('.ctx-sub .pmi, .ctx-sub button', cur.parentElement)?.focus();
+    } else if (e.key === 'ArrowLeft' && inSub) {
+      e.preventDefault();
+      const has = inSub.closest('.ctx-has');
+      ctxSub(has, false);
+      $(':scope > .pmi', has).focus();
+    } else if (e.key === 'Tab') ctxClose();
+  });
+
   const init = () => { live(); widgets(); watchRestart(); };
   document.addEventListener('DOMContentLoaded', init);
   document.addEventListener('devhub:load', init);

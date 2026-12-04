@@ -7,6 +7,7 @@ pub mod auth;
 pub mod address;
 pub mod claude;
 pub mod containers;
+pub mod ctxmenu;
 pub mod files;
 pub mod overview;
 pub mod profiles;
