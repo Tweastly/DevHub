@@ -54,6 +54,8 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
         }
         .and_then(|_| stacks::describe(&st, &name, &field("description")))
         .map(|_| "Nom et description enregistrés.".to_string()),
+        "pin" => stacks::set_pinned(&st, &name, true).map(|_| format!("{name} épinglé.")),
+        "unpin" => stacks::set_pinned(&st, &name, false).map(|_| format!("{name} retiré des épinglés.")),
         "entry" => {
             let e = field("entry");
             stacks::set_entry(&st, &name, Some(e.as_str()).filter(|e| !e.is_empty()), &actor).map(|_| "Conteneur d'entrée enregistré.".to_string())

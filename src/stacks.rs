@@ -137,6 +137,8 @@ pub async fn regroup(st: &AppState, input: &str, members: &[String], actor: &str
             .filter(|t| !t.is_empty())
             .or_else(|| chosen.iter().find(|p| p.name == name).map(|p| p.title.clone()))
             .unwrap_or_default(),
+        // Only projects are pinned: a pinned container pins the project it joins.
+        pinned: chosen.iter().any(|p| p.pinned),
     };
     let names: Vec<String> = chosen.iter().map(|p| p.name.clone()).collect();
     {
@@ -144,6 +146,7 @@ pub async fn regroup(st: &AppState, input: &str, members: &[String], actor: &str
         db::save_stack(&c, &stack).map_err(internal)?;
         for p in chosen.iter_mut() {
             p.stack = Some(name.to_string());
+            p.pinned = false;
             // The project's network replaces the links between its containers.
             p.links.retain(|l| !names.contains(l));
             db::save_project(&c, p).map_err(internal)?;
@@ -172,8 +175,10 @@ pub async fn regroup(st: &AppState, input: &str, members: &[String], actor: &str
 /// Takes a project of several containers apart: each container becomes a project of its own,
 /// linked to the others (they still reach each other by name), and nothing is deleted.
 pub async fn ungroup(st: &AppState, name: &str, actor: &str) -> R<()> {
-    let (_, members) = load(st, name)?;
+    let (stack, members) = load(st, name)?;
     let names: Vec<String> = members.iter().map(|p| p.name.clone()).collect();
+    // A pinned project stays pinned through the container that served its address.
+    let keep_pin = stack.pinned.then(|| db::stack_entry(&stack, &members).map(|e| e.name)).flatten();
     {
         let c = st.db.lock().unwrap();
         for p in &members {
@@ -182,6 +187,7 @@ pub async fn ungroup(st: &AppState, name: &str, actor: &str) -> R<()> {
                 p.alias = Some(p.short_name().to_string());
             }
             p.stack = None;
+            p.pinned = keep_pin.as_deref() == Some(p.name.as_str());
             for o in names.iter().filter(|o| **o != p.name) {
                 if !p.links.contains(o) {
                     p.links.push(o.clone());
@@ -322,6 +328,12 @@ pub fn set_title(st: &AppState, name: &str, text: &str) -> R<()> {
     let (_, title) = ops::ident_for(text, "", 32, |_| false)?;
     s.title = ops::title_for(&s.name, &title);
     db::save_stack(&st.db.lock().unwrap(), &s).map_err(internal)
+}
+
+/// Shown in the sidebar's « Épinglés » (the project, never one of its containers).
+pub fn set_pinned(st: &AppState, name: &str, pinned: bool) -> R<()> {
+    load(st, name)?;
+    db::set_stack_pinned(&st.db.lock().unwrap(), name, pinned).map_err(internal)
 }
 
 pub fn describe(st: &AppState, name: &str, text: &str) -> R<()> {
@@ -534,6 +546,51 @@ mod tests {
         db::delete_stack(&c, "shop").unwrap();
         assert!(db::get_project(&c, "shop-web").unwrap().unwrap().stack.is_none());
         assert!(!db::profile(&c, id).unwrap().sees("shop-web"));
+    }
+
+    #[test]
+    fn only_projects_are_pinned() {
+        let c = db::open(":memory:").unwrap();
+        // A container pinned before: its project is pinned instead.
+        let mut web = proj("shop-web", None, "custom");
+        web.stack = Some("shop".into());
+        web.pinned = true;
+        let mut alone = proj("blog", None, "custom");
+        alone.pinned = true;
+        for p in [&web, &alone] {
+            db::save_project(&c, p).unwrap();
+        }
+        db::save_stack(&c, &db::Stack { name: "shop".into(), created_at: 1, ..Default::default() }).unwrap();
+        db::move_container_pins(&c).unwrap();
+        assert!(db::get_stack(&c, "shop").unwrap().pinned);
+        assert!(!db::get_project(&c, "shop-web").unwrap().unwrap().pinned);
+        assert!(db::get_project(&c, "blog").unwrap().unwrap().pinned, "a project of one container stays pinned");
+        // Unpinned, it stays so.
+        db::set_stack_pinned(&c, "shop", false).unwrap();
+        db::move_container_pins(&c).unwrap();
+        assert!(!db::get_stack(&c, "shop").unwrap().pinned);
+    }
+
+    #[tokio::test]
+    async fn regrouping_moves_the_pin_and_taking_apart_gives_it_back() {
+        let st = crate::compose::tests::state(":memory:");
+        let mut web = proj("shop-web", None, "custom");
+        web.pinned = true;
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        let api = proj("shop-api", None, "custom");
+        for p in [&web, &api] {
+            db::save_project(&st.db.lock().unwrap(), p).unwrap();
+        }
+        let s = super::regroup(&st, "shop", &["shop-web".into(), "shop-api".into()], "test").await.unwrap();
+        assert!(s.pinned);
+        assert!(db::stack_members(&st.db.lock().unwrap(), "shop").iter().all(|m| !m.pinned));
+        // A container of the project can't be pinned on its own.
+        let e = crate::ops::apply(&st, "shop-api", crate::ops::Change::Pin(true), "test").await.unwrap_err();
+        assert!(e.contains("seul le projet"), "{e}");
+        super::ungroup(&st, "shop", "test").await.unwrap();
+        let c = st.db.lock().unwrap();
+        assert!(db::get_project(&c, "shop-web").unwrap().unwrap().pinned, "the container that served the project keeps the pin");
+        assert!(!db::get_project(&c, "shop-api").unwrap().unwrap().pinned);
     }
 
     #[test]

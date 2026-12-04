@@ -114,7 +114,7 @@ fn tools() -> Value {
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "memory_mb": { "type": ["integer", "null"] }, "cpus": { "type": ["number", "null"] }
                 }, "required": ["project"] } }),
-        json!({ "name": "update_project", "description": "Change les réglages généraux d'un projet ; seuls les champs donnés changent. title : nom affiché (libre). name : change l'identifiant (conteneur recréé, données, volumes et domaines personnalisés gardés, l'adresse automatique change). description : une phrase (140 max). color : teinte 0-359 de l'avatar et des graphiques. autostart : relancé au démarrage du serveur. pinned : épinglé dans la barre latérale. mode : \"service\" (commande de l'image) ou \"dev\" (conteneur qui lance /workspace/start.sh), recrée le conteneur.",
+        json!({ "name": "update_project", "description": "Change les réglages généraux d'un projet ; seuls les champs donnés changent. title : nom affiché (libre). name : change l'identifiant (conteneur recréé, données, volumes et domaines personnalisés gardés, l'adresse automatique change). description : une phrase (140 max). color : teinte 0-359 de l'avatar et des graphiques. autostart : relancé au démarrage du serveur. pinned : épinglé dans la barre latérale (un projet, jamais un conteneur d'un projet de plusieurs conteneurs ; pour celui-ci, seuls title, description et pinned). mode : \"service\" (commande de l'image) ou \"dev\" (conteneur qui lance /workspace/start.sh), recrée le conteneur.",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p,
                     "name": { "type": "string", "description": "Nouvel identifiant : a-z, 0-9, -, 32 max (adresse et conteneur changent)" },
@@ -362,6 +362,12 @@ async fn stack_json(st: &AppState, who: &db::Profile, s: &db::Stack, detail: boo
     Some(stack_summary(st, s, &members, &states, url, &routes, detail))
 }
 
+/// `name` is a project of several containers (and no container has its name).
+fn is_stack(st: &AppState, name: &str) -> bool {
+    let c = st.db.lock().unwrap();
+    db::get_stack(&c, name).is_some() && db::get_project(&c, name).ok().flatten().is_none()
+}
+
 /// After "projet introuvable" for the name of a project of several containers (no container
 /// of that name): its containers' names, for the tools that act on one.
 fn container_hint(st: &AppState, name: &str) -> String {
@@ -539,6 +545,38 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                 let c = Change::Resources { memory_mb: a["memory_mb"].as_i64(), cpus: a["cpus"].as_f64() };
                 ops::apply(st, &project, c, actor).await?;
                 pretty(&project_json(st, &ops::load(st, &project)?, false).await)
+            }
+            "update_project" if is_stack(st, &project) => {
+                // A project of several containers: its name, description and pin. The rest is
+                // set on each of its containers.
+                let mut done = Vec::new();
+                if let Some(t) = a["title"].as_str() {
+                    stacks::set_title(st, &project, t)?;
+                    done.push("nom affiché");
+                }
+                if let Some(d) = a["description"].as_str() {
+                    stacks::describe(st, &project, d)?;
+                    done.push("description");
+                }
+                if let Some(on) = a["pinned"].as_bool() {
+                    stacks::set_pinned(st, &project, on)?;
+                    done.push("épinglage");
+                }
+                let other: Vec<&str> = ["name", "color", "autostart", "auto_domain", "mode"].into_iter().filter(|k| !a[*k].is_null()).collect();
+                if !other.is_empty() {
+                    return Err(format!(
+                        "{project} est un projet de plusieurs conteneurs : seuls title, description et pinned se changent ici ; {} se règlent sur chacun de ses conteneurs{}",
+                        other.join(", "),
+                        if done.is_empty() { String::new() } else { format!(" (déjà fait : {})", done.join(", ")) }
+                    ));
+                }
+                if done.is_empty() {
+                    return Err("rien à changer : donne au moins un champ".into());
+                }
+                let s_ = db::get_stack(&st.db.lock().unwrap(), &project).ok_or_else(|| format!("projet introuvable : {project}"))?;
+                let mut v = stack_json(st, who, &s_, false).await.unwrap_or_else(|| json!({ "name": project }));
+                v["changed"] = json!(done);
+                pretty(&v)
             }
             "update_project" => {
                 // Each field is its own change; the rename goes last so the others apply

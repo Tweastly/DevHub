@@ -156,9 +156,12 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
                                 summary.icon-btn.lg title="Plus d'actions" aria-label="Plus d'actions" { (icon("dots")) }
                                 div.pmenu role="menu" {
                                     @if running { (rebuild_form(&base, &here, n, "pmi", html! { (icon_c("rebuild", "sm")) "Recréer le conteneur" })) }
-                                    form.inline method="post" action={(base) (if x.p.pinned { "/unpin" } else { "/pin" })} {
-                                        (back_field(&here))
-                                        button.pmi role="menuitem" { (icon_c("pin", "sm")) @if x.p.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } }
+                                    // Only projects are pinned: a container of a project of several containers isn't.
+                                    @if x.p.stack.is_none() {
+                                        form.inline method="post" action={(base) (if x.p.pinned { "/unpin" } else { "/pin" })} {
+                                            (back_field(&here))
+                                            button.pmi role="menuitem" { (icon_c("pin", "sm")) @if x.p.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } }
+                                        }
                                     }
                                     button.pmi type="button" role="menuitem" data-copy=(mcp_url) { (icon_c("copy", "sm")) "Copier l'URL MCP" }
                                     @if shell { a.pmi role="menuitem" href={(base) "/terminal"} { (icon_c("terminal", "sm")) "Ouvrir le terminal" } }
@@ -325,10 +328,12 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
                     div.gen-l { b { "Démarrage automatique" } p.help { "Relance le projet quand le serveur ou Docker redémarre." } }
                     div.gen-r { button.switch role="switch" aria-checked=(x.p.autostart) aria-label="Démarrage automatique" { span {} } }
                 }
-                form.gen-row method="post" action={(base) (if x.p.pinned { "/unpin" } else { "/pin" })} {
-                    (back_field(&back))
-                    div.gen-l { b { "Épinglé" } p.help { "Affiché en haut de la barre latérale." } }
-                    div.gen-r { button.switch role="switch" aria-checked=(x.p.pinned) aria-label="Épingler" { span {} } }
+                @if x.p.stack.is_none() {
+                    form.gen-row method="post" action={(base) (if x.p.pinned { "/unpin" } else { "/pin" })} {
+                        (back_field(&back))
+                        div.gen-l { b { "Épinglé" } p.help { "Affiché en haut de la barre latérale." } }
+                        div.gen-r { button.switch role="switch" aria-checked=(x.p.pinned) aria-label="Épingler" { span {} } }
+                    }
                 }
             }
         }
