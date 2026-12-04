@@ -5,8 +5,8 @@
 # DevHub in use can end up in the demo.
 #
 # Repository secrets: CLOUDFLARE_API_TOKEN (permission "Cloudflare Pages: Edit") and
-# CLOUDFLARE_ACCOUNT_ID. Optional variable CLOUDFLARE_PAGES_PROJECT (default devhub-demo),
-# created on the first run. Without the secrets the demo is built but not published.
+# CLOUDFLARE_ACCOUNT_ID. Optional variables: CLOUDFLARE_PAGES_PROJECT (default devhub-demo),
+# created on the first run, and DEMO_DOMAIN, the demo's own domain, attached to it. Without the secrets the demo is built but not published.
 # A failed run changes nothing: the previous demo stays online.
 name: demo
 
@@ -86,6 +86,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'devhub-demo' }}
+          DOMAIN: ${{ vars.DEMO_DOMAIN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing: the demo is built, not published."
@@ -96,3 +97,11 @@ jobs:
           npx wrangler pages project create "$PROJECT" --production-branch main || true
           npx wrangler pages deploy "$RUNNER_TEMP/site" --project-name "$PROJECT" --branch main \
             --commit-hash "$SHA" --commit-message "DevHub ${SHA::7}" --commit-dirty=true
+          # The demo's own domain (variable DEMO_DOMAIN), attached to the project once. Its DNS
+          # record (CNAME to <project>.pages.dev) is added in Cloudflare, see demo/README.md.
+          if [ -n "$DOMAIN" ]; then
+            curl -sS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+              --data "{\"name\":\"$DOMAIN\"}" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT/domains" \
+              | grep -q '"success":true' && echo "Domaine ajouté." || echo "Domaine déjà là (ou refusé, voir Cloudflare)."
+          fi
