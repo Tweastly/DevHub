@@ -120,7 +120,8 @@ fn kept_banner(project: &str, dir: &str, kept: &Kept) -> Markup {
     }
 }
 
-fn listing(project: &str, dir: &str, entries: &[Entry], selected: Option<&str>, kept: &Kept, root: bool) -> Markup {
+fn listing(project: &str, dir: &str, b: &fs::Browse, selected: Option<&str>, kept: &Kept, root: bool) -> Markup {
+    let entries = &b.entries;
     let base = format!("/projects/{project}/files");
     let child = |n: &str| fs::join(dir, n);
     let back = fs::files_url(project, dir);
@@ -132,7 +133,10 @@ fn listing(project: &str, dir: &str, entries: &[Entry], selected: Option<&str>, 
                 @if !dir.is_empty() && dir != "/" {
                     div.frow { (icon("back")) span.n { a href=(fs::files_url(project, fs::parent(dir))) { ".." } } }
                 }
-                @if entries.is_empty() {
+                @if b.partial {
+                    p.help style="padding:10px 22px 0;margin:0" { "Liste incomplète : ce dossier est trop gros pour être lu en entier sans shell dans l'image." }
+                }
+                @if entries.is_empty() && !b.partial {
                     (empty("folder", "Dossier vide.", html! { "Glisse des fichiers ici, ou crée un fichier avec le champ « Nom »." }, html! {}))
                 }
                 @for e in entries {
@@ -152,14 +156,16 @@ fn listing(project: &str, dir: &str, entries: &[Entry], selected: Option<&str>, 
                         span.ac {
                             @if e.dir && !e.link && kept.keepable(&full) { span.keep-btn { (keep_form(project, &full, &back, "Garder", "btn sm ghost")) } }
                             @if !e.dir && !e.link { a.icon-btn.bare href={(base) "/download?path=" (url_q(&path))} title="Télécharger" download { (icon_c("download", "sm")) } }
-                            form.inline method="post" action={(base) "/rename"} data-name=(e.name)
-                                data-confirm={"Renommer " (e.name)} data-confirm-body="Le contenu ne change pas." data-tone="neutral" data-confirm-ok="Renommer" data-prompt="Nouveau nom" data-prompt-field="to" data-prompt-value=(e.name) {
-                                input type="hidden" name="path" value=(path); input type="hidden" name="to";
-                                button.icon-btn.bare title="Renommer" { (icon_c("pencil", "sm")) }
-                            }
-                            form.inline method="post" action={(base) "/delete"} data-confirm={"Supprimer " (if e.dir { "le dossier " } else { "" }) (e.name) " ?"} data-confirm-body=(if e.dir { "Le dossier et tout son contenu sont supprimés pour de bon : il n'y a pas de corbeille." } else { "Le fichier est supprimé pour de bon : il n'y a pas de corbeille." }) data-tone="danger" data-confirm-ok="Supprimer" {
-                                input type="hidden" name="path" value=(path);
-                                button.icon-btn.bare title="Supprimer" { (icon_c("trash", "sm")) }
+                            @if b.shell {
+                                form.inline method="post" action={(base) "/rename"} data-name=(e.name)
+                                    data-confirm={"Renommer " (e.name)} data-confirm-body="Le contenu ne change pas." data-tone="neutral" data-confirm-ok="Renommer" data-prompt="Nouveau nom" data-prompt-field="to" data-prompt-value=(e.name) {
+                                    input type="hidden" name="path" value=(path); input type="hidden" name="to";
+                                    button.icon-btn.bare title="Renommer" { (icon_c("pencil", "sm")) }
+                                }
+                                form.inline method="post" action={(base) "/delete"} data-confirm={"Supprimer " (if e.dir { "le dossier " } else { "" }) (e.name) " ?"} data-confirm-body=(if e.dir { "Le dossier et tout son contenu sont supprimés pour de bon : il n'y a pas de corbeille." } else { "Le fichier est supprimé pour de bon : il n'y a pas de corbeille." }) data-tone="danger" data-confirm-ok="Supprimer" {
+                                    input type="hidden" name="path" value=(path);
+                                    button.icon-btn.bare title="Supprimer" { (icon_c("trash", "sm")) }
+                                }
                             }
                         }
                     }
@@ -234,7 +240,8 @@ pub async fn browse(State(st): State<AppState>, jar: CookieJar, Path(name): Path
         return Err((axum::http::StatusCode::FORBIDDEN, "hors de /workspace : il faut le droit Terminal et fichiers").into_response());
     }
     let kept = Kept::of(&x, ctx.profile.manages(&name));
-    let (is_dir, entries) = fs::browse(&st, &name, &rel).await?;
+    let b = fs::browse(&st, &name, &rel).await?;
+    let (is_dir, entries) = (b.is_dir, &b.entries);
     let dir = if is_dir { rel.clone() } else { fs::parent(&rel).to_string() };
     let file_view = if is_dir {
         None
@@ -247,8 +254,11 @@ pub async fn browse(State(st): State<AppState>, jar: CookieJar, Path(name): Path
     let body = html! {
         (flash(&q))
         (kept_banner(&name, &dir, &kept))
+        @if !b.shell && !q.contains_key("err") {
+            div.kbanner { (icon_c("alert", "sm")) span { b { "Cette image n'a pas de shell." } " DevHub lit et écrit ses fichiers par Docker : tu peux ouvrir, modifier, envoyer et créer des fichiers, mais pas les renommer ni les supprimer ici." } }
+        }
         div.files {
-            (listing(&name, &dir, &entries, (!is_dir).then_some(rel.as_str()), &kept, root))
+            (listing(&name, &dir, &b, (!is_dir).then_some(rel.as_str()), &kept, root))
             @if let Some(v) = file_view { (v) }
             @else {
                 div.card.hide-m { (empty("search", "Aucun fichier ouvert", html! { "Clique sur un fichier texte pour l'éditer ici." }, html! {})) }

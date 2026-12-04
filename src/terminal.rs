@@ -32,8 +32,9 @@ pub async fn ws(
         return StatusCode::NOT_FOUND.into_response();
     }
     db::audit(&st.db.lock().unwrap(), &who.actor(), "terminal.open", &name);
+    let en = crate::i18n::wants_en(&headers);
     upgrade.on_upgrade(move |socket| async move {
-        if let Err(e) = session(st, docker::container_name(&name), Some("/workspace"), socket).await {
+        if let Err(e) = session(st, docker::container_name(&name), Some("/workspace"), en, socket).await {
             tracing::warn!("terminal: {e:#}");
         }
     })
@@ -61,8 +62,9 @@ pub async fn ws_container(
         return StatusCode::NOT_FOUND.into_response();
     };
     db::audit(&st.db.lock().unwrap(), &who.actor(), "terminal.open", &o.name);
+    let en = crate::i18n::wants_en(&headers);
     upgrade.on_upgrade(move |socket| async move {
-        if let Err(e) = session(st, o.id, None, socket).await {
+        if let Err(e) = session(st, o.id, None, en, socket).await {
             tracing::warn!("terminal: {e:#}");
         }
     })
@@ -74,14 +76,29 @@ struct Resize {
     rows: u16,
 }
 
+/// Shown in the terminal when the image has no shell.
+pub fn no_shell_text(en: bool) -> &'static str {
+    if en {
+        "This image has no shell (neither bash nor sh: a distroless or scratch image), so there is no terminal here. Its files stay available in the Files tab, and its output in the Logs tab."
+    } else {
+        "Cette image n'a pas de shell (ni bash ni sh : image distroless ou scratch), il n'y a donc pas de terminal ici. Ses fichiers restent accessibles dans l'onglet Fichiers, et ses messages dans l'onglet Journaux."
+    }
+}
+
 /// `container`: its name or id; `workdir`: None = its own.
-async fn session(st: AppState, container: String, workdir: Option<&str>, mut socket: WebSocket) -> anyhow::Result<()> {
+async fn session(st: AppState, container: String, workdir: Option<&str>, en: bool, mut socket: WebSocket) -> anyhow::Result<()> {
     let d = &st.docker;
+    let Some(shell) = docker::shell_of(d, &container).await? else {
+        let msg = format!("\x1b[33m{}\x1b[0m\r\n", no_shell_text(en));
+        socket.send(Message::Binary(msg.into_bytes().into())).await?;
+        let _ = socket.send(Message::Close(None)).await;
+        return Ok(());
+    };
     let exec = d
         .create_exec(
             &container,
             CreateExecOptions {
-                cmd: Some(vec!["sh", "-c", "command -v bash >/dev/null && exec bash -l || exec sh -l"]),
+                cmd: Some(vec![shell, "-l"]),
                 env: Some(vec!["TERM=xterm-256color"]),
                 working_dir: workdir,
                 attach_stdin: Some(true),

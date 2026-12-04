@@ -161,8 +161,21 @@ pub async fn project_tool(st: &AppState, p: &db::Project, name: &str, a: &Value,
                 let cmd = format!(
                     "find '{path}' -maxdepth 2 \\( -name node_modules -o -name target -o -name .git \\) -prune -o -print | sort | head -500"
                 );
-                let r = docker::exec(d, &p.name, &cmd, None, Duration::from_secs(30)).await?;
-                text(r.output, r.exit_code != 0)
+                match docker::exec(d, &p.name, &cmd, None, Duration::from_secs(30)).await {
+                    Ok(r) => text(r.output, r.exit_code != 0),
+                    // No shell in the image (distroless): read the folder through Docker.
+                    Err(e) if docker::no_shell(&e) => {
+                        let shown = a["path"].as_str().unwrap_or(".");
+                        let abs = if shown.starts_with('/') { shown.to_string() } else { format!("/workspace/{shown}") };
+                        let l = crate::archive::list(d, &docker::container_name(&p.name), &abs, 2, 20_000, Duration::from_secs(20)).await?;
+                        let mut out = tree_lines(shown, &l.entries);
+                        if !l.complete {
+                            out.push_str("\n[liste incomplète : dossier trop gros pour être lu sans shell]");
+                        }
+                        text(out, false)
+                    }
+                    Err(e) => return Err(e),
+                }
             }
             "project_info" => {
                 let first_http = p.first_http().map(|m| m.container);
@@ -203,8 +216,32 @@ pub async fn project_tool(st: &AppState, p: &db::Project, name: &str, a: &Value,
     r.unwrap_or_else(|e| text(format!("erreur: {e:#}"), true))
 }
 
+/// list_dir's answer from an archive listing, like its `find`: the folders node_modules,
+/// target and .git are skipped with their content, paths sorted, 500 at most.
+fn tree_lines(prefix: &str, items: &[crate::archive::Item]) -> String {
+    let skip = ["node_modules", "target", ".git"];
+    let mut v: Vec<String> = items
+        .iter()
+        .filter(|i| !i.path.iter().any(|c| skip.contains(&c.as_str())))
+        .map(|i| format!("{}/{}", prefix.trim_end_matches('/'), i.path.join("/")))
+        .collect();
+    v.insert(0, prefix.to_string());
+    v.sort();
+    v.truncate(500);
+    v.join("\n") + "\n"
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_dir_without_a_shell() {
+        use crate::archive::{Item, Kind};
+        let it = |p: &[&str]| Item { path: p.iter().map(|s| s.to_string()).collect(), kind: Kind::File, size: 0, mtime: 0 };
+        let items = [it(&["src"]), it(&["node_modules"]), it(&["node_modules", "x"]), it(&["src", "main.rs"]), it(&["a.txt"])];
+        assert_eq!(super::tree_lines(".", &items), ".\n./a.txt\n./src\n./src/main.rs\n");
+        assert_eq!(super::tree_lines("/srv/", &[it(&["b"])]), "/srv/\n/srv/b\n");
+    }
+
     #[test]
     fn a_member_names_its_project() {
         let l = super::stack_line("boutique", "api", &["web".into(), "db".into()]);
