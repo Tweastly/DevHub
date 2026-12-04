@@ -505,6 +505,7 @@ fn links_section(ctx: &Ctx, p: &db::Project, base: &str, here: &str, manages: bo
 }
 
 pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+    let password_mode = crate::auth::password_mode(&st);
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     let n = &x.p.name;
@@ -592,7 +593,7 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                             }
                         }
                         span.end {
-                            @if x.p.public { "Public : tout le monde peut ouvrir ces adresses" } @else if st.cfg.ip_mode { "Privé : connexion à DevHub obligatoire pour toutes ces adresses" } @else { "Privé : passkey obligatoire pour toutes ces adresses" }
+                            @if x.p.public { "Public : tout le monde peut ouvrir ces adresses" } @else if password_mode { "Privé : connexion à DevHub obligatoire pour toutes ces adresses" } @else { "Privé : passkey obligatoire pour toutes ces adresses" }
                             @if let Some(t) = since { ", depuis " (ago(t)) } "."
                         }
                     }
