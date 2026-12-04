@@ -2,7 +2,8 @@
 # and publishes it on GitHub's registry as ghcr.io/<owner>/<repo>:<commit> (and :latest),
 # plus :install (the same image, started on its installer), so a single visibility setting
 # covers both. DevHub's update pulls the image of the new commit: nothing is built on the
-# server. The tests run first: if `cargo test` fails, nothing is built or published.
+# server. The tests run first: if `cargo test` fails, nothing is built or published. On a
+# pull request, only the tests run.
 #
 # Shell steps only (no `uses:`), so it runs whatever the repository's allowed-actions policy is.
 name: image
@@ -10,6 +11,7 @@ name: image
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -38,8 +40,9 @@ jobs:
         run: cargo test --locked
 
   build:
-    # Publishes only once the tests have passed.
+    # Publishes only once the tests have passed, and never from a pull request.
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
