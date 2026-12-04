@@ -349,6 +349,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/network", get(web::network::page))
         .route("/network/domain", post(web::network::add_domain))
         .route("/network/link", post(web::network::link))
+        .route("/network/port", post(web::network::add_port))
+        .route("/network/join", post(web::network::join))
         .route("/network/shared", post(web::network::shared_create))
         .route("/network/shared/{name}/delete", post(web::network::shared_delete))
         .route("/network/shared/{name}/join", post(web::network::shared_join))

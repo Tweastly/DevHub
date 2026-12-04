@@ -230,6 +230,7 @@ fn icon_paths(name: &str) -> Option<&'static str> {
         "bucket" => r#"<ellipse cx="12" cy="6" rx="8" ry="2.5"/><path d="M4 6l1.6 13.2a2 2 0 0 0 2 1.8h8.8a2 2 0 0 0 2-1.8L20 6"/>"#,
         "activity" => r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
         "mail" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6 8.5-6"/>"#,
+        "door" => r#"<path d="M5 21V4.5A1.5 1.5 0 0 1 6.5 3h11A1.5 1.5 0 0 1 19 4.5V21M3 21h18"/><circle cx="15" cy="12.5" r="1"/>"#,
         "plus-hex" => r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 9v6M9 12h6"/>"#,
         "_" => r#"<circle cx="12" cy="12" r="9"/>"#,
         _ => return None,

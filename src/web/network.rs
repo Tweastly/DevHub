@@ -2,8 +2,10 @@
 //! all of them. Web addresses (automatic subdomains, or ports of the IP without a domain,
 //! custom domains, paths of a project of several containers) with who may open them, the
 //! ports open on the server, the private networks with who is on them, and the links
-//! between projects. Nothing changes here: each row leads to the Réseau tab that sets it.
-//! A profile sees the projects it may see; containers made outside DevHub are for admins.
+//! between projects. One project at a time: the list on the left, the chosen project's
+//! network sheet on the right (its path drawn in plain words, its addresses with their access,
+//! what it talks to). A profile sees the projects it may see; containers made outside DevHub
+//! are for admins.
 
 use super::*;
 use crate::{docker, proxy};
@@ -372,16 +374,17 @@ fn web_split(public: usize, private: usize) -> String {
     format!("{public} publique{} · {private} privée{}", s(public), s(private))
 }
 
-/// The page's four parts, one tab each (`?tab=`): a short screen per question instead of one
-/// long page.
+/// The page and its three side pages (`?tab=`). The page itself is the projects: the list
+/// and the network sheet of the one chosen (`?project=`). What is needed less often has a
+/// page of its own, linked from the bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Part {
-    /// The summary and the diagram.
-    Overview,
-    /// What visitors reach: web addresses and the ports open on the server.
-    Internet,
-    /// Links, shared networks, and each project's private network.
-    Between,
+    /// The list of projects and the sheet of the one chosen.
+    Projects,
+    /// « Qui parle à qui », for the whole server.
+    Schema,
+    /// Shared networks, and Docker's own view of every network.
+    Shared,
     /// Named network configurations.
     Presets,
 }
@@ -389,29 +392,41 @@ pub(crate) enum Part {
 impl Part {
     fn of(q: &HashMap<String, String>) -> Part {
         match q.get("tab").map(String::as_str) {
-            Some("internet") => Part::Internet,
-            Some("between") => Part::Between,
+            Some("schema") => Part::Schema,
+            Some("shared") => Part::Shared,
             Some("presets") => Part::Presets,
-            _ => Part::Overview,
+            _ => Part::Projects,
         }
     }
     fn key(self) -> &'static str {
         match self {
-            Part::Overview => "",
-            Part::Internet => "internet",
-            Part::Between => "between",
+            Part::Projects => "",
+            Part::Schema => "schema",
+            Part::Shared => "shared",
             Part::Presets => "presets",
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Part::Projects => "Réseau",
+            Part::Schema => "Qui parle à qui",
+            Part::Shared => "Réseaux partagés",
+            Part::Presets => "Configurations",
         }
     }
 }
 
-/// The page's address for a part, limited to one project (`?project=`) or not.
-pub(crate) fn here(part: Part, only: Option<&str>) -> String {
+/// In the list, what stands for the containers made outside DevHub (admins): not a project
+/// name (« ~ » is not allowed in one).
+const OUTSIDE: &str = "~hors";
+
+/// The page's address: a side page, or the sheet of one project (`?project=`).
+pub(crate) fn here(part: Part, project: Option<&str>) -> String {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
-    if part != Part::Overview {
+    if part != Part::Projects {
         q.append_pair("tab", part.key());
     }
-    if let Some(p) = only {
+    if let Some(p) = project {
         q.append_pair("project", p);
     }
     let q = q.finish();
@@ -471,6 +486,348 @@ fn preset_lines(pr: &db::NetPreset, shared: &[db::SharedNet], label: &dyn Fn(&st
     v
 }
 
+/// One of a project's containers on its path, as the picture shows it.
+pub(crate) struct Stop<'a> {
+    pub p: &'a Project,
+    pub icon: &'static str,
+    pub name: String,
+    pub what: String,
+    /// Visitors reach it by a web address, through DevHub: open to all, or signed-in only.
+    pub web: Option<bool>,
+    /// Its ports open straight on the server (TCP, UDP), without going through DevHub.
+    pub direct: Vec<u16>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Rel {
+    /// The project reaches another one by its name (a link).
+    Out,
+    /// Another project reaches this one.
+    In,
+    /// They are on the same shared network: they all reach each other.
+    Shared,
+}
+
+/// What the project talks to: one box on the right of its path.
+pub(crate) struct Far {
+    pub rel: Rel,
+    /// The other project, or the shared network.
+    pub key: String,
+    pub title: String,
+    /// The line under it, in plain words.
+    pub note: String,
+    pub href: Option<String>,
+    /// Its containers: (name, icon, what it is).
+    pub nodes: Vec<(String, &'static str, String)>,
+    /// A cable each: (the project's container, the container of this box it goes to; None
+    /// for the box itself).
+    pub wires: Vec<(usize, Option<usize>)>,
+}
+
+/// A project's path, from DevHub's own records: its containers with how visitors reach
+/// each, then what it talks to (the projects it is linked to, those linked to it, and the
+/// shared networks it is on with who else is there).
+pub(crate) fn path_of<'a>(ctx: &'a Ctx, sel: &str, web: &[Web], open: &[Open], links: &[Link], shared: &[db::SharedNet]) -> (Vec<Stop<'a>>, Vec<Far>) {
+    use super::stack::{container_icon, Role};
+    let say = crate::lan::say;
+    let members: Vec<&Project> = ctx.projects.iter().filter(|p| owner(p).project == sel).collect();
+    let stack = ctx.stacks.iter().find(|s| s.name == sel);
+    let entry: Option<String> = stack.and_then(|s| {
+        let owned: Vec<Project> = members.iter().map(|p| (*p).clone()).collect();
+        db::stack_entry(s, &owned).map(|e| e.name)
+    });
+    // In plain words: « Front » and « Web » are a site.
+    let plain = |r: Role| match r {
+        Role::Entry | Role::Web => "Site web",
+        r => r.label(),
+    };
+    // What visitors reach first, the data last.
+    let mut members = members;
+    members.sort_by_key(|p| Role::of(p, entry.as_deref()) as u8);
+    let stops: Vec<Stop> = members
+        .iter()
+        .map(|p| {
+            let role = Role::of(p, entry.as_deref());
+            let on_web = web.iter().find(|w| w.project == p.name).map(|w| w.public);
+            let what = match p.first_http().filter(|_| on_web.is_some()) {
+                Some(m) => format!("{} · port {}", plain(role), m.container),
+                None => plain(role).to_string(),
+            };
+            Stop {
+                p,
+                icon: container_icon(ctx, p, role),
+                name: if stack.is_some() { p.short_label().to_string() } else { ctx.label(&p.name).to_string() },
+                what,
+                web: on_web,
+                direct: open.iter().filter(|o| o.project == p.name && o.proto != "HTTPS").map(|o| o.port).collect(),
+            }
+        })
+        .collect();
+    let at = |name: &str| stops.iter().position(|s| s.p.name == name);
+    let node_of = |t: &Project| -> (String, &'static str, String) {
+        let role = Role::of(t, None);
+        (if t.stack.is_some() { t.short_label().to_string() } else { ctx.label(&t.name).to_string() }, container_icon(ctx, t, role), plain(role).to_string())
+    };
+    let mut far: Vec<Far> = Vec::new();
+    let mut wire = |rel: Rel, key: String, title: String, note: String, node: (String, &'static str, String), from: usize| {
+        let i = match far.iter().position(|f| f.rel == rel && f.key == key) {
+            Some(i) => i,
+            None => {
+                far.push(Far { rel, href: Some(here(Part::Projects, Some(&key))), key, title, note, nodes: Vec::new(), wires: Vec::new() });
+                far.len() - 1
+            }
+        };
+        let f = &mut far[i];
+        let n = match f.nodes.iter().position(|x| x.0 == node.0) {
+            Some(n) => n,
+            None => {
+                f.nodes.push(node);
+                f.nodes.len() - 1
+            }
+        };
+        if !f.wires.contains(&(from, Some(n))) {
+            f.wires.push((from, Some(n)));
+        }
+    };
+    for l in links {
+        let (Some(from), None) = (at(&l.from.name), at(l.to)) else { continue };
+        let Some(t) = ctx.projects.iter().find(|p| p.name == l.to) else { continue };
+        let o = owner(t).project;
+        let (title, who) = (ctx.label(&o).to_string(), stops[from].name.clone());
+        wire(Rel::Out, o, say(format!("Réseau privé : {title}"), format!("Private network: {title}")), say(format!("{who} le joint par son nom"), format!("{who} reaches it by its name")), node_of(t), from);
+    }
+    for l in links {
+        let (None, Some(to)) = (at(&l.from.name), at(l.to)) else { continue };
+        let o = owner(l.from).project;
+        let title = ctx.label(&o).to_string();
+        wire(Rel::In, o, say(format!("Projet : {title}"), format!("Project: {title}")), say(format!("il joint {} par son nom", l.to), format!("it reaches {} by its name", l.to)), node_of(l.from), to);
+    }
+    for n in shared {
+        let on = crate::lan::members(&ctx.projects, &n.name);
+        let ours: Vec<usize> = on.iter().filter_map(|m| at(m)).collect();
+        if ours.is_empty() {
+            continue;
+        }
+        let peers: Vec<&Project> = on.iter().filter(|m| at(m).is_none()).filter_map(|m| ctx.projects.iter().find(|p| &p.name == m)).collect();
+        far.push(Far {
+            rel: Rel::Shared,
+            key: n.name.clone(),
+            title: say(format!("Réseau partagé : {}", n.label()), format!("Shared network: {}", n.label())),
+            note: if peers.is_empty() { say("personne d'autre pour l'instant".into(), "nobody else for now".into()) } else { say("tous s'y joignent par leur nom".into(), "all reach each other by name".into()) },
+            href: None,
+            nodes: peers.iter().map(|p| { let mut x = node_of(p); if p.stack.is_some() { x.0 = format!("{} / {}", ctx.label(&owner(p).project), x.0); } x }).collect(),
+            wires: ours.into_iter().map(|i| (i, None)).collect(),
+        });
+    }
+    (stops, far)
+}
+
+/// « Le chemin jusqu'à <projet> »: the project's real path, drawn in plain words. Visitors,
+/// then DevHub (the server's front door, which checks who comes in) or a port open straight
+/// on the server, then the project's containers on its private network with how each is
+/// reached, then what the project talks to. Drawn twice from the same facts: from left to
+/// right with cables on a wide screen, from top to bottom on a narrow one (app.css shows one).
+pub(crate) fn path(ctx: &Ctx, sel: &str, web: &[Web], open: &[Open], links: &[Link], shared: &[db::SharedNet]) -> Markup {
+    let say = crate::lan::say;
+    let (stops, far) = path_of(ctx, sel, web, open, links, shared);
+    if stops.is_empty() {
+        return html! {};
+    }
+    let mut direct: Vec<u16> = stops.iter().flat_map(|s| s.direct.iter().copied()).collect();
+    direct.sort();
+    let (any_pub, any_priv) = (stops.iter().any(|s| s.web == Some(true)), stops.iter().any(|s| s.web == Some(false)));
+    let (any_link, any_lan) = (far.iter().any(|f| f.rel != Rel::Shared), far.iter().any(|f| f.rel == Rel::Shared));
+    let ports = format!("Port{} {}{}", if direct.len() > 1 { "s" } else { "" }, direct.iter().take(2).map(u16::to_string).collect::<Vec<_>>().join(", "), if direct.len() > 2 { "…" } else { "" });
+    let zone = say(format!("Réseau privé : {}", ctx.label(sel)), format!("Private network: {}", ctx.label(sel)));
+    let together = (stops.len() > 1).then(|| say(format!("ses {} conteneurs se parlent entre eux", stops.len()), format!("its {} containers talk to each other", stops.len())));
+    let at = |pos: Option<(i32, i32, i32)>| pos.map(|(x, y, w)| format!("left:{x}px;top:{y}px;width:{w}px"));
+    let stop = |s: &Stop, pos: Option<(i32, i32, i32)>| {
+        let state = crate::ops::shown_state(&ctx.st, &s.p.name, &ctx.status(&s.p.name).state);
+        html! {
+            a.rs-node href={"/projects/" (s.p.name)} style=[at(pos)] {
+                span.ic { (icon(s.icon)) }
+                span.tx {
+                    b { span class={"dot " (state)} data-live={(s.p.name) ":dot"} title=(state_label(&state)) {} (s.name) }
+                    span { (s.what) }
+                    @match s.web {
+                        Some(true) => { span.a.on { (icon_c("globe", "sm")) "ouvert à tous" } },
+                        Some(false) => { span.a { (icon_c("lock", "sm")) "connexion demandée" } },
+                        None if !s.direct.is_empty() => { span.a.on { (icon_c("plug", "sm")) "port ouvert à tous" } },
+                        None => { span.a.none { "invisible d'Internet" } },
+                    }
+                }
+            }
+        }
+    };
+    let visitors = |pos: Option<(i32, i32, i32)>| html! {
+        div.rs-node.out style=[at(pos)] { span.ic { (icon("players")) } span.tx { b { "Visiteurs" } span { "tout Internet" } } }
+    };
+    let gate = |pos: Option<(i32, i32, i32)>| html! {
+        div.rs-node.gate style=[at(pos)] { span.ic { (icon("door")) } span.tx { b { "DevHub" } span { "la porte d'entrée" } span { "vérifie qui entre" } } }
+    };
+    let gate_direct = |pos: Option<(i32, i32, i32)>| html! {
+        div.rs-node.gate.direct style=[at(pos)] { span.ic { (icon("plug")) } span.tx { b { (ports) } span { "entrée directe" } span { "sans vérification" } } }
+    };
+    let far_node = |f: &Far, n: &(String, &'static str, String), pos: Option<(i32, i32, i32)>| html! {
+        @let inner = html! { span.ic { (icon(n.1)) } span.tx { b { (n.0) } span { (n.2) } } };
+        @match &f.href {
+            Some(h) => { a.rs-node.far href=(h) style=[at(pos)] { (inner) } },
+            None => { div.rs-node.far style=[at(pos)] { (inner) } },
+        }
+    };
+
+    // ---- Wide: columns at fixed places, so that the cables join the right boxes ----
+    const VIS_W: i32 = 128;
+    const GATE_X: i32 = 150;
+    const GATE_W: i32 = 156;
+    const ZONE_X: i32 = 340;
+    const ZONE_W: i32 = 206;
+    const NODE_X: i32 = 348;
+    const NODE_W: i32 = 190;
+    const FAR_X: i32 = 608;
+    const FAR_W: i32 = 172;
+    const FNODE_X: i32 = 620;
+    const FNODE_W: i32 = 148;
+    const WIDTH: i32 = 780;
+    const TOP: i32 = 24;
+    const NODE_H: i32 = 70;
+    const STEP: i32 = 80;
+    const GATE_H: i32 = 72;
+    const VIS_H: i32 = 54;
+    const FNODE_H: i32 = 52;
+    const FSTEP: i32 = 60;
+    let n = stops.len() as i32;
+    let mid_h = 26 + n * STEP - 10 + if n > 1 { 32 } else { 14 };
+    let far_h = |f: &Far| if f.nodes.is_empty() { 54 } else { 22 + f.nodes.len() as i32 * FSTEP - 8 + 28 };
+    let far_total: i32 = far.iter().map(far_h).sum::<i32>() + 22 * (far.len() as i32 - 1).max(0);
+    let gates = 1 + i32::from(!direct.is_empty());
+    let gates_h = gates * GATE_H + (gates - 1) * 14;
+    let body = mid_h.max(far_total).max(gates_h);
+    let height = TOP + body + 10;
+    let mid_top = TOP + (body - mid_h) / 2;
+    let node_y = |i: usize| mid_top + 26 + i as i32 * STEP;
+    let gate_top = TOP + (body - gates_h) / 2;
+    let (gate_cy, direct_cy) = (gate_top + GATE_H / 2, gate_top + GATE_H + 14 + GATE_H / 2);
+    let vis_top = TOP + (body - VIS_H) / 2;
+    let mut far_tops: Vec<i32> = Vec::new();
+    let mut y = TOP + (body - far_total) / 2;
+    for f in &far {
+        far_tops.push(y);
+        y += far_h(f) + 22;
+    }
+    let curve = |x1: i32, y1: i32, x2: i32, y2: i32| {
+        let m = (x1 + x2) / 2;
+        format!("M{x1} {y1} C{m} {y1} {m} {y2} {x2} {y2}")
+    };
+    // (class, path, an arrow at its start, an arrow at its end)
+    let mut cables: Vec<(&'static str, String, bool, bool)> = vec![("base", curve(VIS_W, vis_top + VIS_H / 2, GATE_X, gate_cy), false, false)];
+    if !direct.is_empty() {
+        cables.push(("base", curve(VIS_W, vis_top + VIS_H / 2, GATE_X, direct_cy), false, false));
+    }
+    let web_stops: Vec<usize> = (0..stops.len()).filter(|i| stops[*i].web.is_some()).collect();
+    for (k, i) in web_stops.iter().enumerate() {
+        let s = &stops[*i];
+        let from = gate_cy + (k as i32 * 2 - (web_stops.len() as i32 - 1)) * 7;
+        let to = node_y(*i) + NODE_H / 2 - if s.direct.is_empty() { 0 } else { 10 };
+        cables.push((if s.web == Some(true) { "pub" } else { "priv" }, curve(GATE_X + GATE_W, from, NODE_X, to), false, true));
+    }
+    for (i, s) in stops.iter().enumerate().filter(|(_, s)| !s.direct.is_empty()) {
+        let to = node_y(i) + NODE_H / 2 + if s.web.is_some() { 10 } else { 0 };
+        cables.push(("pub", curve(GATE_X + GATE_W, direct_cy, NODE_X, to), false, true));
+    }
+    let mut leaving: HashMap<usize, i32> = HashMap::new();
+    for (f, top) in far.iter().zip(&far_tops) {
+        for (from, node) in &f.wires {
+            let k = leaving.entry(*from).or_insert(0);
+            let y1 = node_y(*from) + NODE_H / 2 - 14 + (*k % 4) * 9;
+            *k += 1;
+            let (x2, y2) = match node {
+                Some(j) => (FNODE_X, top + 22 + *j as i32 * FSTEP + FNODE_H / 2),
+                None => (FAR_X, top + far_h(f) / 2),
+            };
+            cables.push(match f.rel {
+                Rel::Out => ("link", curve(NODE_X + NODE_W, y1, x2, y2), false, true),
+                Rel::In => ("link", curve(NODE_X + NODE_W, y1, x2, y2), true, false),
+                Rel::Shared => ("lan", curve(NODE_X + NODE_W, y1, x2, y2), true, true),
+            });
+        }
+    }
+    let wide = html! {
+        div.rs-scroll {
+            div.rs style={"width:" (WIDTH) "px;height:" (height) "px"} {
+                span.rs-col style={"left:0;top:" (vis_top - 20) "px"} { "Internet" }
+                span.rs-col style={"left:" (GATE_X) "px;top:" (gate_top - 20) "px"} { "Ton serveur" }
+                div.rs-zone style={"left:" (ZONE_X) "px;top:" (mid_top) "px;width:" (ZONE_W) "px;height:" (mid_h) "px"} {
+                    span.zl { (zone) }
+                    @if let Some(t) = &together { span.zf { (t) } }
+                }
+                @for (f, top) in far.iter().zip(&far_tops) {
+                    div class={"rs-zone" (if f.rel == Rel::Shared { " lan" } else { "" })} style={"left:" (FAR_X) "px;top:" (top) "px;width:" (FAR_W) "px;height:" (far_h(f)) "px"} {
+                        span.zl title=(f.title) { (f.title) }
+                        span.zf title=(f.note) { (f.note) }
+                    }
+                }
+                svg.rs-wires viewBox={"0 0 " (WIDTH) " " (height)} width=(WIDTH) height=(height) aria-hidden="true" {
+                    defs {
+                        @for c in ["pub", "priv", "link", "lan"] {
+                            marker id={"rs-to-" (c)} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto" { path class=(c) d="M1 1 9 5 1 9z" {} }
+                            marker id={"rs-from-" (c)} viewBox="0 0 10 10" refX="2" refY="5" markerWidth="7" markerHeight="7" orient="auto" { path class=(c) d="M9 1 1 5 9 9z" {} }
+                        }
+                    }
+                    @for (c, d, start, end) in &cables {
+                        path class={"c " (c)} d=(d) marker-start=[start.then(|| format!("url(#rs-from-{c})"))] marker-end=[end.then(|| format!("url(#rs-to-{c})"))] {}
+                    }
+                }
+                (visitors(Some((0, vis_top, VIS_W))))
+                (gate(Some((GATE_X, gate_top, GATE_W))))
+                @if !direct.is_empty() { (gate_direct(Some((GATE_X, gate_top + GATE_H + 14, GATE_W)))) }
+                @for (i, s) in stops.iter().enumerate() { (stop(s, Some((NODE_X, node_y(i), NODE_W)))) }
+                @for (f, top) in far.iter().zip(&far_tops) {
+                    @for (j, x) in f.nodes.iter().enumerate() { (far_node(f, x, Some((FNODE_X, top + 22 + j as i32 * FSTEP, FNODE_W)))) }
+                }
+            }
+        }
+    };
+
+    // ---- Narrow: the same path from top to bottom, each step under the one before ----
+    let tall = html! {
+        (visitors(None))
+        span.rs-down {}
+        div.rs-gates { (gate(None)) @if !direct.is_empty() { (gate_direct(None)) } }
+        span.rs-down.two {
+            @if any_pub || !direct.is_empty() { em.pub { "ouvert à tous" } }
+            @if any_priv { em.priv { "connexion demandée" } }
+            @if !any_pub && !any_priv && direct.is_empty() { em.shut { "rien n'entre : ni adresse, ni port ouvert" } }
+        }
+        div.rs-zone {
+            span.zl { (zone) }
+            @for s in &stops { (stop(s, None)) }
+            @if let Some(t) = &together { span.zf { (t) } }
+        }
+        @for f in &far {
+            span.rs-down.two { @if f.rel == Rel::Shared { em.lan { "réseau partagé" } } @else { em.link { "liaison" } } }
+            div class={"rs-zone" (if f.rel == Rel::Shared { " lan" } else { "" })} {
+                span.zl { (f.title) }
+                @for x in &f.nodes { (far_node(f, x, None)) }
+                span.zf { (f.note) }
+            }
+        }
+    };
+
+    html! {
+        div.rs-wide { (wide) }
+        div.rs-tall { (tall) }
+        div.rs-legend {
+            @if any_pub || !direct.is_empty() { span { i.pub {} "ouvert à tous" } }
+            @if any_priv { span { i.priv {} "il faut être connecté à DevHub" } }
+            @if any_link { span { i.link {} "liaison : un projet en joint un autre par son nom" } }
+            @if any_lan { span { i.lan {} "réseau partagé : tous s'y joignent" } }
+            span { i.zone {} "réseau privé : invisible des autres projets" }
+        }
+    }
+}
+
+
 pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let admin = ctx.profile.admin;
@@ -478,7 +835,8 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     let part = Part::of(&q);
     let en = crate::i18n::en();
     let say = crate::lan::say;
-    // The filter: each project once (of one container or of several), and the one chosen.
+    let plural = |n: usize| if n > 1 { "s" } else { "" };
+    // Each project once (of one container or of several), in the order of the list.
     let mut owners: Vec<String> = Vec::new();
     for p in &ctx.projects {
         let o = owner(p).project;
@@ -486,46 +844,48 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             owners.push(o);
         }
     }
-    let only: Option<String> = q.get("project").filter(|n| owners.contains(n)).cloned();
-    let mine = |p: &Project| only.as_deref().map_or(true, |n| owner(p).project == n);
-    let shown: Vec<&Project> = ctx.projects.iter().filter(|p| mine(p)).collect();
-    let is_shown = |name: &str| shown.iter().any(|p| p.name == name);
-    let url = |p: Part| here(p, only.as_deref());
 
     // Deleting a shared network counts the projects this profile doesn't see too.
-    let everyone = if builder && !admin { db::list_projects(&st.db.lock().unwrap()).unwrap_or_default() } else { Vec::new() };
+    let everyone = if builder && !admin && part == Part::Shared { db::list_projects(&st.db.lock().unwrap()).unwrap_or_default() } else { Vec::new() };
     let (domains, routes) = {
         let c = st.db.lock().unwrap();
         let domains: HashMap<String, Vec<(String, u16)>> = ctx.projects.iter().map(|p| (p.name.clone(), db::domains_of(&c, &p.name))).collect();
         let routes: HashMap<String, Vec<db::Route>> = ctx.stacks.iter().map(|s| (s.name.clone(), db::routes_of(&c, &s.name))).collect();
         (domains, routes)
     };
-    let mut web = web_rows(&st, &ctx.projects, &ctx.stacks, &domains, &routes);
-    let mut open = open_ports(&st, &ctx.projects);
-    if let Some(n) = &only {
-        web.retain(|w| &w.owner.project == n);
-        open.retain(|o| &o.owner.project == n);
-    }
+    let web = web_rows(&st, &ctx.projects, &ctx.stacks, &domains, &routes);
+    let open = open_ports(&st, &ctx.projects);
+    let links: Vec<Link> = links(&ctx.projects);
+    let (shared, presets) = {
+        let c = st.db.lock().unwrap();
+        (db::shared_networks(&c), db::net_presets(&c))
+    };
+    let all_shared = shared.clone();
+    // Containers made outside DevHub: their published ports are open on the server too.
+    let others = if admin && matches!(part, Part::Projects | Part::Shared) { docker::others(&st.docker, &ctx.names(), st.cfg.self_container.as_deref()).await } else { Vec::new() };
+    let outside_ports: Vec<(&docker::Other, u16, u16, String)> = others.iter().flat_map(|o| o.ports.iter().map(move |(h, c, pr)| (o, *h, *c, pr.to_uppercase()))).collect();
+
+    // The project whose sheet is shown: the one asked for (`?project=`), else the first.
+    let asked: Option<&str> = q.get("project").map(String::as_str).filter(|n| owners.iter().any(|o| o == n) || (*n == OUTSIDE && !outside_ports.is_empty()));
+    let sel: &str = asked.or(owners.first().map(String::as_str)).unwrap_or(if outside_ports.is_empty() { "" } else { OUTSIDE });
+    let mine = |p: &Project| owner(p).project == sel;
+    let in_sel = |name: &str| ctx.projects.iter().any(|p| p.name == name && mine(p));
+
+    // Docker's own view (names, subnets, addresses): the chosen project's networks on its
+    // sheet, all of them under « Réseaux partagés ».
     let mut nets = plan_networks(&ctx.projects, &ctx.stacks).0;
-    if let Some(n) = &only {
-        nets.retain(|x| x.owner.as_ref().is_some_and(|o| &o.project == n) || x.members.iter().any(|m| m.project.as_deref().is_some_and(|p| is_shown(p))));
+    if part == Part::Projects {
+        nets.retain(|x| x.owner.as_ref().is_some_and(|o| o.project == sel) || x.members.iter().any(|m| m.project.as_deref().is_some_and(|p| in_sel(p))));
     }
-    // Docker's own view (addresses, subnets) is only shown under « Entre projets ».
-    if part == Part::Between {
+    if matches!(part, Part::Projects | Part::Shared) {
         let live = futures_util::future::join_all(nets.iter().map(|n| inspect(&st.docker, &n.name))).await;
         for (n, l) in nets.iter_mut().zip(live) {
             merge(n, l, admin, st.cfg.self_container.as_deref());
         }
     }
-    let links: Vec<Link> = links(&ctx.projects).into_iter().filter(|l| only.is_none() || mine(l.from) || is_shown(l.to)).collect();
-    // Alone: on no network but its own, reaching nobody and reached by nobody.
-    let alone = shown.iter().filter(|p| p.stack.is_none() && p.links.is_empty() && p.networks.is_empty() && !ctx.projects.iter().any(|o| o.links.contains(&p.name))).count();
-    // Containers made outside DevHub: their published ports are open on the server too.
-    let others = if admin && only.is_none() { docker::others(&st.docker, &ctx.names(), st.cfg.self_container.as_deref()).await } else { Vec::new() };
-    let outside_ports: Vec<(&docker::Other, u16, u16, String)> = others.iter().flat_map(|o| o.ports.iter().map(move |(h, c, pr)| (o, *h, *c, pr.to_uppercase()))).collect();
     // The other Docker networks of the server, for an admin.
     let known: HashSet<&str> = nets.iter().map(|n| n.name.as_str()).collect();
-    let other_nets: Vec<(String, String, Vec<String>)> = if admin && only.is_none() && part == Part::Between {
+    let other_nets: Vec<(String, String, Vec<String>)> = if admin && part == Part::Shared {
         let list = st.docker.list_networks::<String>(None).await.unwrap_or_default();
         let mut v: Vec<(String, String, Vec<String>)> = Vec::new();
         for n in list {
@@ -542,296 +902,407 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         Vec::new()
     };
 
-    let public_web = web.iter().filter(|w| w.public).count();
-    let scheme = st.cfg.origin.split_once("://").map(|x| x.0).unwrap_or("https");
-    let access = |public: bool| html! {
-        @if public { span.pill.public { (icon_c("globe", "sm")) "Public" } }
-        @else { span.pill.private { (icon_c("lock", "sm")) "Privé" } }
-    };
-    // Forms come back to the part and the filter they were sent from.
-    let back = html! { input type="hidden" name="back" value=(url(part)); };
-    // Public / Privé as a button for a profile that manages the container (the project's tab does the same).
+    // Forms come back to where they were sent from: the part, and the project's sheet.
+    let url_here = here(part, if part == Part::Projects && !sel.is_empty() { Some(sel) } else { None });
+    let back = html! { input type="hidden" name="back" value=(url_here); };
+    // Public / Privé: a switch for a profile that manages the container (the project's tab
+    // does the same), the word alone for the others. The access is the container's, for all
+    // its addresses.
     let toggle = |project: &str, public: bool| html! {
-        @if ctx.profile.manages(project) {
-            form.inline method="post" action={"/projects/" (project) "/" (if public { "private" } else { "public" })}
-                data-confirm=[(!public).then(|| if en { format!("Make {project} public?") } else { format!("Rendre {project} public ?") })]
-                data-confirm-body="Toutes ses adresses s'ouvriront sans connexion à DevHub." data-tone="warn" data-confirm-ok="Rendre public" {
-                (back)
-                button type="submit" class={"pill net-acc " (if public { "public" } else { "private" })} title=(if public { "Rendre privé" } else { "Rendre public" }) {
-                    @if public { (icon_c("globe", "sm")) "Public" } @else { (icon_c("lock", "sm")) "Privé" }
+        span class={"r2-acc" (if public { " on" } else { "" })} {
+            span.w { @if public { (icon_c("globe", "sm")) "Public" } @else { (icon_c("lock", "sm")) "Privé" } }
+            @if ctx.profile.manages(project) {
+                form.inline method="post" action={"/projects/" (project) "/" (if public { "private" } else { "public" })}
+                    data-confirm=[(!public).then(|| if en { format!("Make {project} public?") } else { format!("Rendre {project} public ?") })]
+                    data-confirm-body="Toutes ses adresses s'ouvriront sans connexion à DevHub." data-tone="warn" data-confirm-ok="Rendre public" {
+                    (back)
+                    button.switch type="submit" role="switch" aria-checked=(public) title=(if public { "Rendre privé" } else { "Rendre public" }) aria-label=(if public { "Rendre privé" } else { "Rendre public" }) { span {} }
                 }
             }
-        } @else { (access(public)) }
-    };
-    // Web ports a domain may point at: (value "container:port", label) of the containers this profile manages.
-    let domain_targets: Vec<(String, String)> = shown
-        .iter()
-        .filter(|p| ctx.profile.manages(&p.name))
-        .flat_map(|p| {
-            let o = owner(p);
-            let name = ctx.label(&o.project).to_string();
-            p.http_ports().map(move |m| (format!("{}:{}", p.name, m.container), format!("{}{} :{}", name, o.container.as_ref().map(|c| format!(" / {c}")).unwrap_or_default(), m.container)))
-        })
-        .collect();
-    let link_from: Vec<&Project> = ctx.projects.iter().filter(|p| ctx.profile.manages(&p.name)).collect();
-    let (mut shared, presets) = {
-        let c = st.db.lock().unwrap();
-        (db::shared_networks(&c), db::net_presets(&c))
-    };
-    let all_shared = shared.clone();
-    if only.is_some() {
-        shared.retain(|n| crate::lan::members(&ctx.projects, &n.name).iter().any(|m| is_shown(m)));
-    }
-    let label = |p: &Project| { let o = owner(p); match o.container { Some(c) => format!("{} / {c}", ctx.label(&o.project)), None => ctx.label(&o.project).to_string() } };
-    let label_of = |name: &str| ctx.projects.iter().find(|p| p.name == name).map(|p| label(p)).unwrap_or_else(|| name.to_string());
-    let who = |o: &Owner| html! {
-        a.cell-p href=(o.href) {
-            (ctx.avatar(&o.project, "sm", None))
-            span { b { (ctx.label(&o.project)) } @if let Some(c) = &o.container { span.mono { (c) } } }
         }
     };
+    let link_from: Vec<&Project> = ctx.projects.iter().filter(|p| ctx.profile.manages(&p.name)).collect();
+    let label = |p: &Project| { let o = owner(p); match o.container { Some(c) => format!("{} / {c}", ctx.label(&o.project)), None => ctx.label(&o.project).to_string() } };
+    let label_of = |name: &str| ctx.projects.iter().find(|p| p.name == name).map(|p| label(p)).unwrap_or_else(|| name.to_string());
     let state_dot = |name: &str| {
         let s = crate::ops::shown_state(&ctx.st, name, &ctx.status(name).state);
         html! { span class={"dot " (s)} title=(state_label(&s)) {} }
     };
-    // Direct ports: open to everyone, whatever DevHub's sign-in.
-    let direct = open.iter().filter(|o| o.proto != "HTTPS").count() + outside_ports.len();
-    let n_internet = web.len() + direct;
-    let n_between = links.len() + shared.len();
-    let plural = |n: usize| if n > 1 { "s" } else { "" };
+    // How a project is reached from the Internet, in a few words: (icon, words, open to all).
+    let reach = |o: &str| -> (&'static str, String, bool) {
+        let rows: Vec<&Web> = web.iter().filter(|w| w.owner.project == o).collect();
+        let public = rows.iter().filter(|w| w.public).count();
+        let direct = open.iter().filter(|x| x.owner.project == o && x.proto != "HTTPS").count();
+        let port = if direct > 0 { say(" · port ouvert".into(), " · open port".into()) } else { String::new() };
+        match (rows.len(), public) {
+            (0, _) if direct > 0 => ("plug", say("Port ouvert".into(), "Open port".into()), true),
+            (0, _) => ("", say("Interne".into(), "Internal".into()), false),
+            (n, p) if p == n => ("globe", format!("Public{port}"), true),
+            (_, 0) => ("lock", format!("{}{port}", say("Privé".into(), "Private".into())), direct > 0),
+            (n, p) => ("globe", format!("{}{port}", web_split(p, n - p)), true),
+        }
+    };
 
     let head = html! {
         div.page-head.nhead {
             div {
-                h1 { "Réseau" }
-                p.lead { "Comment tes projets sont joints depuis Internet, et comment ils se parlent entre eux." }
-            }
-            @if owners.len() > 1 {
-                form.acts.nfilter method="get" action=(HERE_PATH) {
-                    @if part != Part::Overview { input type="hidden" name="tab" value=(part.key()); }
-                    label for="nf" { (icon_c("search", "sm")) "Projet" }
-                    select.sel #nf name="project" data-autosubmit {
-                        option value="" { "Tous les projets" }
-                        @for o in &owners { option value=(o) selected[only.as_deref() == Some(o.as_str())] { (ctx.label(o)) } }
+                h1 { (part.title()) }
+                p.lead {
+                    @match part {
+                        Part::Projects => "Choisis un projet : qui peut l'ouvrir depuis Internet, et à quels projets il parle.",
+                        Part::Schema => "Tout le serveur d'un coup d'œil : les visiteurs entrent par DevHub ou par un port direct, et chaque projet reste sur son réseau.",
+                        Part::Shared => "Un réseau partagé est un réseau local privé commun à plusieurs projets : tous ceux que tu y mets se joignent par leur nom, et restent isolés des autres.",
+                        Part::Presets => "Des réglages réseau nommés (par exemple « Site public » ou « Interne seulement »), à appliquer à un projet en un clic. Changer une configuration ensuite ne change pas les projets.",
                     }
-                    @if only.is_some() { a.icon-btn.sm.bare href=(here(part, None)) title="Voir tous les projets" aria-label="Voir tous les projets" { (icon_c("x", "sm")) } }
-                    noscript { button.btn.sm { "Filtrer" } }
                 }
             }
         }
         (flash(&q))
-        nav.ptabs.ntabs aria-label="Parties de la page Réseau" {
-            @for (p, ic, name, n) in [(Part::Overview, "eye", "Vue d'ensemble", None), (Part::Internet, "globe", "Depuis Internet", Some(n_internet)), (Part::Between, "link", "Entre projets", Some(n_between)), (Part::Presets, "sliders", "Configurations", Some(presets.len()))] {
-                a class=[(p == part).then_some("on")] href=(url(p)) aria-current=[(p == part).then_some("page")] {
-                    (icon_c(ic, "sm")) (name) @if let Some(n) = n { span.n { (n) } }
-                }
-            }
-        }
     };
 
     let content = match part {
-        // ---- The summary, then who talks to whom ----
-        Part::Overview => html! {
-            div.nsum {
-                a href=(url(Part::Internet)) {
-                    span.h { (icon_c("globe", "sm")) "Depuis Internet" }
-                    span.v { b { (web.len()) } (say(format!("adresse{0} web", plural(web.len())), format!("web address{}", if web.len() > 1 { "es" } else { "" }))) }
-                    span.d { (web_split(public_web, web.len() - public_web)) " · " (say(format!("{direct} port{0} ouvert{0} à tous", plural(direct)), format!("{direct} port{} open to everyone", plural(direct)))) }
-                    span.go { "Voir les adresses et les ports →" }
-                }
-                a href=(url(Part::Between)) {
-                    span.h { (icon_c("link", "sm")) "Entre projets" }
-                    span.v { b { (links.len()) } (say(format!("liaison{}", plural(links.len())), format!("link{}", plural(links.len())))) }
-                    span.d { (say(format!("{0} réseau{1} partagé{2} · {alone} projet{3} isolé{3}", shared.len(), if shared.len() > 1 { "x" } else { "" }, plural(shared.len()), plural(alone)), format!("{0} shared network{1} · {alone} isolated project{2}", shared.len(), plural(shared.len()), plural(alone)))) }
-                    span.go { "Voir qui joint qui →" }
-                }
-                a href=(url(Part::Presets)) {
-                    span.h { (icon_c("sliders", "sm")) "Configurations" }
-                    span.v { b { (presets.len()) } (say(format!("réglage{0} prêt{0}", plural(presets.len())), format!("ready setting{}", plural(presets.len())))) }
-                    span.d { "à appliquer à un projet en un clic" }
-                    span.go { "Voir les configurations →" }
+        // ---- The projects, and the network sheet of the one chosen ----
+        Part::Projects => {
+            let members: Vec<&Project> = ctx.projects.iter().filter(|p| mine(p)).collect();
+            let is_stack = ctx.stacks.iter().any(|s| s.name == sel);
+            let managed: Vec<&Project> = members.iter().copied().filter(|p| ctx.profile.manages(&p.name)).collect();
+            // Its addresses, by the container behind them: the access is the container's.
+            let mut units: Vec<(&Project, Vec<&Web>)> = Vec::new();
+            for w in web.iter().filter(|w| w.owner.project == sel) {
+                let Some(p) = members.iter().copied().find(|p| p.name == w.project) else { continue };
+                match units.iter_mut().find(|(u, _)| u.name == p.name) {
+                    Some((_, v)) => v.push(w),
+                    None => units.push((p, vec![w])),
                 }
             }
+            let direct: Vec<&Open> = open.iter().filter(|o| o.owner.project == sel && o.proto != "HTTPS").collect();
+            let out: Vec<&Link> = links.iter().filter(|l| mine(l.from) && !in_sel(l.to)).collect();
+            let inc: Vec<&Link> = links.iter().filter(|l| in_sel(l.to) && !mine(l.from)).collect();
+            // The shared networks it is on: (network, its container there, the other projects there).
+            let joined: Vec<(&db::SharedNet, &Project, Vec<String>)> = shared
+                .iter()
+                .flat_map(|n| {
+                    let on = crate::lan::members(&ctx.projects, &n.name);
+                    let with: Vec<String> = dedup_names(on.iter().filter(|m| !in_sel(m)).map(|m| ctx.projects.iter().find(|p| p.name == **m).map(|p| ctx.label(&owner(p).project).to_string()).unwrap_or_else(|| (*m).clone())).collect());
+                    members.iter().copied().filter(|p| on.contains(&p.name)).map(|p| (n, p, with.clone())).collect::<Vec<_>>()
+                })
+                .collect();
+            // Web ports a domain may point at: (value "container:port", label).
+            let domain_targets: Vec<(String, String)> = managed
+                .iter()
+                .flat_map(|p| p.http_ports().map(move |m| (format!("{}:{}", p.name, m.container), if is_stack { format!("{} :{}", p.short_label(), m.container) } else { format!(":{}", m.container) })))
+                .collect();
+            // Projects it may be linked to: the others, databases first.
+            let targets: Vec<&Project> = ctx.projects.iter().filter(|o| o.is_database() && !mine(o)).chain(ctx.projects.iter().filter(|o| !o.is_database() && !mine(o))).collect();
+            let joinable: Vec<&db::SharedNet> = shared.iter().filter(|n| { let on = crate::lan::members(&ctx.projects, &n.name); managed.iter().any(|p| !on.contains(&p.name)) }).collect();
+            // Which of its containers a form is about: chosen when it has several.
+            let which = |field: &str, label: &str| html! {
+                @if let [p] = managed.as_slice() { input type="hidden" name=(field) value=(p.name); }
+                @else {
+                    label.field { span.lbl { (label) }
+                        select.sel name=(field) required { @for p in &managed { option value=(p.name) selected[q.get("from") == Some(&p.name)] { (p.short_label()) } } }
+                    }
+                }
+            };
+            let bad_domain = q.contains_key("err") && q.contains_key("host");
+            let bad_port = q.contains_key("err") && q.contains_key("port");
+            html! {
+                @if owners.is_empty() && outside_ports.is_empty() {
+                    div.card { div.card-b.muted { "Aucun projet pour l'instant." } }
+                } @else {
+                    div class={"r2-two" (if asked.is_some() { " picked" } else { "" })} {
+                        nav.card.r2-sidebar aria-label="Projets" {
+                            @for o in &owners {
+                                @let (ic, words, open_to_all) = reach(o);
+                                a class={"r2-side" (if o == sel { " on" } else { "" }) (if open_to_all { " pub" } else { "" })} href=(here(Part::Projects, Some(o))) aria-current=[(o == sel).then_some("true")] {
+                                    (ctx.avatar(o, "sm", None))
+                                    b { (ctx.label(o)) }
+                                    span.s { @if !ic.is_empty() { (icon_c(ic, "sm")) } (words) }
+                                }
+                            }
+                            @if !outside_ports.is_empty() {
+                                a class={"r2-side pub" (if sel == OUTSIDE { " on" } else { "" })} href=(here(Part::Projects, Some(OUTSIDE))) aria-current=[(sel == OUTSIDE).then_some("true")] {
+                                    span.avatar.sm.r2-out { (icon_c("box", "sm")) }
+                                    b { "Hors DevHub" }
+                                    span.s { (icon_c("plug", "sm")) (say(format!("{0} port{1} ouvert{1}", outside_ports.len(), plural(outside_ports.len())), format!("{} open port{}", outside_ports.len(), plural(outside_ports.len())))) }
+                                }
+                            }
+                        }
+                        div.r2-sheet {
+                            a.r2-back.only-m href=(HERE_PATH) { (icon_c("chevron-left", "sm")) "Tous les projets" }
+                            @if sel == OUTSIDE {
+                                div.card.r2-sh {
+                                    div.h {
+                                        span.avatar.sm.r2-out { (icon_c("box", "sm")) }
+                                        span.n { b { "Hors DevHub" } span.muted { "conteneurs créés en dehors de DevHub" } }
+                                    }
+                                    section.sec {
+                                        div.t { h3 { "Depuis Internet" } span.sub { "des ports ouverts à tous, que DevHub ne règle pas" } }
+                                        @for (o, h, c, pr) in &outside_ports {
+                                            div.r2-addr {
+                                                a.u href={"/containers/" (o.name)} { (o.name) }
+                                                span.tag { (pr) }
+                                                span.to { (proxy::public_host(&st)) ":" (h) " → " (c) }
+                                                span.end { span.pill.public { (icon_c("plug", "sm")) "Ouvert à tous" } }
+                                            }
+                                        }
+                                    }
+                                }
+                            } @else {
+                                div.card.r2-sh {
+                                    div.h {
+                                        (ctx.avatar(sel, "sm", None))
+                                        span.n { b { (ctx.label(sel)) } @if is_stack { span.muted { (members.len()) " " (say(format!("conteneur{}", plural(members.len())), format!("container{}", plural(members.len())))) } } }
+                                        a.btn.sm.ghost.end href=(if is_stack { format!("/stacks/{sel}") } else { format!("/projects/{sel}") }) { "Page du projet →" }
+                                    }
+
+                                    section.sec.rs-sec #path {
+                                        div.t { h3 { (say(format!("Le chemin jusqu'à {}", ctx.label(sel)), format!("The way to {}", ctx.label(sel)))) } span.sub { "qui entre, par où, et à qui ce projet parle" } }
+                                        (path(&ctx, sel, &web, &open, &links, &shared))
+                                    }
+
+                                    section.sec #internet {
+                                        div.t { h3 { "Depuis Internet" } span.sub { @if !units.is_empty() { "allumé : ouvert à tous · éteint : il faut être connecté à DevHub" } @else if !direct.is_empty() { "des ports ouverts à tous, sans connexion à DevHub" } } }
+                                        @if units.is_empty() && direct.is_empty() {
+                                            p.r2-none { "Rien n'est joignable depuis Internet : ni adresse web, ni port ouvert." }
+                                        }
+                                        @for (p, rows) in &units {
+                                            div.r2-unit {
+                                                div.r2-uh {
+                                                    @if is_stack { b.mono { (p.short_label()) } } @else { b { "Accès au site" } }
+                                                    @if rows.len() > 1 { span.muted { (say(format!("ses {} adresses", rows.len()), format!("its {} addresses", rows.len()))) } }
+                                                    span.end { (toggle(&p.name, p.public)) }
+                                                }
+                                                @for w in rows {
+                                                    @let h = w.url.split_once("://").map(|x| x.1).unwrap_or(&w.url);
+                                                    // Without a domain, the address is a port of the IP: closed from here.
+                                                    @let ip_port = open.iter().find(|o| w.kind == Kind::Auto && o.proto == "HTTPS" && o.project == w.project && o.address == w.url).filter(|o| ctx.profile.manages(&o.project));
+                                                    div.r2-addr {
+                                                        a.u href=(w.url) target="_blank" rel="noopener" { (h) }
+                                                        @match w.kind { Kind::Domain => { span.tag { "domaine perso" } }, Kind::Path => { span.tag { "chemin" } }, Kind::Auto => {} }
+                                                        span.to { "→ " (w.to) }
+                                                        @if w.kind == Kind::Domain && ctx.profile.manages(&w.project) {
+                                                            form.inline.end method="post" action={"/projects/" (w.project) "/domain-remove"} data-confirm={"Retirer " (h) " ?"} data-confirm-body={"Cette adresse ne mènera plus à " (w.project) ". Tu pourras la rajouter plus tard."} data-tone="neutral" data-confirm-ok="Retirer" {
+                                                                (back) input type="hidden" name="host" value=(h);
+                                                                button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (h)} { (icon_c("x", "sm")) }
+                                                            }
+                                                        }
+                                                        @if let Some(o) = ip_port {
+                                                            form.inline.end method="post" action={"/projects/" (o.project) "/port-remove"} data-confirm={"Fermer le port " (o.port) " ?"} data-confirm-body={"Il est retiré des ports de " (o.project) " : son adresse ne répondra plus. Le conteneur est recréé, les fichiers sont gardés."} data-tone="warn" data-confirm-ok="Fermer le port" {
+                                                                (back) input type="hidden" name="spec" value=(o.spec);
+                                                                button.icon-btn.sm.bare type="submit" title="Fermer le port" aria-label={"Fermer le port " (o.port)} { (icon_c("x", "sm")) }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        @for o in &direct {
+                                            div.r2-addr {
+                                                span.u.plain { (o.spec) }
+                                                @if let Some(c) = &o.owner.container { span.tag { (c) } }
+                                                span.to { (o.address) " → " (o.app) }
+                                                span.end {
+                                                    @if o.public { span.pill.public { (icon_c("plug", "sm")) "Ouvert à tous" } }
+                                                    @if ctx.profile.manages(&o.project) {
+                                                        form.inline method="post" action={"/projects/" (o.project) "/port-remove"} data-confirm={"Fermer le port " (o.port) " ?"} data-confirm-body={"Il est retiré des ports de " (o.project) " : son adresse ne répondra plus. Le conteneur est recréé, les fichiers sont gardés."} data-tone="warn" data-confirm-ok="Fermer le port" {
+                                                            (back) input type="hidden" name="spec" value=(o.spec);
+                                                            button.icon-btn.sm.bare type="submit" title="Fermer le port" aria-label={"Fermer le port " (o.port)} { (icon_c("x", "sm")) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        @if !managed.is_empty() {
+                                            div.r2-acts {
+                                                @if !domain_targets.is_empty() { (opens("dlg-domain", "Ajouter un domaine")) }
+                                                (opens("dlg-port", "Ouvrir un port"))
+                                            }
+                                        }
+                                    }
+
+                                    section.sec #between {
+                                        div.t { h3 { "Entre projets" } span.sub { "une liaison branche ce projet sur le réseau privé d'un autre : il le joint par son nom, sans passer par Internet" } }
+                                        @if is_stack { p.r2-none { "Ses conteneurs se joignent déjà entre eux par leur nom court." } }
+                                        @else if out.is_empty() && inc.is_empty() && joined.is_empty() { p.r2-none { "Ce projet ne parle à aucun autre : il est seul sur son réseau privé." } }
+                                        @for l in &out {
+                                            div.r2-addr {
+                                                span.u.plain { (icon_c("link", "sm")) @if is_stack { span.mono { (l.from.short_label()) } " " } (say("joint ".into(), "reaches ".into())) b { (label_of(l.to)) } }
+                                                span.to { @if let Some(a) = &l.address { (a) } @if let Some(v) = l.var { " · " (v) } }
+                                                @if ctx.profile.manages(&l.from.name) {
+                                                    form.inline.end method="post" action={"/projects/" (l.from.name) "/unlink"} data-confirm={"Délier " (l.to) " ?"} data-confirm-body={(l.from.name) " ne joindra plus " (l.to) ". Ses variables restent telles quelles."} data-tone="neutral" data-confirm-ok="Délier" {
+                                                        (back) input type="hidden" name="target" value=(l.to);
+                                                        button.icon-btn.sm.bare type="submit" title="Délier" aria-label={"Délier " (l.to)} { (icon_c("x", "sm")) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        @for l in &inc {
+                                            div.r2-addr {
+                                                span.u.plain { (icon_c("link", "sm")) (say("joint par ".into(), "reached by ".into())) a.link href=(here(Part::Projects, Some(&owner(l.from).project))) { b { (label(l.from)) } } }
+                                                span.to { @if let Some(a) = &l.address { (a) } }
+                                            }
+                                        }
+                                        @for (n, p, with) in &joined {
+                                            div.r2-addr {
+                                                span.u.plain { (icon_c("network", "sm")) b { (n.label()) } @if is_stack { " " span.mono { (p.short_label()) } } }
+                                                span.to.words { @if with.is_empty() { (say("réseau partagé, seul dessus pour l'instant".into(), "shared network, alone on it for now".into())) } @else { (say("réseau partagé avec ".into(), "shared network with ".into())) (with.join(", ")) } }
+                                                @if ctx.profile.manages(&p.name) {
+                                                    form.inline.end method="post" action={"/network/shared/" (n.name) "/leave"} data-confirm=(say(format!("Retirer {} du réseau {} ?", ctx.label(&p.name), n.label()), format!("Remove {} from the network {}?", ctx.label(&p.name), n.label()))) data-confirm-body="Il ne joindra plus les autres projets de ce réseau, ni eux lui." data-tone="neutral" data-confirm-ok="Retirer" {
+                                                        (back) input type="hidden" name="project" value=(p.name);
+                                                        button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (ctx.label(&p.name))} { (icon_c("x", "sm")) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        @if !managed.is_empty() && (!targets.is_empty() || !joinable.is_empty()) {
+                                            div.r2-acts {
+                                                @if !targets.is_empty() { (opens("dlg-link", "Lier à un projet")) }
+                                                @if !joinable.is_empty() { (opens("dlg-join", "Ajouter à un réseau partagé")) }
+                                            }
+                                        }
+                                    }
+
+                                    details.r2-fold {
+                                        summary { "Détails Docker" span.muted { "noms, sous-réseaux, adresses IP" } (icon_c("chevron-down", "sm")) }
+                                        div.ndet-list {
+                                            @if nets.is_empty() { span { b { "Réseau Docker" } " " (docker::network_name(sel)) } }
+                                            @for n in &nets {
+                                                span { b { "Réseau Docker" } " " (n.name) @if let Some(s) = &n.subnet { " · " (s) } }
+                                                @for m in &n.members {
+                                                    span.m {
+                                                        b { (m.container) } " "
+                                                        @match &m.ip { Some(ip) => (ip), None => "arrêté" }
+                                                        @if m.project.is_none() { " · hors DevHub" } @else { " · " (say("répond à ".into(), "answers to ".into())) (m.names.join(", ")) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                @if !domain_targets.is_empty() {
+                                    dialog.fdlg #dlg-domain data-open-now[bad_domain] {
+                                        form method="post" action="/network/domain" {
+                                            (window_head("globe", "Ajouter un domaine", "Un nom de domaine à toi, qui mène à un site de ce projet."))
+                                            div.fdlg-b {
+                                                (back)
+                                                label.field { span.lbl { "Nom de domaine" }
+                                                    span class={"dinput" (if bad_domain { " bad" } else { "" })} {
+                                                        @if let Some(apps) = &st.cfg.apps_domain {
+                                                            input name="host" placeholder="app" required pattern="[a-zA-Z0-9-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
+                                                            span { "." (apps) }
+                                                        } @else {
+                                                            input name="host" placeholder="app.example.com" required aria-label="Nom d'hôte" value=[q.get("host")];
+                                                        }
+                                                    }
+                                                }
+                                                @if let [(v, _)] = domain_targets.as_slice() { input type="hidden" name="target" value=(v); }
+                                                @else {
+                                                    label.field { span.lbl { "Vers" }
+                                                        select.sel name="target" required {
+                                                            @for (v, l) in &domain_targets { option value=(v) selected[q.get("target") == Some(v)] { (l) } }
+                                                        }
+                                                    }
+                                                }
+                                                p.help {
+                                                    @if st.cfg.ip_mode { "Un enregistrement A vers " span.mono { (st.cfg.domain) } " ; le certificat HTTPS est créé à la première visite." }
+                                                    @else { "Le certificat HTTPS est créé à la première visite." }
+                                                }
+                                            }
+                                            (window_foot("Ajouter le domaine"))
+                                        }
+                                    }
+                                }
+                                @if !managed.is_empty() {
+                                    dialog.fdlg #dlg-port data-open-now[bad_port] {
+                                        form method="post" action="/network/port" {
+                                            (window_head("plug", "Ouvrir un port", "Un site web reçoit une adresse HTTPS. Un port TCP ou UDP (jeux) est ouvert à tout Internet, sans connexion à DevHub."))
+                                            div.fdlg-b {
+                                                (back)
+                                                (which("project", "Conteneur"))
+                                                div.field { span.lbl { "Type de port" }
+                                                    div.seg.radio role="radiogroup" aria-label="Type de port" {
+                                                        @for (v, l) in [("web", "Site web"), ("tcp", "TCP"), ("udp", "UDP")] {
+                                                            label { input type="radio" name="kind" value=(v) checked[v == q.get("kind").map(String::as_str).unwrap_or("web")]; span { (l) } }
+                                                        }
+                                                    }
+                                                }
+                                                label.field { span.lbl { "Port de l'app" }
+                                                    input.mono-input name="port" type="number" min="1" max="65535" required placeholder="3000" value=[q.get("port")];
+                                                }
+                                                p.help { "Le conteneur est recréé, les fichiers sont gardés." }
+                                            }
+                                            (window_foot("Ouvrir le port"))
+                                        }
+                                    }
+                                }
+                                @if !managed.is_empty() && !targets.is_empty() {
+                                    dialog.fdlg #dlg-link {
+                                        form method="post" action="/network/link" {
+                                            (window_head("link", &say(format!("Lier {} à un projet", ctx.label(sel)), format!("Link {} to a project", ctx.label(sel))), "Il le joindra par son nom, sur le réseau privé de l'autre projet. L'autre ne le joint pas en retour."))
+                                            div.fdlg-b {
+                                                (back)
+                                                (which("from", "Conteneur qui joint"))
+                                                label.field { span.lbl { "Projet à lier" }
+                                                    select.sel name="target" required {
+                                                        option value="" { "Lier un projet…" }
+                                                        @for o in &targets { option value=(o.name) { (label(o)) @if o.is_database() { " · " (o.template) } } }
+                                                    }
+                                                }
+                                                label.row.tight.check { input type="checkbox" name="env" value="1" checked; span { "Ajouter son URL de connexion aux variables (bases de données)" } }
+                                            }
+                                            (window_foot("Lier"))
+                                        }
+                                    }
+                                }
+                                @if !managed.is_empty() && !joinable.is_empty() {
+                                    dialog.fdlg #dlg-join {
+                                        form method="post" action="/network/join" {
+                                            (window_head("network", &say(format!("Ajouter {} à un réseau partagé", ctx.label(sel)), format!("Add {} to a shared network", ctx.label(sel))), "Il joindra les autres projets de ce réseau par leur nom, et eux le joindront."))
+                                            div.fdlg-b {
+                                                (back)
+                                                (which("project", "Conteneur"))
+                                                label.field { span.lbl { "Réseau partagé" }
+                                                    select.sel name="network" required { @for n in &joinable { option value=(n.name) { (n.label()) } } }
+                                                }
+                                            }
+                                            (window_foot("Ajouter"))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                nav.r2-also aria-label="Autres pages du réseau" {
+                    span { "Plus rarement utile :" }
+                    a href=(here(Part::Schema, None)) { (icon_c("eye", "sm")) "Schéma « Qui parle à qui »" }
+                    a href=(here(Part::Shared, None)) { (icon_c("network", "sm")) "Réseaux partagés" b { (shared.len()) } }
+                    a href=(here(Part::Presets, None)) { (icon_c("sliders", "sm")) "Configurations" b { (presets.len()) } }
+                    @if admin { a href="/address" { "Adresse de DevHub" } }
+                }
+            }
+        }
+
+        // ---- Who talks to whom, on the whole server ----
+        Part::Schema => html! {
             @if ctx.projects.is_empty() {
                 div.card { div.card-b.muted { "Aucun projet pour l'instant : le schéma apparaîtra avec le premier." } }
             } @else {
-                @let pictured: Vec<Project> = ctx.projects.iter().filter(|p| mine(p) || shown.iter().any(|s| s.links.contains(&p.name) || p.links.contains(&s.name))).cloned().collect();
                 div.card.stalk.net-map {
                     div.card-h {
                         h3 { "Qui parle à qui" }
-                        span.sub { "les visiteurs entrent par DevHub ou par un port direct ; chaque projet reste sur son réseau" }
+                        span.sub { "chaque cadre est le réseau privé d'un projet" }
                         span.end.hide-m.dim style="font-size:12px" { "survole un conteneur : en vert ce qu'il joint, en jaune ce qui le joint" }
                     }
-                    div.card-b { (diagram(&ctx, &pictured, None)) }
+                    div.card-b { (diagram(&ctx, &ctx.projects, None)) }
                 }
             }
         },
 
-        // ---- What visitors reach ----
-        Part::Internet => html! {
-            p.tablead { "Ce que les visiteurs peuvent joindre. " b { "Privé" } " : il faut être connecté à DevHub. " b { "Public" } " et ports TCP / UDP : ouvert à tous." }
-            div.card.nreach {
-                div.facts {
-                    div { span.k { "DevHub" } a.mono.link href=(st.cfg.origin) { (st.cfg.origin) } }
-                    @if st.cfg.ip_mode {
-                        div { span.k { "Sites des projets" } span.mono { (scheme) "://" (st.cfg.domain) ":" (st.cfg.port_range.0) "…" } }
-                        div { span.k { "Connexion" } span { "mot de passe (les passkeys demandent un domaine)" } }
-                    } @else {
-                        div { span.k { "Sites des projets" } span.mono { (scheme) "://<projet>." (proxy::base_host(&st)) } }
-                        div { span.k { "Connexion" } span { "passkey" } }
-                    }
-                    div { span.k { "Certificats" } span { "HTTPS automatique (Caddy, Let's Encrypt)" } }
-                }
-                @if admin { a.btn.sm.ghost href="/address" { "Adresse et domaine →" } }
-            }
-
-            div.card {
-                div.card-h {
-                    h3 { "Adresses web" }
-                    span.sub { @if st.cfg.ip_mode { "sans nom de domaine : un port de l'IP par site" } @else { "un sous-domaine par projet, en HTTPS" } }
-                    @if !domain_targets.is_empty() { div.end { (opens("dlg-domain", "Ajouter un domaine")) } }
-                }
-                @if web.is_empty() {
-                    div.card-b.muted { "Aucune adresse web : aucun projet n'a de port de site web." }
-                } @else {
-                    table.tbl.net-tbl {
-                        thead { tr { th { "Projet" } th { "Adresse" } th.hide-m { "Vers" } th { "Accès" } th.num.hide-m { "" } } }
-                        tbody {
-                            @for w in &web {
-                                tr {
-                                    td { (who(&w.owner)) }
-                                    td.net-url {
-                                        a.mono.link href=(w.url) target="_blank" rel="noopener" { (w.url.split_once("://").map(|x| x.1).unwrap_or(&w.url)) }
-                                        @match w.kind { Kind::Domain => { " " span.tag { "domaine perso" } }, Kind::Path => { " " span.tag { "chemin" } }, Kind::Auto => {} }
-                                        @if w.kind == Kind::Domain && ctx.profile.manages(&w.project) {
-                                            @let h = w.url.split_once("://").map(|x| x.1).unwrap_or(&w.url);
-                                            form.inline method="post" action={"/projects/" (w.project) "/domain-remove"} data-confirm={"Retirer " (h) " ?"} data-confirm-body={"Cette adresse ne mènera plus à " (w.project) ". Tu pourras la rajouter plus tard."} data-tone="neutral" data-confirm-ok="Retirer" {
-                                                (back) input type="hidden" name="host" value=(h);
-                                                button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (h)} { (icon_c("x", "sm")) }
-                                            }
-                                        }
-                                        div.only-m.mono.dim style="font-size:11.5px;margin-top:2px" { "→ " (w.to) }
-                                    }
-                                    td.mono.hide-m { (w.to) }
-                                    td { (toggle(&w.project, w.public)) }
-                                    td.num.net-act.hide-m { a.icon-btn.sm.bare href=(w.owner.href) title="Réglages réseau" aria-label={"Réglages réseau de " (ctx.label(&w.owner.project))} { (icon_c("pencil", "sm")) } }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            @if !domain_targets.is_empty() {
-                @let bad = q.contains_key("err") && q.contains_key("host");
-                dialog.fdlg #dlg-domain data-open-now[bad] {
-                    form method="post" action="/network/domain" {
-                        (window_head("globe", "Ajouter un domaine", "Un nom de domaine à toi, qui mène à un site d'un projet."))
-                        div.fdlg-b {
-                            (back)
-                            label.field { span.lbl { "Nom de domaine" }
-                                span class={"dinput" (if bad { " bad" } else { "" })} {
-                                    @if let Some(apps) = &st.cfg.apps_domain {
-                                        input name="host" placeholder="app" required pattern="[a-zA-Z0-9-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
-                                        span { "." (apps) }
-                                    } @else {
-                                        input name="host" placeholder="app.example.com" required aria-label="Nom d'hôte" value=[q.get("host")];
-                                    }
-                                }
-                            }
-                            label.field { span.lbl { "Vers" }
-                                select.sel name="target" required {
-                                    @for (v, l) in &domain_targets { option value=(v) selected[q.get("target") == Some(v)] { (l) } }
-                                }
-                            }
-                            p.help {
-                                @if st.cfg.ip_mode { "Un enregistrement A vers " span.mono { (st.cfg.domain) } " ; le certificat HTTPS est créé à la première visite." }
-                                @else { "Le certificat HTTPS est créé à la première visite." }
-                            }
-                        }
-                        (window_foot("Ajouter le domaine"))
-                    }
-                }
-            }
-
-            div.card {
-                div.card-h {
-                    h3 { "Ports ouverts sur le serveur" }
-                    span.sub { @if st.cfg.ip_mode { "en plus de 80 et 443 (DevHub)" } @else { "en plus de 80 et 443 (DevHub et les sites)" } }
-                }
-                @if open.is_empty() && outside_ports.is_empty() {
-                    div.card-b.muted { "Aucun port ouvert par les projets : tout passe par 80 et 443." }
-                } @else {
-                    table.tbl.net-tbl {
-                        thead { tr { th.num { "Port" } th.hide-m { "Type" } th { "Projet" } th.hide-m { "Port de l'app" } th.hide-m { "À donner" } th { "Accès" } th.num { "" } } }
-                        tbody {
-                            @for o in &open {
-                                tr {
-                                    td.num.mono { b { (o.port) } div.only-m.dim style="font-size:11px" { (o.proto) } }
-                                    td.hide-m { (o.proto) }
-                                    td { (who(&o.owner)) }
-                                    td.mono.hide-m { (o.app) }
-                                    td.mono.hide-m { (o.address) }
-                                    td { @if o.proto == "HTTPS" { (toggle(&o.project, o.public)) } @else { span.pill.public { (icon_c("globe", "sm")) "Ouvert à tous" } } }
-                                    td.num.net-act {
-                                        @if ctx.profile.manages(&o.project) {
-                                            form.inline method="post" action={"/projects/" (o.project) "/port-remove"} data-confirm={"Fermer le port " (o.port) " ?"} data-confirm-body={"Il est retiré des ports de " (o.project) " : son adresse ne répondra plus. Le conteneur est recréé, les fichiers sont gardés."} data-tone="warn" data-confirm-ok="Fermer le port" {
-                                                (back) input type="hidden" name="spec" value=(o.spec);
-                                                button.icon-btn.sm.bare type="submit" title="Fermer le port" aria-label={"Fermer le port " (o.port)} { (icon_c("x", "sm")) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            @for (o, h, c, pr) in &outside_ports {
-                                tr {
-                                    td.num.mono { b { (h) } div.only-m.dim style="font-size:11px" { (pr) } }
-                                    td.hide-m { (pr) }
-                                    td { a.cell-p href={"/containers/" (o.name)} { span { b { (o.name) } span.mono { "hors DevHub" } } } }
-                                    td.mono.hide-m { (c) }
-                                    td.mono.hide-m { (proxy::public_host(&st)) ":" (h) }
-                                    td { span.pill.public { (icon_c("globe", "sm")) "Ouvert à tous" } }
-                                    td.num.net-act { a.icon-btn.sm.bare href={"/containers/" (o.name)} title="Ouvrir" aria-label={"Ouvrir " (o.name)} { (icon_c("arrow-right", "sm")) } }
-                                }
-                            }
-                        }
-                    }
-                    div.card-f.help { "Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub : c'est l'application qui gère l'accès." }
-                }
-            }
-        },
-
-        // ---- Links, shared networks, and Docker's details folded away ----
-        Part::Between => html! {
-            p.tablead { "Chaque projet est isolé sur son propre réseau. Deux façons de les faire se parler : une " b { "liaison" } " (un projet en joint un autre) ou un " b { "réseau partagé" } " (tous ceux qui y sont se joignent)." }
-            div.split.wide.net-split {
-                div.card #links {
-                    div.card-h {
-                        h3 { "Liaisons" }
-                        span.sub { "un projet en joint un autre par son nom" }
-                        @if !link_from.is_empty() && ctx.projects.len() > 1 { div.end { (opens("dlg-link", "Lier deux projets")) } }
-                    }
-                    @if links.is_empty() {
-                        div.card-b.muted { "Aucune. Lie une base de données ou un autre projet pour qu'un projet le joigne par son nom." }
-                    } @else {
-                        div.nlinks {
-                            @for l in &links {
-                                div.nlink {
-                                    a.a href=(owner(l.from).href) { (ctx.avatar(&owner(l.from).project, "sm", None)) (label(l.from)) }
-                                    span.arrow aria-hidden="true" { "→" }
-                                    a.a href={"/projects/" (l.to) "/network"} { (label_of(l.to)) }
-                                    span.naddr { @if let Some(a) = &l.address { (a) } @if let Some(v) = l.var { " · " (v) } }
-                                    @if ctx.profile.manages(&l.from.name) {
-                                        form.inline method="post" action={"/projects/" (l.from.name) "/unlink"} data-confirm={"Délier " (l.to) " ?"} data-confirm-body={(l.from.name) " ne joindra plus " (l.to) ". Ses variables restent telles quelles."} data-tone="neutral" data-confirm-ok="Délier" {
-                                            (back) input type="hidden" name="target" value=(l.to);
-                                            button.icon-btn.sm.bare type="submit" title="Délier" aria-label={"Délier " (l.to)} { (icon_c("x", "sm")) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
+        // ---- Shared networks, and Docker's details folded away ----
+        Part::Shared => html! {
                 div.card #shared {
                     div.card-h {
                         h3 { "Réseaux partagés" }
@@ -895,7 +1366,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                                 (back)
                                                 label.field { span.lbl { "Projet" }
                                                     select.sel name="project" aria-label={"Projet à ajouter au réseau " (n.name)} required {
-                                                        @for p in &add { option value=(p.name) selected[only.is_some() && mine(p)] { (label(p)) } }
+                                                        @for p in &add { option value=(p.name) { (label(p)) } }
                                                     }
                                                 }
                                             }
@@ -907,7 +1378,6 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                         }
                     }
                 }
-            }
             @if builder {
                 dialog.fdlg #dlg-shared data-open-now[q.contains_key("shared")] {
                     form method="post" action="/network/shared" {
@@ -926,34 +1396,6 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                     }
                 }
             }
-            @if !link_from.is_empty() && ctx.projects.len() > 1 {
-                dialog.fdlg #dlg-link {
-                    form method="post" action="/network/link" {
-                        (window_head("link", "Lier deux projets", "Le premier joint le second par son nom, sur le réseau privé du second."))
-                        div.fdlg-b {
-                            (back)
-                            div.two {
-                                label.field { span.lbl { "Projet qui joint" }
-                                    select.sel name="from" required {
-                                        @for p in &link_from { option value=(p.name) selected[only.is_some() && mine(p)] { (label(p)) } }
-                                    }
-                                }
-                                label.field { span.lbl { "Projet à lier" }
-                                    select.sel name="target" required {
-                                        option value="" { "Lier un projet…" }
-                                        @for o in ctx.projects.iter().filter(|o| o.is_database()).chain(ctx.projects.iter().filter(|o| !o.is_database())) {
-                                            option value=(o.name) { (o.name) @if o.is_database() { " · " (o.template) } }
-                                        }
-                                    }
-                                }
-                            }
-                            label.row.tight.check { input type="checkbox" name="env" value="1" checked; span { "Ajouter son URL de connexion aux variables (bases de données)" } }
-                        }
-                        (window_foot("Lier"))
-                    }
-                }
-            }
-
             // Each project's own network, as Docker has it: for troubleshooting.
             @let private: Vec<&Net> = nets.iter().filter(|n| n.kind != NetKind::Shared).collect();
             details.card.nfold {
@@ -1017,7 +1459,6 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
 
         // ---- Named configurations, applied to a project in one go ----
         Part::Presets => html! {
-            p.tablead { "Des réglages réseau nommés (par exemple « Site public » ou « Interne seulement »), à appliquer à un projet en un clic. Changer une configuration ensuite ne change pas les projets." }
             div.ncfgs #presets {
                 @for (i, pr) in presets.iter().enumerate() {
                     @let lines = preset_lines(pr, &all_shared, &label_of);
@@ -1112,14 +1553,19 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     };
 
     let body = html! { div.net.netpage { (head) (content) } };
-    Ok(render(&ctx, Shell { title: "Réseau", nav: Nav::Network, crumbs: vec![("DevHub".into(), Some("/".into())), ("Réseau".into(), None)], actions: html! {} }, body))
+    let mut crumbs = vec![("DevHub".into(), Some("/".into())), ("Réseau".into(), (part != Part::Projects).then(|| HERE_PATH.to_string()))];
+    if part != Part::Projects {
+        crumbs.push((part.title().into(), None));
+    }
+    Ok(render(&ctx, Shell { title: part.title(), nav: Nav::Network, crumbs, actions: html! {} }, body))
 }
+
 
 /// "Ajouter le domaine": a custom domain for one web port of a container the profile manages.
 pub async fn add_domain(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<HashMap<String, String>>) -> Result<axum::response::Redirect, Response> {
     let field = |k: &str| f.get(k).map(String::as_str).unwrap_or("").trim();
     let host = field("host").to_string();
-    let here = came_from(f.get("back").map(String::as_str), Part::Internet);
+    let here = came_from(f.get("back").map(String::as_str), Part::Projects);
     let back = |e: &str| {
         let to = [("err", e), ("host", host.as_str()), ("target", field("target"))].iter().fold(here.clone(), |u, (k, v)| crate::with_param(&u, k, v));
         axum::response::Redirect::to(&to)
@@ -1140,7 +1586,7 @@ pub async fn link(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axu
     let field = |k: &str| f.get(k).map(String::as_str).unwrap_or("").trim().to_string();
     let (from, target) = (field("from"), field("target"));
     let who = crate::auth::require_project(&st, &jar, &from, crate::auth::Need::Manage)?;
-    let here = came_from(f.get("back").map(String::as_str), Part::Between);
+    let here = came_from(f.get("back").map(String::as_str), Part::Projects);
     let fail = |e: &str| axum::response::Redirect::to(&crate::with_param(&here, "err", e));
     if !who.sees(&target) {
         return Ok(fail("projet introuvable"));
@@ -1152,6 +1598,38 @@ pub async fn link(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axu
         Ok(()) => Ok(axum::response::Redirect::to(&here)),
         Err(e) => Ok(fail(&e)),
     }
+}
+
+/// "Ouvrir le port" from a project's sheet: one more port for a container the profile
+/// manages, added to its list as the Réseau tab does (a site, or a public TCP / UDP port).
+pub async fn add_port(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
+    let project = one(&f, "project").to_string();
+    let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
+    let (n, kind) = (one(&f, "port"), one(&f, "kind"));
+    let spec = match kind {
+        "tcp" => format!("{n}/tcp"),
+        "udp" => format!("{n}/udp"),
+        _ => n.to_string(),
+    };
+    let wanted = crate::ops::load(&st, &project).and_then(|p| {
+        let mut v: Vec<String> = p.ports.iter().map(|m| m.spec()).collect();
+        v.push(spec);
+        crate::ops::parse_ports(&v.join(","))
+    });
+    let r = match wanted {
+        Ok(ports) => crate::ops::apply(&st, &project, crate::ops::Change::Ports(ports), &who.actor()).await.map(|_| crate::lan::say(format!("Port {n} ouvert."), format!("Port {n} opened."))),
+        Err(e) => Err(e),
+    };
+    Ok(back(&f, Part::Projects, r, &[("port", n), ("kind", kind), ("from", &project)]))
+}
+
+/// "Ajouter à un réseau partagé" from a project's sheet: the network is chosen in the form
+/// (`shared_join` has it in its address). "manage" on the project.
+pub async fn join(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
+    let (project, name) = (one(&f, "project").to_string(), one(&f, "network").to_string());
+    let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
+    let r = crate::lan::join(&st, &name, &project, &who.actor()).await.map(|_| crate::lan::say(format!("{project} a rejoint le réseau {name}."), format!("{project} joined the network {name}.")));
+    Ok(back(&f, Part::Projects, r, &[]))
 }
 
 const HERE_PATH: &str = "/network";
@@ -1207,7 +1685,7 @@ pub async fn shared_create(State(st): State<AppState>, jar: CookieJar, axum::For
     let who = require_builder(&st, &jar)?;
     let name = one(&f, "name").to_string();
     let r = crate::lan::create(&st, &name, one(&f, "description"), &who.actor()).await.map(|n| crate::lan::say(format!("Réseau {} créé.", n.label()), format!("Network {} created.", n.label())));
-    Ok(back(&f, Part::Between, r, &[("shared", "1"), ("name", &name)]))
+    Ok(back(&f, Part::Shared, r, &[("shared", "1"), ("name", &name)]))
 }
 
 /// "Supprimer": an administrator, or a profile that manages every project on the network.
@@ -1215,10 +1693,10 @@ pub async fn shared_delete(State(st): State<AppState>, jar: CookieJar, Path(name
     let who = require_builder(&st, &jar)?;
     let on = crate::lan::members(&db::list_projects(&st.db.lock().unwrap()).unwrap_or_default(), &name);
     if !crate::lan::may_delete(&who, &on) {
-        return Ok(back(&f, Part::Between, Err(crate::lan::say(format!("Le réseau {name} porte des projets que tu ne gères pas : un admin peut le supprimer."), format!("The network {name} holds projects you don't manage: an administrator can delete it."))), &[]));
+        return Ok(back(&f, Part::Shared, Err(crate::lan::say(format!("Le réseau {name} porte des projets que tu ne gères pas : un admin peut le supprimer."), format!("The network {name} holds projects you don't manage: an administrator can delete it."))), &[]));
     }
     let r = crate::lan::delete(&st, &name, &who.actor()).await.map(|_| crate::lan::say(format!("Réseau {name} supprimé."), format!("Network {name} deleted.")));
-    Ok(back(&f, Part::Between, r, &[]))
+    Ok(back(&f, Part::Shared, r, &[]))
 }
 
 /// "Ajouter" a project to a shared network: "manage" on the project.
@@ -1226,14 +1704,14 @@ pub async fn shared_join(State(st): State<AppState>, jar: CookieJar, Path(name):
     let project = one(&f, "project").to_string();
     let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
     let r = crate::lan::join(&st, &name, &project, &who.actor()).await.map(|_| crate::lan::say(format!("{project} a rejoint le réseau {name}."), format!("{project} joined the network {name}.")));
-    Ok(back(&f, Part::Between, r, &[]))
+    Ok(back(&f, Part::Shared, r, &[]))
 }
 
 pub async fn shared_leave(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, axum::Form(f): Fields) -> Done {
     let project = one(&f, "project").to_string();
     let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
     let r = crate::lan::leave(&st, &name, &project, &who.actor()).await.map(|_| crate::lan::say(format!("{project} a quitté le réseau {name}."), format!("{project} left the network {name}.")));
-    Ok(back(&f, Part::Between, r, &[]))
+    Ok(back(&f, Part::Shared, r, &[]))
 }
 
 /// "Enregistrer la configuration": administrators and profiles that manage projects. The
@@ -1418,7 +1896,8 @@ mod tests {
         assert!(n.members.iter().all(|m| m.project.is_some()), "only an admin sees containers made outside DevHub");
     }
 
-    /// One tab of the page, as the profile behind `jar` sees it ("" = Vue d'ensemble).
+    /// The page, or one of its side pages (`tab`), as the profile behind `jar` sees it;
+    /// `project`: the project whose sheet is asked for.
     async fn tab(st: &AppState, jar: &CookieJar, tab: &str, project: Option<&str>) -> String {
         let mut q = HashMap::new();
         if !tab.is_empty() {
@@ -1449,26 +1928,25 @@ mod tests {
             db::add_domain(&c, "app.example.com", "site", 3000).unwrap();
         }
         let jar = signed_in(&st, 1);
-        // Each action in the tab it belongs to: addresses and ports, then links.
-        let owner = tab(&st, &jar, "internet", None).await;
-        for form in [r#"action="/projects/site/public""#, r#"action="/projects/site/domain-remove""#, r#"action="/projects/site/port-remove""#, r#"action="/network/domain""#] {
+        // Every action of the project on its sheet: its access, its addresses and ports, its links.
+        let owner = tab(&st, &jar, "", Some("site")).await;
+        for form in [r#"action="/projects/site/public""#, r#"action="/projects/site/domain-remove""#, r#"action="/projects/site/port-remove""#, r#"action="/network/domain""#, r#"action="/network/port""#, r#"action="/projects/site/unlink""#, r#"action="/network/link""#] {
             assert!(owner.contains(form), "{form}");
         }
-        assert!(owner.contains(r#"<option value="site:3000">site :3000</option>"#));
-        let between = tab(&st, &jar, "between", None).await;
-        for form in [r#"action="/projects/site/unlink""#, r#"action="/network/link""#] {
-            assert!(between.contains(form), "{form}");
-        }
-        // Forms come back to the tab they were sent from.
-        assert!(owner.contains(r#"name="back" value="/network?tab=internet""#) && between.contains(r#"name="back" value="/network?tab=between""#));
+        // Its only web port: the domain form leads there without asking.
+        assert!(owner.contains(r#"name="target" value="site:3000""#));
+        // One switch for the container, whatever the number of its addresses.
+        assert_eq!(owner.matches(r#"role="switch""#).count(), 1);
+        // Forms come back to the sheet they were sent from.
+        assert!(owner.contains(r#"name="back" value="/network?project=site""#) && !owner.contains(r#"name="back" value="/network""#));
         // A profile that only sees the project: no form, the access shown as it is.
         let viewer = db::save_profile(&st.db.lock().unwrap(), &db::Profile { id: 0, name: "Lecteur".into(), projects: vec!["site".into()], ..Default::default() }).unwrap();
         let jar = signed_in(&st, viewer);
-        let read = tab(&st, &jar, "internet", None).await;
-        assert!(read.contains("app.example.com"), "it sees the project's addresses");
-        let read = read + &tab(&st, &jar, "between", None).await;
-        assert!(!read.contains(r#"action="/projects/site/"#), "no action on a project it doesn't manage");
-        assert!(!read.contains("/network/domain") && !read.contains("/network/link"));
+        let read = tab(&st, &jar, "", Some("site")).await;
+        assert!(read.contains("app.example.com") && read.contains("Privé"), "it sees the project's addresses and their access");
+        let read = read + &tab(&st, &jar, "shared", None).await;
+        assert!(!read.contains(r#"action="/projects/site/"#) && !read.contains(r#"role="switch""#), "no action on a project it doesn't manage");
+        assert!(!read.contains("/network/domain") && !read.contains("/network/link") && !read.contains("/network/port") && !read.contains("/network/join"));
     }
 
     #[tokio::test]
@@ -1479,13 +1957,17 @@ mod tests {
         let form = |from: &str, target: &str| axum::Form(HashMap::from([("from".to_string(), from.to_string()), ("target".to_string(), target.to_string())]));
         let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
         let r = link(State(st.clone()), jar.clone(), form("app", "app")).await.map_err(|_| "denied").unwrap();
-        assert!(to(r).starts_with("/network?tab=between&err="));
+        assert!(to(r).starts_with("/network?err="));
         let r = link(State(st.clone()), jar.clone(), form("app", "nothing")).await.map_err(|_| "denied").unwrap();
-        assert!(to(r).starts_with("/network?tab=between&err=projet+introuvable"), "a project that doesn't exist");
+        assert!(to(r).starts_with("/network?err=projet+introuvable"), "a project that doesn't exist");
         let bad = axum::Form(HashMap::from([("host".to_string(), "x.example.com".to_string()), ("target".to_string(), "app".to_string())]));
         let r = add_domain(State(st.clone()), jar.clone(), bad).await.map_err(|_| "denied").unwrap();
         let back = to(r);
-        assert!(back.starts_with("/network?tab=internet&err=") && back.contains("host=x.example.com"), "the typed name is kept, in the tab of the addresses: {back}");
+        assert!(back.starts_with("/network?err=") && back.contains("host=x.example.com"), "the typed name is kept: {back}");
+        // Sent from a project's sheet, it comes back there.
+        let from_sheet = axum::Form(HashMap::from([("from".to_string(), "app".to_string()), ("target".to_string(), "app".to_string()), ("back".to_string(), "/network?project=app".to_string())]));
+        let r = link(State(st.clone()), jar.clone(), from_sheet).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).starts_with("/network?project=app&err="));
     }
 
     #[test]
@@ -1550,7 +2032,7 @@ mod tests {
         let html = tab(&st, &jar, "presets", None).await;
         assert!(html.contains("Site public") && html.contains(r#"action="/network/preset/apply""#));
         assert!(html.contains("Accès public") && html.contains("Rejoint front"), "what it sets, in words");
-        let html = tab(&st, &jar, "between", None).await;
+        let html = tab(&st, &jar, "shared", None).await;
         assert!(html.contains(r#"action="/network/shared/front/join""#));
         assert!(html.contains("les sites"), "the network's description");
         // Applied: the project is public and on the shared network (its container doesn't exist yet).
@@ -1559,7 +2041,7 @@ mod tests {
         let p = db::get_project(&st.db.lock().unwrap(), "site").unwrap().unwrap();
         assert!(p.public);
         assert_eq!(p.networks.iter().map(|x| x.network.as_str()).collect::<Vec<_>>(), vec![docker::lan_network("front").as_str()]);
-        let html = tab(&st, &jar, "between", None).await;
+        let html = tab(&st, &jar, "shared", None).await;
         assert!(html.contains(r#"action="/network/shared/front/leave""#), "listed as a member");
     }
 
@@ -1579,7 +2061,7 @@ mod tests {
         let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
         let jar = signed_in(&st, maker);
         // A profile that manages projects: the forms are there, and it makes a configuration with ports.
-        let html = tab(&st, &jar, "between", None).await + &tab(&st, &jar, "presets", None).await;
+        let html = tab(&st, &jar, "shared", None).await + &tab(&st, &jar, "presets", None).await;
         assert!(html.contains(r#"action="/network/shared""#) && html.contains(r#"action="/network/preset""#) && html.contains(r#"name="ports""#));
         let r = preset_save(State(st.clone()), jar.clone(), form(&[("name", "Jeu"), ("ports", "25565/tcp 8080")])).await.map_err(|_| "denied").unwrap();
         assert!(to(r).contains("ok="));
@@ -1605,14 +2087,14 @@ mod tests {
                 db::save_project(&st.db.lock().unwrap(), &p).unwrap();
             }
         }
-        let html = tab(&st, &jar, "between", None).await;
+        let html = tab(&st, &jar, "shared", None).await;
         assert!(html.contains(r#"action="/network/shared/mine/delete""#) && !html.contains(r#"action="/network/shared/ours/delete""#));
         let r = shared_delete(State(st.clone()), jar.clone(), Path("ours".into()), form(&[])).await.map_err(|_| "denied").unwrap();
         assert!(to(r).contains("err="));
         assert_eq!(db::shared_networks(&st.db.lock().unwrap()).len(), 2, "kept");
         // A profile that only sees projects makes nothing.
         let read = signed_in(&st, viewer);
-        let html = tab(&st, &read, "", None).await + &tab(&st, &read, "between", None).await + &tab(&st, &read, "presets", None).await;
+        let html = tab(&st, &read, "", None).await + &tab(&st, &read, "shared", None).await + &tab(&st, &read, "presets", None).await;
         assert!(html.contains("Jeu"), "it sees the configurations");
         assert!(!html.contains(r#"action="/network/shared""#) && !html.contains(r#"action="/network/preset""#) && !html.contains("/delete") && !html.contains("data-dialog"));
         assert!(shared_create(State(st.clone()), read.clone(), form(&[("name", "x")])).await.is_err());
@@ -1622,28 +2104,30 @@ mod tests {
 
     #[test]
     fn addresses_of_the_page_and_where_forms_come_back() {
-        assert_eq!(here(Part::Overview, None), "/network");
-        assert_eq!(here(Part::Internet, None), "/network?tab=internet");
-        assert_eq!(here(Part::Overview, Some("shop")), "/network?project=shop");
+        assert_eq!(here(Part::Projects, None), "/network");
+        assert_eq!(here(Part::Shared, None), "/network?tab=shared");
+        assert_eq!(here(Part::Projects, Some("shop")), "/network?project=shop");
         assert_eq!(here(Part::Presets, Some("le fournil")), "/network?tab=presets&project=le+fournil");
         let q = |t: &str| HashMap::from([("tab".to_string(), t.to_string())]);
-        assert_eq!((Part::of(&q("internet")), Part::of(&q("between")), Part::of(&q("presets")), Part::of(&q("nope")), Part::of(&HashMap::new())), (Part::Internet, Part::Between, Part::Presets, Part::Overview, Part::Overview));
+        assert_eq!((Part::of(&q("schema")), Part::of(&q("shared")), Part::of(&q("presets")), Part::of(&q("nope")), Part::of(&HashMap::new())), (Part::Schema, Part::Shared, Part::Presets, Part::Projects, Part::Projects));
+        // The tabs of before (a bookmark) lead to the page, not to an error.
+        assert_eq!((Part::of(&q("internet")), Part::of(&q("between"))), (Part::Projects, Part::Projects));
         // A form's `back` is followed only to this page.
-        assert_eq!(came_from(Some("/network?tab=presets&project=shop"), Part::Between), "/network?tab=presets&project=shop");
-        assert_eq!(came_from(Some("/network"), Part::Between), "/network");
+        assert_eq!(came_from(Some("/network?tab=presets&project=shop"), Part::Shared), "/network?tab=presets&project=shop");
+        assert_eq!(came_from(Some("/network"), Part::Shared), "/network");
         for bad in ["//evil.example", "/networks", "/network/../x", "https://evil.example/network?x", "/network?x=\\evil", "/projects/a"] {
-            assert_eq!(came_from(Some(bad), Part::Between), "/network?tab=between", "{bad}");
+            assert_eq!(came_from(Some(bad), Part::Shared), "/network?tab=shared", "{bad}");
         }
-        assert_eq!(came_from(None, Part::Internet), "/network?tab=internet");
+        assert_eq!(came_from(None, Part::Projects), "/network");
         // With a message, and what was typed kept only on an error.
         let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
         let f = vec![("back".to_string(), "/network?tab=presets&project=shop".to_string())];
-        assert_eq!(to(back(&f, Part::Between, Ok("fait".into()), &[("name", "x")])), "/network?tab=presets&project=shop&ok=fait");
+        assert_eq!(to(back(&f, Part::Shared, Ok("fait".into()), &[("name", "x")])), "/network?tab=presets&project=shop&ok=fait");
         assert_eq!(to(back(&[], Part::Presets, Err("non".into()), &[("preset", "1"), ("name", "x")])), "/network?tab=presets&err=non&preset=1&name=x");
     }
 
     #[tokio::test]
-    async fn four_tabs_each_with_its_part() {
+    async fn the_projects_then_a_page_for_what_is_needed_less() {
         let st = state(":memory:");
         {
             let c = st.db.lock().unwrap();
@@ -1657,44 +2141,49 @@ mod tests {
             db::save_net_preset(&c, &db::NetPreset { name: "Site public".into(), public: Some(true), ..Default::default() }).unwrap();
         }
         let jar = signed_in(&st, 1);
-        // Vue d'ensemble: the summary leads to each part, and the diagram.
+        // The page: every project in the list, and the rest one link away, with its count.
         let home = tab(&st, &jar, "", None).await;
-        for link in [r#"href="/network?tab=internet""#, r#"href="/network?tab=between""#, r#"href="/network?tab=presets""#] {
+        for link in [r#"href="/network?project=site""#, r#"href="/network?project=pg""#, r#"href="/network?tab=schema""#, r#"href="/network?tab=shared""#, r#"href="/network?tab=presets""#] {
             assert!(home.contains(link), "{link}");
         }
-        assert!(home.contains("data-flow") && home.contains("Qui parle à qui"));
-        assert!(!home.contains("<table") && !home.contains("<dialog") && !home.contains("Site public"), "nothing of the other parts");
-        // Depuis Internet: addresses and ports, nothing of the links.
-        let net = tab(&st, &jar, "internet", None).await;
-        assert!(net.contains("203.0.113.1:20000") && net.contains("Ports ouverts sur le serveur"));
-        assert!(!net.contains("data-flow") && !net.contains("/network/link") && !net.contains("/network/preset"));
-        // Entre projets: links and shared networks; Docker's names stay folded in <details>.
-        let between = tab(&st, &jar, "between", None).await;
-        assert!(between.contains("pg:5432") && between.contains(r#"action="/network/shared""#));
-        let folded = between.split("<details").skip(1).any(|d| d.contains(&docker::lan_network("front")));
-        assert!(folded && !between.split("<details").next().unwrap().contains(&docker::lan_network("front")), "the Docker name only under Détails");
-        assert!(!between.contains("data-flow") && !between.contains("/network/domain"));
+        for n in ["Réseaux partagés<b>1</b>", "Configurations<b>1</b>"] {
+            assert!(home.contains(n), "{n}");
+        }
+        // Nobody chose a project: the first one's sheet, with its path, and nothing picked.
+        assert!(home.contains("rs-node") && home.contains("Le chemin jusqu") && !home.contains(r#"class="r2-two picked""#));
+        assert!(!home.contains("data-flow") && !home.contains("<table") && !home.contains("Site public") && !home.contains("/network/preset") && !home.contains(r#"action="/network/shared""#), "nothing of the other pages");
+        // A project's sheet: its address, its link, and Docker's names folded in <details>.
+        let site = tab(&st, &jar, "", Some("site")).await;
+        assert!(site.contains("203.0.113.1:20000") && site.contains("pg:5432") && site.contains(r#"class="r2-two picked""#));
+        let net = docker::network_name("pg");
+        assert!(site.split("<details").skip(1).any(|d| d.contains(&net)) && !site.split("<details").next().unwrap().contains(&net), "the Docker name only under Détails Docker");
+        // Qui parle à qui: the whole server, nothing to fill in.
+        let schema = tab(&st, &jar, "schema", None).await;
+        assert!(schema.contains("data-flow") && schema.contains("Qui parle à qui") && !schema.contains("<dialog"));
+        // Réseaux partagés: creating one, and Docker's names folded there too.
+        let shared = tab(&st, &jar, "shared", None).await;
+        assert!(shared.contains(r#"action="/network/shared""#));
+        let lan = docker::lan_network("front");
+        assert!(shared.split("<details").skip(1).any(|d| d.contains(&lan)) && !shared.split("<details").next().unwrap().contains(&lan), "the Docker name only under Détails");
+        assert!(!shared.contains("data-flow") && !shared.contains("/network/domain"));
         // Configurations: each with what it sets, and its window to apply it.
         let presets = tab(&st, &jar, "presets", None).await;
         assert!(presets.contains("Site public") && presets.contains("Accès public") && presets.contains(r#"data-dialog="dlg-apply-0""#) && presets.contains(r#"id="dlg-apply-0""#));
         assert!(!presets.contains("data-flow") && !presets.contains("/network/domain"));
-        // Every form sits in a window that a button opens: none is laid out in the page.
-        for (html, form) in [(&net, "/network/domain"), (&between, "/network/link"), (&between, "/network/shared"), (&presets, "/network/preset")] {
+        // Every form sits in a window that a button opens: none is laid out in a page.
+        for (html, form) in [(&site, "/network/domain"), (&site, "/network/port"), (&site, "/network/link"), (&site, "/network/join"), (&shared, "/network/shared"), (&presets, "/network/preset")] {
             let at = html.find(&format!(r#"action="{form}""#)).unwrap_or_else(|| panic!("{form}"));
             let before = &html[..at];
             assert!(before.rfind("<dialog").is_some_and(|d| before.rfind("</dialog>").map_or(true, |e| e < d)), "{form} is inside a window");
         }
-        // The counts on the tabs: 1 link + 1 shared network, 1 configuration.
-        for n in [r#"Entre projets<span class="n">2</span>"#, r#"Configurations<span class="n">1</span>"#] {
-            assert!(home.contains(n), "{n}");
+        // The side pages lead back to the page.
+        for html in [&schema, &shared, &presets] {
+            assert!(html.contains(r#"href="/network""#));
         }
-        // 1 address, counted on the project alone: what runs outside DevHub on the machine is then left out.
-        let site = tab(&st, &jar, "", Some("site")).await;
-        assert!(site.contains(r#"Depuis Internet<span class="n">1</span>"#));
     }
 
     #[tokio::test]
-    async fn filtered_to_one_project() {
+    async fn one_project_at_a_time() {
         let st = state(":memory:");
         {
             let c = st.db.lock().unwrap();
@@ -1712,26 +2201,129 @@ mod tests {
             db::save_project(&c, &{ let mut r = row("cache"); r.template = "redis".into(); r }).unwrap();
         }
         let jar = signed_in(&st, 1);
-        // Everything, then only the project chosen.
-        let all = tab(&st, &jar, "internet", None).await;
-        assert!(all.contains("203.0.113.1:20000") && all.contains("203.0.113.1:20001") && all.contains("25565"));
-        let one = tab(&st, &jar, "internet", Some("site")).await;
+        // The sheet of the project chosen: its addresses and ports, not the others'.
+        let one = tab(&st, &jar, "", Some("site")).await;
         assert!(one.contains("203.0.113.1:20000") && !one.contains("203.0.113.1:20001") && !one.contains("25565"));
-        assert!(one.contains(r#"<option value="site" selected>site</option>"#), "the filter shows the project chosen");
-        // The tabs and the forms keep the filter.
-        assert!(one.contains(r#"href="/network?tab=between&amp;project=site""#) && one.contains(r#"name="back" value="/network?tab=internet&amp;project=site""#), "{one}");
-        assert!(one.contains(r#"href="/network?tab=internet""#), "a link back to all the projects");
-        // Its links only, and in the diagram the project with what it reaches.
-        let between = tab(&st, &jar, "between", Some("site")).await;
-        assert!(between.contains("pg:5432") && !between.contains("cache:6379"));
-        let home = tab(&st, &jar, "", Some("site")).await;
-        assert!(home.contains(r#"data-name="site""#) && home.contains(r#"data-name="pg""#) && !home.contains(r#"data-name="blog""#) && !home.contains(r#"data-name="cache""#));
-        // The project a link leads to shows who reaches it.
-        let pg = tab(&st, &jar, "between", Some("pg")).await;
-        assert!(pg.contains("pg:5432") && !pg.contains("cache:6379"));
-        // A name that isn't a project of this profile: no filter.
-        let none = tab(&st, &jar, "internet", Some("nothing")).await;
-        assert!(none.contains("203.0.113.1:20000") && none.contains("203.0.113.1:20001"));
-        assert!(!none.contains("project=nothing"));
+        assert!(one.contains(r#"href="/network?project=site" aria-current="true""#), "the list shows the project chosen");
+        // The list says how each project is reached, in a few words.
+        assert!(one.contains("Privé · port ouvert") && one.contains("Interne"), "{one}");
+        // Its forms keep it, and on a phone a link goes back to the list.
+        assert!(one.contains(r#"name="back" value="/network?project=site""#), "{one}");
+        assert!(one.contains("Tous les projets"));
+        // Its links only.
+        assert!(one.contains("pg:5432") && !one.contains("cache:6379"));
+        // Another one: its address, its port open to all, its own link.
+        let blog = tab(&st, &jar, "", Some("blog")).await;
+        assert!(blog.contains("203.0.113.1:20001") && blog.contains("25565/tcp") && blog.contains("Ouvert à tous") && !blog.contains("203.0.113.1:20000"));
+        assert!(blog.contains("cache:6379") && !blog.contains("pg:5432"));
+        // The project a link leads to shows who reaches it, and that nothing comes from the Internet.
+        let pg = tab(&st, &jar, "", Some("pg")).await;
+        assert!(pg.contains("joint par") && pg.contains("pg:5432") && !pg.contains("cache:6379"));
+        assert!(pg.contains("joignable depuis Internet") && !pg.contains(r#"role="switch""#));
+        // A name that isn't a project of this profile: the first project, as if none was asked.
+        let none = tab(&st, &jar, "", Some("nothing")).await;
+        assert!(none.contains("203.0.113.1:20001") && !none.contains("project=nothing") && !none.contains(r#"class="r2-two picked""#));
+    }
+
+    #[test]
+    fn the_path_of_a_project() {
+        let st = state(":memory:");
+        {
+            let c = st.db.lock().unwrap();
+            db::create_session(&c, "t", 3600, None, Some(1)).unwrap();
+            db::save_stack(&c, &stack("shop")).unwrap();
+            let lan = || vec![db::ExtraNet { network: docker::lan_network("back"), aliases: Vec::new() }];
+            let mut front = row("shop-front");
+            front.stack = Some("shop".into());
+            front.ports = vec![web(80, 20001)];
+            front.auto_domain = true;
+            front.public = true;
+            let mut api = row("shop-api");
+            api.stack = Some("shop".into());
+            api.alias = Some("api".into());
+            api.ports = vec![web(8000, 20002)];
+            api.auto_domain = true;
+            api.links = vec!["pg".into()];
+            api.networks = lan();
+            let mut base = row("shop-db");
+            base.stack = Some("shop".into());
+            base.template = "postgres".into();
+            let mut pg = row("pg");
+            pg.template = "postgres".into();
+            let mut tool = row("tool");
+            tool.networks = lan();
+            let mut mc = row("mc");
+            mc.ports = vec![PortMap { container: 25565, host: 25565, tcp: true, udp: false }];
+            for p in [front, api, base, pg, tool, mc] {
+                db::save_project(&c, &p).unwrap();
+            }
+            db::add_shared_network(&c, &db::SharedNet { name: "back".into(), description: String::new(), created_at: 1, title: String::new() }).unwrap();
+        }
+        let jar = CookieJar::new().add(axum_extra::extract::cookie::Cookie::new(crate::auth::COOKIE, "t"));
+        let ctx = super::super::ctx(&st, &jar).map_err(|_| "denied").unwrap();
+        let rows = web_rows(&st, &ctx.projects, &ctx.stacks, &HashMap::new(), &HashMap::new());
+        let open = open_ports(&st, &ctx.projects);
+        let l = links(&ctx.projects);
+        let shared = db::shared_networks(&st.db.lock().unwrap());
+        // What visitors reach first, the data last; each with how it is reached.
+        let (stops, far) = path_of(&ctx, "shop", &rows, &open, &l, &shared);
+        assert_eq!(stops.iter().map(|s| (s.name.as_str(), s.web)).collect::<Vec<_>>(), vec![("front", Some(true)), ("api", Some(false)), ("db", None)]);
+        assert!(stops[0].what.ends_with("port 80") && stops[2].what == "Base de données", "{} / {}", stops[0].what, stops[2].what);
+        assert!(stops.iter().all(|s| s.direct.is_empty()));
+        // What it talks to: the project its API is linked to, and the shared network it is on.
+        assert_eq!(far.iter().map(|f| (f.rel, f.key.as_str())).collect::<Vec<_>>(), vec![(Rel::Out, "pg"), (Rel::Shared, "back")]);
+        assert_eq!(far[0].wires, vec![(1, Some(0))], "a cable from the API to pg");
+        assert_eq!((far[1].nodes.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), far[1].wires.clone()), (vec!["tool"], vec![(1, None)]));
+        // Seen from the other side: who reaches it, and nothing from the Internet.
+        let (stops, far) = path_of(&ctx, "pg", &rows, &open, &l, &shared);
+        assert_eq!((stops.len(), stops[0].web, far.len(), far[0].rel, far[0].key.as_str()), (1, None, 1, Rel::In, "shop"));
+        // A port open straight on the server.
+        let (stops, far) = path_of(&ctx, "mc", &rows, &open, &l, &shared);
+        assert_eq!((stops[0].web, stops[0].direct.clone(), far.len()), (None, vec![25565], 0));
+        // Drawn twice (wide with cables, narrow from top to bottom), in plain words.
+        let html = path(&ctx, "shop", &rows, &open, &l, &shared).into_string();
+        for cable in [r#"class="c base""#, r#"class="c pub""#, r#"class="c priv""#, r#"class="c link""#, r#"class="c lan""#] {
+            assert_eq!(html.matches(cable).count(), 1, "{cable}");
+        }
+        for words in ["Visiteurs", "vérifie qui entre", "ouvert à tous", "connexion demandée", "invisible d", "Base de données"] {
+            assert!(html.contains(words), "{words}");
+        }
+        assert!(html.contains("rs-wide") && html.contains("rs-tall") && html.contains(r#"href="/network?project=pg""#));
+        let html = path(&ctx, "mc", &rows, &open, &l, &shared).into_string();
+        assert!(html.contains("Port 25565") && html.contains("sans vérification") && html.contains("port ouvert à tous"));
+        assert!(!html.contains(r#"class="c priv""#) && !html.contains(r#"class="c link""#));
+        // Not a project of this profile: nothing.
+        assert!(path(&ctx, "nothing", &rows, &open, &l, &shared).into_string().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_port_or_a_shared_network_from_the_sheet() {
+        let st = state(":memory:");
+        let viewer = {
+            let c = st.db.lock().unwrap();
+            db::save_project(&c, &row("app")).unwrap();
+            db::add_shared_network(&c, &db::SharedNet { name: "back".into(), description: String::new(), created_at: 1, title: String::new() }).unwrap();
+            db::save_profile(&c, &db::Profile { id: 0, name: "Lecteur".into(), projects: vec!["app".into()], ..Default::default() }).unwrap()
+        };
+        let jar = signed_in(&st, 1);
+        let form = |v: &[(&str, &str)]| axum::Form(v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
+        let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
+        // A port that isn't one: back to the sheet, with what was typed for the window.
+        let r = add_port(State(st.clone()), jar.clone(), form(&[("project", "app"), ("kind", "tcp"), ("port", "abc"), ("back", "/network?project=app")])).await.map_err(|_| "denied").unwrap();
+        let back = to(r);
+        assert!(back.starts_with("/network?project=app&err=") && back.contains("port=abc") && back.contains("kind=tcp"), "{back}");
+        assert!(db::get_project(&st.db.lock().unwrap(), "app").unwrap().unwrap().ports.is_empty());
+        // A shared network chosen in the form: joined (its container doesn't exist yet), then not twice.
+        let r = join(State(st.clone()), jar.clone(), form(&[("project", "app"), ("network", "back"), ("back", "/network?project=app")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).starts_with("/network?project=app&ok="));
+        assert_eq!(db::get_project(&st.db.lock().unwrap(), "app").unwrap().unwrap().networks.iter().map(|x| x.network.clone()).collect::<Vec<_>>(), vec![docker::lan_network("back")]);
+        let r = join(State(st.clone()), jar.clone(), form(&[("project", "app"), ("network", "back")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).starts_with("/network?err="));
+        let r = join(State(st.clone()), jar.clone(), form(&[("project", "app"), ("network", "nothing")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).starts_with("/network?err="), "a network that doesn't exist");
+        // A profile that only sees the project changes nothing.
+        let read = signed_in(&st, viewer);
+        assert!(add_port(State(st.clone()), read.clone(), form(&[("project", "app"), ("kind", "web"), ("port", "3000")])).await.is_err());
+        assert!(join(State(st.clone()), read, form(&[("project", "app"), ("network", "back")])).await.is_err());
     }
 }
