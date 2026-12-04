@@ -489,6 +489,21 @@ Autoriser	Allow
 Autoriser 	Allow 
 Autre image	Other image
 Autres conteneurs du serveur	Other containers on the server
+Masqué de la liste des projets	Hidden from the projects list
+>masqué	hidden
+Afficher dans la liste des projets	Show in the projects list
+Masquer de la liste des projets	Hide from the projects list
+Afficher dans la liste	Show in the list
+Masquer de la liste	Hide from the list
+Afficher la section	Show the section
+Tout masquer	Hide all
+Conteneurs hors DevHub masqués de la liste.	Containers outside DevHub hidden from the list.
+Conteneurs hors DevHub affichés de nouveau.	Containers outside DevHub shown again.
+ masqué de la liste des projets.	 hidden from the projects list.
+ affiché dans la liste des projets.	 shown in the projects list.
+Conteneurs hors DevHub masqués (	Containers outside DevHub hidden (
+ conteneur(s) hors DevHub masqué(s). 	 container(s) outside DevHub hidden. 
+Les voir	See them
 Suivis, créés hors DevHub	Followed, created outside DevHub
 Ces conteneurs viennent d'ailleurs (compose, docker run) : DevHub les pilote sans les avoir créés.	These containers come from elsewhere (compose, docker run): DevHub runs them without having created them.
 Repris d'un conteneur de la pile compose 	Taken over from a container of the compose stack 

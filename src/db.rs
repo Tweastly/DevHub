@@ -234,6 +234,8 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     let _ = c.execute("ALTER TABLE projects ADD COLUMN networks TEXT NOT NULL DEFAULT '[]'", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN taken_from TEXT", []);
     c.execute_batch("CREATE TABLE IF NOT EXISTS followed(container TEXT PRIMARY KEY, project TEXT NOT NULL, created_at INTEGER NOT NULL)")?;
+    // Containers created outside DevHub that an administrator hid from the projects list.
+    c.execute_batch("CREATE TABLE IF NOT EXISTS hidden_containers(container TEXT PRIMARY KEY)")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS stacks(
             name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', entry TEXT,
@@ -649,6 +651,21 @@ pub fn follow(c: &Connection, container: &str, project: &str) -> anyhow::Result<
 
 pub fn unfollow(c: &Connection, container: &str) {
     let _ = c.execute("DELETE FROM followed WHERE container=?1", [container]);
+}
+
+/// Containers created outside DevHub hidden from the projects list.
+pub fn hidden_containers(c: &Connection) -> std::collections::HashSet<String> {
+    let Ok(mut s) = c.prepare("SELECT container FROM hidden_containers") else { return Default::default() };
+    s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+pub fn set_hidden(c: &Connection, container: &str, hidden: bool) -> anyhow::Result<()> {
+    if hidden {
+        c.execute("INSERT OR IGNORE INTO hidden_containers(container) VALUES (?1)", [container])?;
+    } else {
+        c.execute("DELETE FROM hidden_containers WHERE container=?1", [container])?;
+    }
+    Ok(())
 }
 
 /// The containers of a project of several containers, by name.
@@ -1383,5 +1400,21 @@ mod deploy_tests {
         deploy_finish(&c, last(&c), now(), true, "image GitHub", "").unwrap();
         assert!(!deploy_failed(&c, "abcdef0"));
         assert!(!deploy_failed(&c, "1234567"));
+    }
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::*;
+
+    #[test]
+    fn containers_hidden_one_by_one() {
+        let c = open(":memory:").unwrap();
+        assert!(hidden_containers(&c).is_empty());
+        set_hidden(&c, "lefournil-dev-db-1", true).unwrap();
+        set_hidden(&c, "lefournil-dev-db-1", true).unwrap();
+        set_hidden(&c, "solo", true).unwrap();
+        set_hidden(&c, "solo", false).unwrap();
+        assert_eq!(hidden_containers(&c).into_iter().collect::<Vec<_>>(), vec!["lefournil-dev-db-1".to_string()]);
     }
 }

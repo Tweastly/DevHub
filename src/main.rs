@@ -371,6 +371,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/projects/{name}/logs", get(web::project::logs))
         .route("/projects/{name}/console", post(web::project::console_run))
         .route("/projects/{name}/logs/stream", get(live::logs))
+        .route("/containers-visibility", post(web::containers::visibility))
         .route("/containers/{name}", get(web::containers::page))
         .route("/containers/{name}/logs/stream", get(live::container_logs))
         .route("/containers/{name}/terminal/ws", get(terminal::ws_container))
