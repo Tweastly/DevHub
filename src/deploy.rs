@@ -6,11 +6,13 @@
 //! server, or settings to change), and by DevHub itself for an update (the new image), a
 //! move to a domain or a new setting (its own image). It replaces the running container in
 //! place: stop, copy the data of an older installation (a folder on the server), rename,
-//! create the new one, start it, and put the old one back if the new one doesn't start.
+//! create the new one, start it, and put the old one back if the new one doesn't start or
+//! its panel doesn't answer (`devhub health`, run inside it, see `healthy`).
 
-use bollard::container::{Config, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, RemoveContainerOptions, RenameContainerOptions, StopContainerOptions, WaitContainerOptions};
+use bollard::container::{Config, LogsOptions, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, RemoveContainerOptions, RenameContainerOptions, StopContainerOptions, WaitContainerOptions};
 use bollard::models::{ContainerInspectResponse, HostConfig, Mount, MountPoint, MountPointTypeEnum, MountTypeEnum, RestartPolicy, RestartPolicyNameEnum};
 use bollard::volume::CreateVolumeOptions;
+use bollard::exec::{CreateExecOptions, StartExecResults};
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -171,6 +173,125 @@ async fn stays_up(d: &Docker, name: &str) -> bool {
     }
 }
 
+/// How long the new version has to answer once started, then how long it must keep
+/// answering: a panel that freezes a few seconds after its start (a lock taken twice, a
+/// blocked task) is caught too, not only one that never opens its port.
+const HEALTH_WINDOW: Duration = Duration::from_secs(90);
+const HEALTH_STABLE: Duration = Duration::from_secs(30);
+const HEALTH_EVERY: Duration = Duration::from_secs(3);
+/// Failed checks in a row, once it has answered, before it counts as frozen.
+const HEALTH_MISSES: u32 = 3;
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Wait,
+    Healthy,
+    Unhealthy(String),
+}
+
+/// The checks of the new version so far.
+#[derive(Default)]
+struct Health {
+    /// When it first answered, from the start of the checks.
+    first_ok: Option<Duration>,
+    misses: u32,
+}
+
+impl Health {
+    /// One check, `at` from the start of the checks.
+    fn record(&mut self, at: Duration, res: Result<(), String>) -> Verdict {
+        match res {
+            Ok(()) => {
+                self.misses = 0;
+                let since = *self.first_ok.get_or_insert(at);
+                if at.saturating_sub(since) >= HEALTH_STABLE { Verdict::Healthy } else { Verdict::Wait }
+            }
+            Err(e) if self.first_ok.is_some() => {
+                self.misses += 1;
+                if self.misses >= HEALTH_MISSES { Verdict::Unhealthy(format!("la nouvelle version ne répond plus ({e})")) } else { Verdict::Wait }
+            }
+            Err(e) if at >= HEALTH_WINDOW => Verdict::Unhealthy(format!("la nouvelle version ne répond pas après {} s ({e})", HEALTH_WINDOW.as_secs())),
+            Err(_) => Verdict::Wait,
+        }
+    }
+}
+
+/// Where `devhub health` asks the panel: its own DEVHUB_LISTEN, on loopback when it listens
+/// everywhere (the container is on the server's network, or alone in its own).
+pub fn health_url(listen: &str) -> String {
+    let (host, port) = listen.rsplit_once(':').unwrap_or((listen, "8080"));
+    let host = match host {
+        "" | "0.0.0.0" => "127.0.0.1",
+        "[::]" => "[::1]",
+        h => h,
+    };
+    format!("http://{host}:{port}/_health")
+}
+
+/// `devhub health`, run inside DevHub's container: its panel answers `/_health`.
+pub async fn health() -> anyhow::Result<()> {
+    let url = health_url(&std::env::var("DEVHUB_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into()));
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build()?;
+    let resp = client.get(&url).send().await.map_err(|e| anyhow::anyhow!("{url} injoignable : {e}"))?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    anyhow::ensure!(status.is_success(), "{url} : {status} {}", body.trim());
+    Ok(())
+}
+
+/// One check: `devhub health` inside the container (whatever its network, the panel is
+/// reached where it listens).
+async fn probe(d: &Docker, name: &str) -> Result<(), String> {
+    let opts = CreateExecOptions { cmd: Some(vec!["devhub", "health"]), attach_stdout: Some(true), attach_stderr: Some(true), ..Default::default() };
+    let e = d.create_exec(name, opts).await.map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    let run = async {
+        if let Ok(StartExecResults::Attached { output: mut s, .. }) = d.start_exec(&e.id, None).await {
+            while let Some(Ok(c)) = s.next().await {
+                out.push_str(&c.to_string());
+            }
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(15), run).await.is_err() {
+        return Err("pas de réponse en 15 s".into());
+    }
+    match d.inspect_exec(&e.id).await.ok().and_then(|i| i.exit_code) {
+        Some(0) => Ok(()),
+        _ => Err(out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sans réponse").to_string()),
+    }
+}
+
+/// The new version's panel answers within `HEALTH_WINDOW`, then keeps answering for
+/// `HEALTH_STABLE`, and its container doesn't stop meanwhile.
+async fn healthy(d: &Docker, name: &str) -> anyhow::Result<()> {
+    println!("vérification : le panel doit répondre ({} s max), puis tenir {} s", HEALTH_WINDOW.as_secs(), HEALTH_STABLE.as_secs());
+    let start = Instant::now();
+    let mut h = Health::default();
+    loop {
+        let c = d.inspect_container(name, None::<InspectContainerOptions>).await?;
+        let up = c.restart_count.unwrap_or(0) == 0 && c.state.is_some_and(|s| s.running == Some(true) && s.restarting != Some(true));
+        anyhow::ensure!(up, "la nouvelle version ne démarre pas (arrêtée pendant la vérification)");
+        match h.record(start.elapsed(), probe(d, name).await) {
+            Verdict::Healthy => {
+                println!("le nouveau panel répond");
+                return Ok(());
+            }
+            Verdict::Unhealthy(why) => anyhow::bail!(why),
+            Verdict::Wait => tokio::time::sleep(HEALTH_EVERY).await,
+        }
+    }
+}
+
+/// The last lines of a container's log, to keep what the failed version said.
+async fn tail(d: &Docker, name: &str, n: usize) -> Vec<String> {
+    let mut s = d.logs::<String>(name, Some(LogsOptions { stdout: true, stderr: true, tail: n.to_string(), ..Default::default() }));
+    let mut out = String::new();
+    while let Some(Ok(l)) = s.next().await {
+        out.push_str(&l.to_string());
+    }
+    out.lines().map(|l| l.trim_end().to_string()).filter(|l| !l.is_empty()).collect()
+}
+
 fn mount_at<'a>(c: &'a ContainerInspectResponse, dest: &str) -> Option<&'a MountPoint> {
     c.mounts.as_ref()?.iter().find(|m| m.destination.as_deref() == Some(dest))
 }
@@ -258,11 +379,20 @@ async fn replace(d: &Docker, a: &Args, old: ContainerInspectResponse, log: &Log)
         d.create_container(Some(CreateContainerOptions { name: a.container.as_str(), platform: None }), container(&a.image, env, &socket)).await?;
         d.start_container::<String>(&a.container, None).await?;
         anyhow::ensure!(stays_up(d, &a.container).await, "la nouvelle version ne démarre pas");
-        anyhow::Ok(())
+        log.step("vérification du panel");
+        healthy(d, &a.container).await
     }
     .await;
     if let Err(e) = started {
         println!("échec : {e:#} — retour à l'ancienne version");
+        // What the failed version said, kept in this log (its container goes).
+        let said = tail(d, &a.container, 30).await;
+        if !said.is_empty() {
+            println!("dernières lignes de la nouvelle version :");
+            for l in said {
+                println!("  │ {l}");
+            }
+        }
         let _ = d.remove_container(&a.container, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
         let _ = d.rename_container(&backup, RenameContainerOptions { name: a.container.as_str() }).await;
         let _ = d.start_container::<String>(&a.container, None).await;
@@ -323,6 +453,52 @@ mod tests {
         let env = settings(own, &args(&[("DEVHUB_DOMAIN", "dev.example.com")], &["DEVHUB_PORT_RANGE"]));
         assert!(env.contains(&"DEVHUB_DOMAIN=dev.example.com".to_string()));
         assert!(!env.iter().any(|e| e.starts_with("DEVHUB_ORIGIN") || e.starts_with("DEVHUB_PORT_RANGE")));
+    }
+
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    #[test]
+    fn healthy_once_it_keeps_answering() {
+        let mut h = Health::default();
+        assert_eq!(h.record(S(0), Err("refusé".into())), Verdict::Wait);
+        assert_eq!(h.record(S(10), Ok(())), Verdict::Wait);
+        assert_eq!(h.record(S(25), Ok(())), Verdict::Wait);
+        assert_eq!(h.record(S(40), Ok(())), Verdict::Healthy);
+    }
+
+    #[test]
+    fn never_answering_is_unhealthy_after_the_window() {
+        let mut h = Health::default();
+        assert_eq!(h.record(S(60), Err("refusé".into())), Verdict::Wait);
+        assert!(matches!(h.record(S(90), Err("refusé".into())), Verdict::Unhealthy(m) if m.contains("ne répond pas") && m.contains("refusé")));
+    }
+
+    #[test]
+    fn freezing_after_answering_is_unhealthy() {
+        let mut h = Health::default();
+        assert_eq!(h.record(S(5), Ok(())), Verdict::Wait);
+        assert_eq!(h.record(S(8), Err("délai".into())), Verdict::Wait);
+        assert_eq!(h.record(S(11), Err("délai".into())), Verdict::Wait);
+        assert!(matches!(h.record(S(14), Err("délai".into())), Verdict::Unhealthy(m) if m.contains("ne répond plus")));
+    }
+
+    #[test]
+    fn one_missed_check_is_forgiven() {
+        let mut h = Health::default();
+        assert_eq!(h.record(S(5), Ok(())), Verdict::Wait);
+        assert_eq!(h.record(S(8), Err("délai".into())), Verdict::Wait);
+        assert_eq!(h.record(S(11), Err("délai".into())), Verdict::Wait);
+        assert_eq!(h.record(S(14), Ok(())), Verdict::Wait);
+        assert_eq!(h.record(S(17), Err("délai".into())), Verdict::Wait);
+        assert_eq!(h.record(S(35), Ok(())), Verdict::Healthy);
+    }
+
+    #[test]
+    fn health_url_is_where_the_panel_listens() {
+        assert_eq!(health_url("127.0.0.1:8080"), "http://127.0.0.1:8080/_health");
+        assert_eq!(health_url("0.0.0.0:9000"), "http://127.0.0.1:9000/_health");
+        assert_eq!(health_url("[::]:8080"), "http://[::1]:8080/_health");
+        assert_eq!(health_url("localhost:8080"), "http://localhost:8080/_health");
     }
 
     #[test]

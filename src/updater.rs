@@ -7,6 +7,7 @@
 use crate::{auth, db, AppError, AppState};
 use anyhow::Context;
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use bollard::container::{Config, CreateContainerOptions, InspectContainerOptions, LogsOptions, RemoveContainerOptions};
@@ -284,9 +285,9 @@ pub fn spawn_periodic(st: AppState) {
     tokio::spawn({
         let st = st.clone();
         async move {
-            // The update that restarted DevHub ends just after (or, from an older version,
-            // a few seconds later).
-            for _ in 0..12 {
+            // The update that restarted DevHub ends once it has checked this new version
+            // (deploy.rs: up to 2 min), or, from an older version, a few seconds later.
+            for _ in 0..24 {
                 tokio::time::sleep(Duration::from_secs(10)).await;
                 finalize(&st).await;
             }
@@ -297,6 +298,8 @@ pub fn spawn_periodic(st: AppState) {
         let mut etag: Option<String> = None;
         let mut remote: Option<String> = None;
         // A commit whose deployment failed is not retried in a loop: only a newer one is.
+        // Kept in the database too (`db::deploy_failed`): a version put back after a failed
+        // update, or restarted after a freeze, doesn't try the same commit again at startup.
         let mut attempted: Option<String> = None;
         loop {
             if db::now() - last_check >= CHECK_EVERY.as_secs() as i64 {
@@ -327,6 +330,12 @@ pub fn spawn_periodic(st: AppState) {
                 }
                 if auto_deploy(&st) && can_deploy(&st) && r != l && attempted.as_ref() != Some(r) && !updater_running(&st).await {
                     attempted = Some(r.clone());
+                    finalize(&st).await;
+                    if db::deploy_failed(&st.db.lock().unwrap(), r) {
+                        tracing::warn!("{} : sa mise à jour a déjà échoué, pas de nouvel essai automatique", &r[..7.min(r.len())]);
+                        tokio::time::sleep(pause).await;
+                        continue;
+                    }
                     check(&st).await;
                     last_check = db::now();
                     match run_update(&st).await {
@@ -400,6 +409,19 @@ pub async fn check_now(State(st): State<AppState>, jar: CookieJar) -> Result<Red
     auth::require_admin(&st, &jar)?;
     check(&st).await;
     Ok(Redirect::to("/update"))
+}
+
+/// `/_health`, asked by `devhub health` while an update checks the new version: the panel
+/// answers and its database lock is free (a lock never released froze every page while the
+/// port still accepted connections).
+pub async fn health(State(st): State<AppState>) -> Response {
+    let db = st.db.clone();
+    let check = tokio::task::spawn_blocking(move || db.lock().map(|c| c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()).unwrap_or(false));
+    match tokio::time::timeout(Duration::from_secs(5), check).await {
+        Ok(Ok(true)) => (StatusCode::OK, "ok").into_response(),
+        Ok(_) => (StatusCode::SERVICE_UNAVAILABLE, "base de données indisponible").into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "base de données bloquée depuis 5 s").into_response(),
+    }
 }
 
 /// Downloads the new version's image, then replaces DevHub's container with it.
@@ -659,7 +681,14 @@ pub async fn finalize(st: &AppState) {
         db::deploy_timing(&st.db.lock().unwrap(), last.id, "restart_s", finished - began);
     }
     let error = if ok { String::new() } else { error_excerpt(&log) };
-    let _ = db::deploy_finish(&st.db.lock().unwrap(), last.id, finished, ok, method, &error);
+    {
+        let c = st.db.lock().unwrap();
+        let _ = db::deploy_finish(&c, last.id, finished, ok, method, &error);
+        // The new version didn't start or didn't answer: this one was put back (deploy.rs).
+        if !ok && log.contains("retour à l'ancienne version") {
+            db::audit(&c, "system", "devhub.rollback", &format!("{} : {}", last.sha, error.lines().last().unwrap_or("").trim_start_matches("Error: ")));
+        }
+    }
     // A successful update leaves nothing behind; a failed one keeps its helper (and its
     // log, for the update page) until the next attempt.
     if ok {
@@ -688,7 +717,8 @@ async fn full_log(st: &AppState) -> String {
 
 /// The lines that explain a failed update (errors, or else the last lines).
 fn error_excerpt(log: &str) -> String {
-    let lines: Vec<&str> = log.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
+    // Lines quoted from the failed version's own log ("  │ …") don't explain the update.
+    let lines: Vec<&str> = log.lines().map(str::trim_end).filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('│')).collect();
     let errs: Vec<&str> = lines.iter().copied().filter(|l| { let x = l.to_lowercase(); x.contains("error") || x.contains("fatal") || x.contains("failed") || x.contains("denied") || x.contains("no space") }).collect();
     let pick = if errs.is_empty() { &lines[lines.len().saturating_sub(4)..] } else { &errs[errs.len().saturating_sub(4)..] };
     pick.join("\n")

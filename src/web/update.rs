@@ -24,6 +24,8 @@ fn why(error: &str) -> Option<(&'static str, Option<(&'static str, &'static str)
         Some(("Le serveur n'a pas pu récupérer la nouvelle version sur GitHub : le paquet d'images doit être public.", None))
     } else if e.contains("toujours absente") {
         Some(("GitHub n'a pas encore publié l'image de ce commit (sa construction a peut-être échoué) : regarde l'onglet Actions du dépôt, puis réessaie.", None))
+    } else if e.contains("ne répond pas") || e.contains("ne répond plus") {
+        Some(("La nouvelle version a démarré mais son panel ne répondait pas : DevHub est revenu tout seul à la version précédente, rien n'a changé.", None))
     } else if e.contains("ne démarre pas") {
         Some(("La nouvelle version n'a pas démarré : l'ancienne a été remise en route, rien n'a changé.", None))
     } else if e.contains("interrompue") {
@@ -147,6 +149,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
                                 @if let Some((href, label)) = fix { a.btn.sm href=(href) { (label) } }
                             } @else { p { "Les dernières lignes du journal :" } }
                             @if !d.error.is_empty() { pre { (d.error) } }
+                            @if auto { p { "La mise à jour automatique ne retentera pas ce commit : clique sur Réessayer ou pousse un nouveau commit." } }
                         }
                     }
                 }

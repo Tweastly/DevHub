@@ -735,6 +735,8 @@ La construction a échoué : 	The build failed:
 La dernière version de son image est téléchargée, puis il est recréé : les dossiers gardés (Volumes) restent, ce qui a été installé ailleurs est perdu. Quelques secondes d'interruption, plus le téléchargement si l'image a changé.	The latest version of its image is downloaded, then it's recreated: kept folders (Volumes) stay, anything installed elsewhere is lost. A few seconds of downtime, plus the download if the image changed.
 La mise à jour a été interrompue avant la fin.	The update was interrupted before the end.
 La mise à jour vers 	The update to 
+La mise à jour automatique ne retentera pas ce commit : clique sur Réessayer ou pousse un nouveau commit.	Automatic deployment won't retry this commit: click Try again or push a new commit.
+La nouvelle version a démarré mais son panel ne répondait pas : DevHub est revenu tout seul à la version précédente, rien n'a changé.	The new version started but its panel didn't answer: DevHub went back to the previous version by itself, nothing changed.
 La nouvelle version n'a pas démarré : l'ancienne a été remise en route, rien n'a changé.	The new version didn't start: the old one was started again, nothing changed.
 La zone 	The zone 
 Laisse Claude ou ChatGPT créer, configurer et dépanner tes projets, avec les droits du profil qui les autorise.	Let Claude or ChatGPT create, set up and troubleshoot your projects, with the rights of the profile that allows them.

@@ -1108,6 +1108,15 @@ pub fn deploy_finish(c: &Connection, id: i64, finished_at: i64, ok: bool, method
     Ok(())
 }
 
+/// The latest update to this commit (short or full sha) did not succeed: it failed, put the
+/// former version back, or was cut before its end. Automatic deployment doesn't try it again.
+pub fn deploy_failed(c: &Connection, sha: &str) -> bool {
+    let short = &sha[..7.min(sha.len())];
+    c.query_row("SELECT ok FROM deploys WHERE sha=?1 ORDER BY id DESC LIMIT 1", [short], |r| r.get::<_, Option<i64>>(0))
+        .map(|ok| ok != Some(1))
+        .unwrap_or(false)
+}
+
 pub fn deploys(c: &Connection, limit: i64) -> Vec<Deploy> {
     let Ok(mut s) = c.prepare("SELECT id, sha, message, started_at, finished_at, ok, method, error FROM deploys ORDER BY id DESC LIMIT ?1") else { return vec![] };
     s.query_map([limit], |r| {
@@ -1124,4 +1133,25 @@ pub fn deploys(c: &Connection, limit: i64) -> Vec<Deploy> {
     })
     .map(|rows| rows.flatten().collect())
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod deploy_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_or_cut_update_is_not_tried_again() {
+        let c = open(":memory:").unwrap();
+        let last = |c: &Connection| deploys(c, 1)[0].id;
+        assert!(!deploy_failed(&c, "abcdef0123456789"), "jamais tentée");
+        deploy_start(&c, "abcdef0", "x").unwrap();
+        assert!(deploy_failed(&c, "abcdef0123456789"), "coupée avant la fin");
+        deploy_finish(&c, last(&c), now(), false, "image GitHub", "la nouvelle version ne répond pas").unwrap();
+        assert!(deploy_failed(&c, "abcdef0123456789"));
+        // Tried again by hand, and it worked.
+        deploy_start(&c, "abcdef0", "x").unwrap();
+        deploy_finish(&c, last(&c), now(), true, "image GitHub", "").unwrap();
+        assert!(!deploy_failed(&c, "abcdef0"));
+        assert!(!deploy_failed(&c, "1234567"));
+    }
 }
