@@ -1,0 +1,93 @@
+# Publishes the read-only demo of DevHub on GitHub Pages (https://<owner>.github.io/<repo>/),
+# each time the image of a new commit of main is published (workflow "image"): DevHub of
+# that commit runs here on its own, with made-up projects, and its pages are recorded as
+# static files (demo/build.js, demo/README.md). Nothing comes from a real server: no
+# address, domain or secret of a DevHub in use can end up in the demo.
+#
+# GitHub Pages must use "GitHub Actions" as its source (Settings > Pages).
+# A failed run changes nothing: the previous demo stays online.
+name: demo
+
+on:
+  workflow_run:
+    workflows: [image]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: demo
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Start DevHub
+        run: |
+          IMG="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          docker pull -q "${IMG}:${SHA}" || { SHA_IMG=latest; docker pull -q "${IMG}:latest"; }
+          # DevHub's own binary, run on the runner like on a server without a domain name
+          # (IP mode on 127.0.0.1): projects in Docker, its data in a temporary folder.
+          id=$(docker create "${IMG}:${SHA_IMG:-$SHA}")
+          docker cp "$id:/usr/local/bin/devhub" ./devhub-bin
+          docker rm "$id" >/dev/null
+          mkdir -p "$RUNNER_TEMP/devhub"
+          DEVHUB_DOMAIN=127.0.0.1 DEVHUB_ORIGIN=http://127.0.0.1:8080 DEVHUB_LISTEN=127.0.0.1:8080 \
+          DEVHUB_DATA="$RUNNER_TEMP/devhub" DEVHUB_REVISION="$SHA" DEVHUB_GITHUB_REPO="$GITHUB_REPOSITORY" \
+            nohup ./devhub-bin > "$RUNNER_TEMP/devhub.log" 2>&1 &
+          for i in $(seq 60); do
+            CODE=$(grep -ao "CODE D'INSTALLATION : [A-Z0-9-]*" "$RUNNER_TEMP/devhub.log" | awk '{print $NF}')
+            [ -n "$CODE" ] && break
+            sleep 1
+          done
+          [ -n "$CODE" ] || { cat "$RUNNER_TEMP/devhub.log"; exit 1; }
+          echo "::add-mask::$CODE"
+          echo "SETUP_CODE=$CODE" >> "$GITHUB_ENV"
+          # The demo's images, ahead of time (DevHub would pull them one by one).
+          for i in nginx:alpine node:22-alpine postgres:16-alpine postgres:17-alpine redis:7-alpine python:3.12-alpine; do
+            docker pull -q "$i" &
+          done
+          wait
+
+      - name: Record the pages
+        run: |
+          npm install --no-save --no-package-lock --silent playwright@1
+          npx playwright install --with-deps chromium >/dev/null
+          node demo/build.js --code "$SETUP_CODE" --data "$RUNNER_TEMP/devhub" --out "$RUNNER_TEMP/site"
+
+      - name: DevHub's log
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/devhub.log"
+
+      - name: Upload
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish on GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5
