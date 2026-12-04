@@ -243,6 +243,30 @@ fn icon_row(ctx: &Ctx, x: &P, role: super::stack::Role, back: &str) -> Markup {
     }
 }
 
+/// The « Logo » row of a project's settings: its picture (PNG, JPEG, WebP or GIF), added,
+/// changed or removed. A project of several containers has one too (`/stacks/…/settings`):
+/// it is stored like a project's, under the project's identifier.
+pub fn logo_row(ctx: &Ctx, n: &str, base: &str) -> Markup {
+    let has = ctx.logos.contains_key(n);
+    html! {
+        div.gen-row #gen-logo {
+            div.gen-l { b { "Logo" } p.help { "PNG, JPEG, WebP ou GIF, 2 Mo max. Carré de préférence." } }
+            div.gen-r.row {
+                span #gen-av style={"--pc:" (ctx.color(n))} { (ctx.avatar(n, "xl", None)) }
+                form.row.tight method="post" action={(base) "/logo"} enctype="multipart/form-data" {
+                    label.btn.sm {
+                        (icon("upload")) @if has { "Changer" } @else { "Ajouter un logo" }
+                        input.sr type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" onchange="this.form.requestSubmit()";
+                    }
+                    @if has {
+                        button.btn.sm.ghost formaction={(base) "/logo/remove"} formenctype="application/x-www-form-urlencoded" { "Retirer" }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Name, description, logo (icon for a container), colour, start on boot and pin: the project's identity.
 fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) -> Markup {
     let n = &x.p.name;
@@ -258,21 +282,7 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
                 @if let Some(r) = role {
                     (icon_row(ctx, x, r, &back))
                 } @else {
-                    div.gen-row {
-                        div.gen-l { b { "Logo" } p.help { "PNG, JPEG, WebP ou GIF, 2 Mo max. Carré de préférence." } }
-                        div.gen-r.row {
-                            span #gen-av style={"--pc:" (ctx.color(n))} { (ctx.avatar(n, "xl", None)) }
-                            form.row.tight method="post" action={(base) "/logo"} enctype="multipart/form-data" {
-                                label.btn.sm {
-                                    (icon("upload")) @if ctx.logos.contains_key(n.as_str()) { "Changer" } @else { "Ajouter un logo" }
-                                    input.sr type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" onchange="this.form.requestSubmit()";
-                                }
-                                @if ctx.logos.contains_key(n.as_str()) {
-                                    button.btn.sm.ghost formaction={(base) "/logo/remove"} formenctype="application/x-www-form-urlencoded" { "Retirer" }
-                                }
-                            }
-                        }
-                    }
+                    (logo_row(ctx, n, base))
                 }
                 form.gen-row method="post" action={(base) "/color"} {
                     (back_field(&back))
