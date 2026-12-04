@@ -651,6 +651,13 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                 }
             }
 
+            // ---- Who talks to whom: this project, what it reaches, what reaches it ----
+            @let around: Vec<db::Project> = ctx.projects.iter().filter(|o| o.name == *n || x.p.links.contains(&o.name) || o.links.contains(n)).cloned().collect();
+            section.card.stalk {
+                div.card-h { h3 { "Qui parle à qui" } span.sub { "les visiteurs entrent par DevHub ou par un port direct ; le reste passe par les réseaux privés" } div.end { a.btn.sm.ghost href="/network" { "Tout le serveur →" } } }
+                div.card-b { (super::network::diagram(&ctx, &around, Some(n))) }
+            }
+
             // ---- Ports ----
             section.card {
                 @if x.p.ports.is_empty() {
