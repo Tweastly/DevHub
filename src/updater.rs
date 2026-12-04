@@ -443,10 +443,14 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
         let res = async {
             let (wait, pull) = pull_when_built(&st, &image).await?;
             pre_log(&format!("image GitHub récupérée : {image} ({} s)", started.elapsed().as_secs()));
-            if let Some(last) = db::deploys(&st.db.lock().unwrap(), 1).into_iter().next() {
+            // One lock: a guard taken in an `if let` condition lives through its block, and
+            // locking again there froze DevHub for good (std Mutex, same thread).
+            {
                 let c = st.db.lock().unwrap();
-                db::deploy_timing(&c, last.id, "wait_s", wait);
-                db::deploy_timing(&c, last.id, "pull_s", pull);
+                if let Some(last) = db::deploys(&c, 1).into_iter().next() {
+                    db::deploy_timing(&c, last.id, "wait_s", wait);
+                    db::deploy_timing(&c, last.id, "pull_s", pull);
+                }
             }
             start_helper(&st, UPDATER, &image, Vec::new()).await
         }
@@ -456,8 +460,9 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
         if let Err(e) = res {
             pre_log(&format!("erreur : {e:#}"));
             st.update.lock().unwrap().running = false;
-            if let Some(last) = db::deploys(&st.db.lock().unwrap(), 1).into_iter().next() {
-                let _ = db::deploy_finish(&st.db.lock().unwrap(), last.id, db::now(), false, "image GitHub", &format!("{e:#}"));
+            let c = st.db.lock().unwrap();
+            if let Some(last) = db::deploys(&c, 1).into_iter().next() {
+                let _ = db::deploy_finish(&c, last.id, db::now(), false, "image GitHub", &format!("{e:#}"));
             }
         }
     });

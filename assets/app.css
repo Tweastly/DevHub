@@ -683,6 +683,16 @@ textarea { font-family: var(--mono); font-size: 13px; line-height: 1.7; min-heig
 ::view-transition-new(content) { animation: vt-in .2s ease both; }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in { from { opacity: 0; } }
+/* The bars stay put: captured on their own, above the content (which would otherwise be
+   drawn over them during the fade, hiding the bottom menu), and shown in their new state
+   at once. Hidden bars (display: none) are not captured, so the names never clash. */
+.topbar { view-transition-name: topbar; }
+.sidebar.rail { view-transition-name: rail; }
+.mobile-head { view-transition-name: mobile-head; }
+.bottom-nav { view-transition-name: bottom-nav; }
+::view-transition-group(topbar), ::view-transition-group(rail), ::view-transition-group(mobile-head), ::view-transition-group(bottom-nav),
+::view-transition-new(topbar), ::view-transition-new(rail), ::view-transition-new(mobile-head), ::view-transition-new(bottom-nav) { animation: none; }
+::view-transition-old(topbar), ::view-transition-old(rail), ::view-transition-old(mobile-head), ::view-transition-old(bottom-nav) { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, ::view-transition-old(content), ::view-transition-new(content) { animation: none !important; transition: none !important; }
 }

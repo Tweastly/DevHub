@@ -278,7 +278,7 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
         let login = url::Url::parse_with_params(&format!("{}/{entry}", st.cfg.origin), [("next", back)])
             .map(|u| u.to_string())
             .unwrap_or_else(|_| format!("{}/login", st.cfg.origin));
-        return (StatusCode::UNAUTHORIZED, crate::web::auth::private_project(&t.project.name, &login, &st.cfg.origin, base_host(&st), st.cfg.ip_mode)).into_response();
+        return (StatusCode::UNAUTHORIZED, crate::web::auth::private_project(&t.project.name, &login, &st.cfg.origin, base_host(&st), auth::password_mode(&st))).into_response();
     }
     let owner = viewer.as_ref().is_some_and(|p| p.sees(&t.project.name));
     let private = !t.project.public;

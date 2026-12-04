@@ -44,7 +44,9 @@ const AUTH_CSS: &str = r#"
 #msg{min-height:18px;margin:12px 0 0;justify-content:center}
 "#;
 
-pub fn login(needs_setup: bool, ip_mode: bool, next: Option<&str>, footer: &str) -> Markup {
+/// `password`: sign-in by password (no domain name, or chosen). `passkeys`: a domain name,
+/// where passkeys work too (then a backup under the password).
+pub fn login(needs_setup: bool, password: bool, passkeys: bool, next: Option<&str>, footer: &str) -> Markup {
     // Always rendered on the dashboard's own host: relative assets are fine.
     let next_js = serde_json::to_string(&next.unwrap_or("/")).unwrap().replace("</", "<\\/");
     shell("Connexion · DevHub", "", footer, false, html! {
@@ -54,14 +56,14 @@ pub fn login(needs_setup: bool, ip_mode: bool, next: Option<&str>, footer: &str)
             label.field { span.lbl { "Code d'installation" } input #setup.mono-input autocomplete="off" placeholder="XXXX-XXXX"; }
             label.field { span.lbl { "Nom de l'appareil" } input #pkname value="Mon appareil"; }
             button.btn.primary onclick="register(pkname.value, setup.value).then(()=>location.href=NEXT)" { (icon("key")) "Créer mon passkey" }
-        } @else if ip_mode {
-            // No domain name, so no passkeys: the owner's password.
+        } @else if password {
             h1 { "Se connecter à DevHub" }
             p.sub { "Entre ton mot de passe pour continuer." }
             form #pwform {
                 label.field { span.lbl { "Mot de passe" } input #pw type="password" autocomplete="current-password" required autofocus; }
                 button.btn.primary { (icon("key")) "Se connecter" }
             }
+            @if passkeys { button.btn type="button" style="margin-top:10px" onclick="login()" { (icon("key")) "Se connecter avec un passkey" } }
         } @else {
             h1 { "Se connecter à DevHub" }
             p.sub {
@@ -72,11 +74,11 @@ pub fn login(needs_setup: bool, ip_mode: bool, next: Option<&str>, footer: &str)
             button.btn.primary onclick="login()" autofocus { (icon("key")) "Se connecter avec un passkey" }
         }
         p #msg.err-text {}
-        script { (PreEscaped(format!("const NEXT={next_js};"))) (PreEscaped(if ip_mode && !needs_setup { PASSWORD_JS } else { WEBAUTHN_JS })) }
+        script { (PreEscaped(format!("const NEXT={next_js};"))) @if password && !needs_setup { (PreEscaped(PASSWORD_JS)) } @if passkeys || needs_setup { (PreEscaped(WEBAUTHN_JS)) } }
     })
 }
 
-/// `password`: DevHub without a domain name, where one signs in with a password.
+/// `password`: sign-in goes through a password (no domain name, or chosen).
 pub fn private_project(project: &str, login_url: &str, origin: &str, footer: &str, password: bool) -> Markup {
     shell(&format!("{project} · accès privé"), origin, footer, true, html! {
         h1 { "Projet privé" }
