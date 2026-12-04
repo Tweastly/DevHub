@@ -1,4 +1,4 @@
-// Builds the read-only demo of DevHub (GitHub Pages): a DevHub started on its own, with
+// Builds the read-only demo of DevHub (Cloudflare Pages): a DevHub started on its own, with
 // made-up projects, whose pages are recorded and rewritten into static files.
 //
 //   node demo/build.js --url http://127.0.0.1:8080 --code ABCD-1234 --data <DEVHUB_DATA> --out <dir>
