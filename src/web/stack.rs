@@ -922,8 +922,15 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let wires = wiring(&members);
     let logs = merge_logs(&fetch_logs(&st, &v.rows, 30).await, 30);
     let shorts: Vec<&str> = v.rows.iter().map(|r| r.p.short_name()).take(3).collect();
+    let followed = super::containers::followed_section(&ctx, n).await;
+    let taken: Vec<&str> = v.rows.iter().filter_map(|r| r.p.taken_from.as_deref()).collect();
     let body = html! {
         (flash(&q))
+        @if let Some(c) = taken.first() {
+            div style="margin-bottom:20px" { (alert("warn", html! {
+                "Des conteneurs de ce projet ont été repris de la pile compose " span.mono { (c) } " : un " code { "docker compose up" } " dans cette pile les recréerait en double. Retire ces services du fichier compose."
+            })) }
+        }
         div.shead {
             h2 { "Conteneurs" }
             @if !shorts.is_empty() {
@@ -950,6 +957,7 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                 }
             }
         }
+        (followed)
         div.split.sbottom {
             section.card.slogs {
                 div.card-h { h3 { "Journaux" } span.sub { "tous les conteneurs" } div.end { a.btn.sm href={(base) "/logs"} { "Tout voir" } } }

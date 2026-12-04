@@ -489,6 +489,12 @@ Autoriser	Allow
 Autoriser 	Allow 
 Autre image	Other image
 Autres conteneurs du serveur	Other containers on the server
+Suivis, créés hors DevHub	Followed, created outside DevHub
+Ces conteneurs viennent d'ailleurs (compose, docker run) : DevHub les pilote sans les avoir créés.	These containers come from elsewhere (compose, docker run): DevHub runs them without having created them.
+Repris d'un conteneur de la pile compose 	Taken over from a container of the compose stack 
+ dans cette pile le recréerait en double, à côté de celui-ci. Retire ce service du fichier compose.	 in this stack would create it again as a duplicate, next to this one. Remove this service from the compose file.
+Des conteneurs de ce projet ont été repris de la pile compose 	Containers of this project were taken over from the compose stack 
+ dans cette pile les recréerait en double. Retire ces services du fichier compose.	 in this stack would create them again as duplicates. Remove these services from the compose file.
 Suivi dans ce projet : DevHub le pilote sans l'avoir créé	Followed in this project: DevHub runs it without having created it
 suivi · 	followed · 
  · plusieurs conteneurs	 · several containers

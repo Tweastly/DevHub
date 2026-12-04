@@ -719,3 +719,34 @@ async fn take(st: &AppState, o: &Other, f: &HashMap<String, String>, actor: &str
     }
     Ok((url, msg))
 }
+
+/// The containers created outside DevHub followed in `project`, for its overview page.
+pub async fn followed_section(ctx: &Ctx, project: &str) -> Markup {
+    let followed = db::followed(&ctx.st.db.lock().unwrap());
+    if !followed.iter().any(|(_, p)| p == project) {
+        return html! {};
+    }
+    let mut shown = list(ctx).await;
+    shown.retain(|(o, _)| followed.iter().any(|(c, p)| *c == o.name && p == project));
+    html! {
+        @if !shown.is_empty() {
+            div.osec-h {
+                h2 { "Suivis, créés hors DevHub" }
+                p.muted { "Ces conteneurs viennent d'ailleurs (compose, docker run) : DevHub les pilote sans les avoir créés." }
+            }
+            div.pgrid style="margin-bottom:24px" { @for (o, det) in &shown { (card(ctx, o, det)) } }
+        }
+    }
+}
+
+/// On the page of a container DevHub took over from a compose project: compose could make
+/// the old one again.
+pub fn taken_note(p: &Project) -> Markup {
+    html! {
+        @if let Some(c) = &p.taken_from {
+            div style="margin-bottom:20px" { (alert("warn", html! {
+                "Repris d'un conteneur de la pile compose " span.mono { (c) } " : un " code { "docker compose up" } " dans cette pile le recréerait en double, à côté de celui-ci. Retire ce service du fichier compose."
+            })) }
+        }
+    }
+}

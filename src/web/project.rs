@@ -343,9 +343,11 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let minecraft = if x.p.is_game() { Some(minecraft_card(&st, &x).await) } else { None };
     let base = format!("/projects/{n}");
     let linked_by: Vec<String> = ctx.projects.iter().filter(|o| o.links.contains(n)).map(|o| o.name.clone()).collect();
+    let followed = super::containers::followed_section(&ctx, n).await;
 
     let body = html! {
         @if minecraft.is_none() { (flash(&q)) }
+        (super::containers::taken_note(&x.p))
         @if x.s.state == "absent" { div.card.card-b style="margin-bottom:24px" { (build_note(&ctx, n)) } }
         @if let Some(m) = minecraft { (m) }
         @if x.p.is_database() { (database_card(&x.p, ctx.profile.manages(n), &linked_by)) }
@@ -393,6 +395,7 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                 }
             }
         }
+        (followed)
         div.split {
             div.stack {
                 (console(&ctx, &x, false, &logs))
