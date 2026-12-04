@@ -58,6 +58,8 @@ pub async fn asset(axum::extract::Path(file): axum::extract::Path<String>, axum:
     ([(header::CONTENT_TYPE, ty), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], body).into_response()
 }
 
+const FAVICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.1 2h3.8l5.6 16H4.5z' fill='%23e0712f'/%3E%3Cpath d='M8.3 8h7.4l.8 2.3H7.5zM6.6 13h10.8l.8 2.3H5.8z' fill='%23fff'/%3E%3Crect x='2.5' y='18' width='19' height='3.2' rx='1.2' fill='%23b4541f'/%3E%3C/svg%3E";
+
 pub fn head(title: &str) -> Markup {
     head_at(title, "")
 }
@@ -72,7 +74,10 @@ pub fn head_at(title: &str, origin: &str) -> Markup {
         meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover";
         meta name="color-scheme" content="light dark";
         title { (title) }
-        link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.1 2h3.8l5.6 16H4.5z' fill='%23e0712f'/%3E%3Cpath d='M8.3 8h7.4l.8 2.3H7.5zM6.6 13h10.8l.8 2.3H5.8z' fill='%23fff'/%3E%3Crect x='2.5' y='18' width='19' height='3.2' rx='1.2' fill='%23b4541f'/%3E%3C/svg%3E";
+        // DevHub's icon on its own pages only. On a project's host (private page, proxy errors,
+        // shown while the project starts) an empty one: the browser keeps the icon a page URL
+        // had, and the project's site, often without one, then wore DevHub's.
+        @if origin.is_empty() { link rel="icon" href=(FAVICON); } @else { link rel="icon" href="data:,"; }
         link rel="preconnect" href="https://fonts.googleapis.com";
         link rel="preconnect" href="https://fonts.gstatic.com" crossorigin;
         link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap";
@@ -905,4 +910,19 @@ pub fn ago(ts: i64) -> String {
 pub async fn update_pill_part(axum::extract::State(st): axum::extract::State<AppState>, jar: CookieJar) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     Ok(update_pill(&ctx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devhub_icon_only_on_its_own_pages() {
+        let panel = head("DevHub").into_string();
+        assert!(panel.contains(FAVICON));
+        // Private page and proxy errors, served on a project's host.
+        let project = head_at("Projet arrêté", "https://devhub.example.com").into_string();
+        assert!(!project.contains(FAVICON));
+        assert!(project.contains(r#"<link rel="icon" href="data:,">"#));
+    }
 }
