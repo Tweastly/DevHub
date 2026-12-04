@@ -1,0 +1,81 @@
+//! Projects of several containers (`db::Stack`): the forms' actions. Grouping containers
+//! (« Regrouper »), all of them at once (start, stop, restart), ceilings, entry container,
+//! taking the project apart or deleting it.
+
+use super::*;
+use crate::{auth, stacks, with_param};
+use axum::extract::{Form, Path, State};
+use axum::response::Redirect;
+
+/// Where to go back after a form: a page of DevHub (never another site).
+fn back(form: &HashMap<String, String>, default: &str) -> String {
+    form.get("back").filter(|b| b.starts_with('/') && !b.starts_with("//")).cloned().unwrap_or_else(|| default.to_string())
+}
+
+/// POST /stacks: makes a project of several containers from existing ones (`name`, and a
+/// `names` field per container). Administrators: it is a new project.
+pub async fn create(State(st): State<AppState>, jar: CookieJar, Form(form): Form<Vec<(String, String)>>) -> Result<Redirect, Response> {
+    let who = auth::require_admin(&st, &jar)?;
+    let get = |k: &str| form.iter().find(|(a, _)| a == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    let fields: HashMap<String, String> = form.iter().cloned().collect();
+    let back = back(&fields, "/projects");
+    let name = get("name").to_ascii_lowercase();
+    let names: Vec<String> = form.iter().filter(|(k, _)| k == "names").map(|(_, v)| v.clone()).collect();
+    match stacks::regroup(&st, &name, &names, &who.actor()).await {
+        Ok(_) => Ok(Redirect::to(&with_param(&stack_page(&back, &name), "ok", &format!("Projet {name} créé : {} conteneurs regroupés.", names.len())))),
+        Err(e) => Ok(Redirect::to(&with_param(&back, "err", &e))),
+    }
+}
+
+/// After the project is made: its page if the form came from one (`back` = "/stacks/new…"),
+/// else where it came from.
+fn stack_page(back: &str, name: &str) -> String {
+    if back.starts_with("/stacks") { format!("/stacks/{name}") } else { back.to_string() }
+}
+
+/// POST /stacks/{name}/{action}.
+pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, action)): Path<(String, String)>, Form(form): Form<HashMap<String, String>>) -> Result<Redirect, Response> {
+    // Taking the project apart or deleting it: administrators. The rest: "manage".
+    let who = if matches!(action.as_str(), "ungroup" | "delete") {
+        auth::require_project(&st, &jar, &name, auth::Need::See)?;
+        auth::require_admin(&st, &jar)?
+    } else {
+        auth::require_project(&st, &jar, &name, auth::Need::Manage)?
+    };
+    let back = back(&form, &format!("/stacks/{name}"));
+    let field = |k: &str| form.get(k).map(String::as_str).unwrap_or("").trim().to_string();
+    let actor = who.actor();
+    let res: Result<String, String> = match action.as_str() {
+        "start" => stacks::action(&st, &name, stacks::Action::Start, &actor).await.map(|_| format!("{name} démarré.")),
+        "stop" => stacks::action(&st, &name, stacks::Action::Stop, &actor).await.map(|_| format!("{name} arrêté.")),
+        "restart" => stacks::action(&st, &name, stacks::Action::Restart, &actor).await.map(|_| format!("{name} redémarré.")),
+        "describe" => stacks::describe(&st, &name, &field("description")).map(|_| "Description enregistrée.".to_string()),
+        "entry" => {
+            let e = field("entry");
+            stacks::set_entry(&st, &name, Some(e.as_str()).filter(|e| !e.is_empty()), &actor).map(|_| "Conteneur d'entrée enregistré.".to_string())
+        }
+        "resources" => {
+            let mem = crate::opt_num(&field("memory_mb"));
+            let cpus = crate::opt_num(&field("cpus").replace(',', "."));
+            match (mem, cpus) {
+                (Ok(m), Ok(c)) => stacks::set_caps(&st, &name, m, c, &actor).map(|_| "Plafond du projet enregistré.".to_string()),
+                (Err(e), _) | (_, Err(e)) => Err(e),
+            }
+        }
+        "ungroup" => stacks::ungroup(&st, &name, &actor).await.map(|_| format!("{name} séparé : chaque conteneur est un projet à part.")),
+        "delete" => {
+            if field("confirm") != name {
+                Err(format!("Tape exactement « {name} » pour confirmer la suppression."))
+            } else {
+                stacks::delete(&st, &name, form.contains_key("keep_data"), &actor).await.map(|_| format!("{name} supprimé."))
+            }
+        }
+        _ => return Err((axum::http::StatusCode::BAD_REQUEST, "action inconnue").into_response()),
+    };
+    // The project is gone: its page too.
+    let back = if matches!(action.as_str(), "ungroup" | "delete") && res.is_ok() { "/projects".to_string() } else { back };
+    Ok(Redirect::to(&match res {
+        Ok(msg) => with_param(&back, "ok", &msg),
+        Err(e) => with_param(&back, "err", &e),
+    }))
+}

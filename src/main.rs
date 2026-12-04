@@ -18,6 +18,7 @@ mod oauth;
 mod ops;
 mod password;
 mod proxy;
+mod stacks;
 mod terminal;
 mod timefmt;
 mod tls;
@@ -385,6 +386,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/projects/{name}/logo", get(web::profiles::logo_get).post(web::profiles::logo_set).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/projects/{name}/logo/remove", post(web::profiles::logo_remove))
         .route("/projects/{name}/{action}", post(project_action))
+        .route("/stacks", post(web::stacks::create))
+        .route("/stacks/{name}/{action}", post(web::stacks::action))
         .route("/live/stats", get(live::stats))
         .route("/_caddy/ask", get(proxy::caddy_ask))
         .route("/_health", get(updater::health))
@@ -561,7 +564,7 @@ async fn create_project(State(st): State<AppState>, jar: CookieJar, Form(f): For
     };
     let ports = ops::parse_ports(f.ports.as_deref().unwrap_or("")).map_err(back)?;
     let web_port = opt_num::<u16>(f.web_port.as_deref().unwrap_or("")).map_err(back)?;
-    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None };
+    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None, stack: None };
     let p = ops::create(&st, np, &who.actor()).await.map_err(back)?;
     Ok(Redirect::to(&format!("/projects/{}", p.name)).into_response())
 }

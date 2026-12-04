@@ -52,6 +52,12 @@ pub fn container_name(p: &str) -> String {
 pub fn network_name(p: &str) -> String {
     format!("{}-net-{p}", prefix())
 }
+/// The private network of a project of several containers: each of its containers is on it,
+/// under its own name and its short name ("api", "db"). Apart from the containers' own
+/// networks: a container may be named like its project.
+pub fn stack_network(stack: &str) -> String {
+    format!("{}-stack-{stack}", prefix())
+}
 /// "devhub-vol-": the volumes this DevHub manages.
 pub fn volume_prefix() -> &'static str {
     static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -430,6 +436,9 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
             tracing::warn!("{} : liaison à {target} impossible ({e:#})", p.name);
         }
     }
+    if let Some(stack) = &p.stack {
+        join_stack(docker, p, stack).await?;
+    }
     docker.start_container::<String>(&name, None).await?;
     Ok(())
 }
@@ -460,6 +469,43 @@ pub async fn link(docker: &Docker, project: &str, target: &str) -> anyhow::Resul
         Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
         r => Ok(r?),
     }
+}
+
+/// Puts a container on its project's network (made if needed), under its name and its short
+/// name: the other containers of the project reach it as "db", "api"… Works on a running
+/// container; already on it is fine.
+pub async fn join_stack(docker: &Docker, p: &Project, stack: &str) -> anyhow::Result<()> {
+    let net = stack_network(stack);
+    ensure_network(docker, &net).await?;
+    let mut aliases = vec![p.name.clone()];
+    if p.short_name() != p.name {
+        aliases.push(p.short_name().to_string());
+    }
+    let endpoint = bollard::models::EndpointSettings { aliases: Some(aliases), ..Default::default() };
+    let opts = ConnectNetworkOptions { container: container_name(&p.name), endpoint_config: endpoint };
+    match docker.connect_network(&net, opts).await {
+        Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
+        r => Ok(r?),
+    }
+}
+
+/// Takes a container off its project's network (it leaves the project).
+pub async fn leave_stack(docker: &Docker, project: &str, stack: &str) {
+    let opts = DisconnectNetworkOptions { container: container_name(project), force: true };
+    let _ = docker.disconnect_network(&stack_network(stack), opts).await;
+}
+
+/// Removes a project's network, once the project is gone (its containers leave it first).
+pub async fn remove_stack_network(d: &Docker, stack: &str) {
+    let net = stack_network(stack);
+    if let Ok(n) = d.inspect_network::<String>(&net, None).await {
+        for (_, c) in n.containers.unwrap_or_default() {
+            if let Some(name) = c.name {
+                let _ = d.disconnect_network(&net, DisconnectNetworkOptions { container: name, force: true }).await;
+            }
+        }
+    }
+    let _ = d.remove_network(&net).await;
 }
 
 /// Takes `project`'s container off `target`'s network.

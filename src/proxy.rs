@@ -106,12 +106,30 @@ pub fn resolve(st: &AppState, host: &str) -> Option<Target> {
             }
         }
     }
-    let p = db::get_project(&c, label).ok()??;
+    let p = match db::get_project(&c, label).ok()? {
+        Some(p) => p,
+        // A project of several containers: its entry container.
+        None => {
+            let stack = db::get_stack(&c, label)?;
+            db::stack_entry(&stack, &db::stack_members(&c, label))?
+        }
+    };
     if !p.auto_domain {
         return None;
     }
     let m = p.first_http()?.clone();
     Some(Target { project: p, container_port: m.container, host_port: m.host })
+}
+
+/// The address of a project of several containers: `<name>.<domain>`, served by its entry
+/// container (without a domain, the entry container's own port). None without one.
+pub fn stack_url(st: &AppState, stack: &str, entry: Option<&db::Project>) -> Option<String> {
+    let e = entry.filter(|e| e.auto_domain && e.first_http().is_some())?;
+    if st.cfg.ip_mode || e.name == stack {
+        return Some(url_for(st, e, None));
+    }
+    let scheme = st.cfg.origin.split_once("://").map(|x| x.0).unwrap_or("https");
+    Some(format!("{scheme}://{stack}.{}", base_host(st)))
 }
 
 /// Custom domain (e.g. app.example.com) → project and port.

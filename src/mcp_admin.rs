@@ -346,6 +346,7 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     batch: Vec::new(),
                     env: Default::default(),
                     build: None,
+                    stack: None,
                 };
                 let p = ops::create(st, np, actor).await?;
                 let addr = match (p.first_http(), p.public_ports().next()) {

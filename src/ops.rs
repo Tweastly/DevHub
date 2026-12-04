@@ -71,6 +71,7 @@ pub fn build_text(st: &AppState, name: &str) -> Option<String> {
     st.builds.lock().unwrap().get(name).map(|b| b.error.clone().unwrap_or_else(|| b.step.clone()))
 }
 
+#[derive(Default)]
 pub struct NewProject {
     pub name: String,
     /// A key of `docker::TEMPLATES`, or "custom" together with `image`.
@@ -97,6 +98,8 @@ pub struct NewProject {
     pub env: BTreeMap<String, String>,
     /// Its image is built from a Git repository (docker-compose `build:`) instead of pulled.
     pub build: Option<crate::imagebuild::BuildSpec>,
+    /// Added to this project of several containers (see `db::Stack`).
+    pub stack: Option<String>,
 }
 
 pub enum Change {
@@ -332,7 +335,7 @@ pub fn load(st: &AppState, name: &str) -> R<db::Project> {
 /// Validates and records the project, then builds its container in the background
 /// (pulling an image can take minutes).
 /// a-z, 0-9 and dashes, 32 characters at most: the name is also the subdomain.
-fn valid_name(name: &str) -> R<()> {
+pub fn valid_name(name: &str) -> R<()> {
     if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
         return Err("nom invalide (a-z, 0-9, -, 32 caractères max)".into());
     }
@@ -341,6 +344,17 @@ fn valid_name(name: &str) -> R<()> {
         return Err(format!("« {name} » est réservé, choisis un autre nom"));
     }
     Ok(())
+}
+
+/// Is `name` free for a new container (or one renamed)? Containers and projects of several
+/// containers share the addresses `<name>.<domain>`. `stack`: the project the container is
+/// in, whose name it may share (a project made from a container keeps that container's name).
+pub fn name_free(st: &AppState, name: &str, stack: Option<&str>) -> R<()> {
+    match db::name_in_use(&st.db.lock().unwrap(), name) {
+        Some("container") => Err(format!("le projet {name} existe déjà")),
+        Some(_) if stack != Some(name) => Err(format!("le projet {name} existe déjà (projet de plusieurs conteneurs)")),
+        _ => Ok(()),
+    }
 }
 
 /// Links asked for: existing projects, other than itself, each once.
@@ -368,8 +382,12 @@ fn check_links_in(st: &AppState, name: &str, wanted: &[String], batch: &[String]
 pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project> {
     let name = np.name.trim().to_string();
     valid_name(&name)?;
-    if db::get_project(&st.db.lock().unwrap(), &name).map_err(internal)?.is_some() {
-        return Err(format!("le projet {name} existe déjà"));
+    name_free(st, &name, None)?;
+    if let Some(s) = &np.stack {
+        if db::get_stack(&st.db.lock().unwrap(), s).is_none() {
+            return Err(format!("projet introuvable : {s}"));
+        }
+        crate::stacks::check_caps(st, s, &name, None, None)?;
     }
     let image = if np.build.is_some() {
         crate::imagebuild::tag(&name)
@@ -477,6 +495,7 @@ pub async fn create(st: &AppState, np: NewProject, actor: &str) -> R<db::Project
         command: np.command.clone(),
         entrypoint: np.entrypoint.clone(),
         build: np.build.clone(),
+        stack: np.stack.clone(),
     };
     {
         let c = st.db.lock().unwrap();
@@ -652,9 +671,7 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                 return Ok(());
             }
             valid_name(&new)?;
-            if db::get_project(&st.db.lock().unwrap(), &new).map_err(internal)?.is_some() {
-                return Err(format!("le projet {new} existe déjà"));
-            }
+            name_free(st, &new, p.stack.as_deref())?;
             if st.builds.lock().unwrap().get(name).is_some_and(|b| b.error.is_none()) {
                 return Err("construction en cours : attends qu'elle finisse".into());
             }
@@ -779,6 +796,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                     return Err(format!("CPU invalide : entre 0.1 et {ncpu}"));
                 }
             }
+            if let Some(s) = &p.stack {
+                crate::stacks::check_caps(st, s, name, memory_mb, cpus)?;
+            }
             p.memory_mb = memory_mb;
             p.cpus = cpus;
             if p.template == "minecraft" && !p.env.contains_key("MEMORY") {
@@ -852,11 +872,18 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                     }
                 }
             }
-            let c = st.db.lock().unwrap();
-            db::delete_project(&c, name).map_err(internal)?;
-            db::rename_in_profiles(&c, name, None);
-            db::forget_color(&c, name);
-            st.builds.lock().unwrap().remove(name);
+            let emptied = {
+                let c = st.db.lock().unwrap();
+                db::delete_project(&c, name).map_err(internal)?;
+                db::rename_in_profiles(&c, name, None);
+                db::forget_color(&c, name);
+                st.builds.lock().unwrap().remove(name);
+                // Its project of several containers goes with its last container.
+                p.stack.clone().filter(|s| db::stack_members(&c, s).is_empty())
+            };
+            if let Some(s) = emptied {
+                crate::stacks::forget(st, &s).await;
+            }
         }
     }
     db::audit(&st.db.lock().unwrap(), actor, &format!("project.{label}"), &detail);
