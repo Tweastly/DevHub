@@ -223,11 +223,8 @@ pub fn container(ctx: &Ctx, r: &Row, role: Role, url: Option<&str>, back: &str) 
                 }
                 form.ctx-sub.pmenu.icon-menu method="post" action={(base) "/icon"} role="menu" aria-label="Changer l'icône" {
                     (back_field(back))
-                    div.icon-grid role="group" aria-label="Icônes" {
-                        @for (k, label) in stack::CONTAINER_ICONS {
-                            button type="submit" name="icon" value=(k) class=(if *k == current { "on" } else { "" }) title=(label) aria-label=(label) aria-pressed=(if *k == current { "true" } else { "false" }) { (icon(k)) }
-                        }
-                    }
+                    // Filled when the menu opens (app.js), from the page's `icon_grid`.
+                    div.icon-grid role="group" aria-label="Icônes" data-icon-grid=(current) {}
                     button.pmi type="submit" name="icon" value="" disabled[!chosen] {
                         (icon_c("refresh", "sm")) "Selon le rôle (" (role.label()) ")"
                     }
@@ -235,6 +232,19 @@ pub fn container(ctx: &Ctx, r: &Row, role: Role, url: Option<&str>, back: &str) 
             }
         }
     })
+}
+
+/// The icons a container can wear, once per page: the menu of each container shows them
+/// (app.js copies them in when it opens, the current one marked). Drawn in every menu,
+/// they made a third of the dashboard's weight.
+pub fn icon_grid() -> Markup {
+    html! {
+        template #icon-grid {
+            @for (k, label) in stack::CONTAINER_ICONS {
+                button type="submit" name="icon" value=(k) title=(label) aria-label=(label) aria-pressed="false" { (icon(k)) }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +266,15 @@ mod tests {
         assert!(site("Ouvrir le site", None).into_string().is_empty());
         let s = site("Ouvrir le site", Some("https://blog.example.com")).into_string();
         assert!(s.contains(r#"data-when="run""#) && s.contains(r#"target="_blank""#));
+    }
+
+    #[test]
+    fn the_icons_are_drawn_once_per_page() {
+        let g = icon_grid().into_string();
+        assert!(g.starts_with(r#"<template id="icon-grid">"#));
+        for (k, label) in stack::CONTAINER_ICONS {
+            assert!(g.contains(&format!(r#"value="{k}" title="{label}""#)), "{k}");
+        }
     }
 
     #[test]

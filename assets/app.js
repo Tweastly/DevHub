@@ -97,6 +97,19 @@
   // Within a project, going from one tab to another only swaps what is under its header.
   // A project's tabs swap only their body: /projects/<name>/… or /stacks/<name>/… ("stacks/<name>").
   const projectOf = path => { const m = path.match(/^\/(projects|stacks)\/([^/?#]+)/); return m ? (m[1] === 'stacks' ? 'stacks/' : '') + m[2] : undefined; };
+  // Icons are symbols of the page's sprite (web::icon_c): a page put in place of another
+  // brings the ones it uses.
+  function adoptIcons(doc) {
+    let mine = $('body > svg.icons');
+    $$('svg.icons symbol', doc).forEach(s => {
+      if (document.getElementById(s.id)) return;
+      if (!mine) { mine = document.importNode($('svg.icons', doc), false); document.body.prepend(mine); }
+      mine.append(document.importNode(s, true));
+    });
+    // The icons a container can wear (web::ctxmenu::icon_grid), for the menus of this page.
+    const grid = $('template#icon-grid', doc);
+    if (grid && !$('template#icon-grid')) document.body.append(document.importNode(grid, true));
+  }
   async function go(url, push) {
     ctrl?.abort();
     ctrl = new AbortController();
@@ -117,6 +130,7 @@
     const app = $('.app', doc);
     if (!app || $('meta[http-equiv=refresh]', doc)) { location.href = res.url; return; }
     if (ctrl !== mine) return;
+    adoptIcons(doc);
     // Where the server redirected to, keeping the #fragment of the link.
     const final = new URL(res.url), hash = dest.hash;
     final.hash = hash;
@@ -279,6 +293,7 @@
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
     const app = $('.app', doc);
     if (!app) { location.href = res.url; return; }
+    adoptIcons(doc);
     const target = new URL(res.url), here = new URL(location.href);
     const ok = target.searchParams.get('ok'), err = target.searchParams.get('err') || (res.ok ? null : 'Action refusée (' + res.status + ').');
     // The message is shown once: keep the URL clean so a reload doesn't show it again.
@@ -1179,6 +1194,13 @@
     }
     cm.className = 'ctxm pmenu' + (sheet ? ' sheet' : '');
     cm.replaceChildren(tpl.content.cloneNode(true));
+    // The icons of « Changer l'icône », kept once in the page; the current one marked.
+    const icons = $('template#icon-grid');
+    $$('[data-icon-grid]', cm).forEach(g => {
+      if (!icons) return;
+      g.replaceChildren(icons.content.cloneNode(true));
+      $$('button', g).forEach(b => { const on = b.value === g.dataset.iconGrid; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    });
     const names = (tpl.dataset.of || '').split(' ').filter(Boolean), st = (tpl.dataset.st || '').split(' ');
     const states = names.map((n, i) => ctxState(n, st[i] || ''));
     const run = states.includes('running'), stop = states.some(s => STOPPED.includes(s));
