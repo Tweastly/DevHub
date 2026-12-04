@@ -376,11 +376,8 @@ fn container_hint(st: &AppState, name: &str) -> String {
 fn member_name(project: &str, name: &str) -> Result<(String, String), String> {
     let name = name.trim().to_ascii_lowercase();
     let short = name.strip_prefix(&format!("{project}-")).unwrap_or(&name).to_string();
-    if short.is_empty() || short.starts_with('-') || short.ends_with('-') || !short.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-        return Err(format!("nom court invalide : « {name} » (a-z, 0-9 et tirets, ex. api)"));
-    }
-    let full = format!("{project}-{short}");
-    ops::valid_name(&full)?;
+    // The same rule as the panel's « Ajouter un conteneur ».
+    let full = crate::stacks::member_name(project, &short)?;
     Ok((full, short))
 }
 

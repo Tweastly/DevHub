@@ -603,12 +603,6 @@ pub fn delete_stack(c: &Connection, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Puts a container in a project of several containers (Some) or takes it out (None).
-pub fn set_stack(c: &Connection, project: &str, stack: Option<&str>) -> anyhow::Result<()> {
-    c.execute("UPDATE projects SET stack=?2 WHERE name=?1", params![project, stack])?;
-    Ok(())
-}
-
 /// The containers of a project of several containers, by name.
 pub fn stack_members(c: &Connection, stack: &str) -> Vec<Project> {
     list_projects(c).unwrap_or_default().into_iter().filter(|p| p.stack.as_deref() == Some(stack)).collect()
