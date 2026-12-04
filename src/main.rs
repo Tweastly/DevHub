@@ -415,6 +415,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/stacks/{name}/add", get(web::stack_add::page).post(web::stack_add::add))
         .route("/projects/{name}/add-container", get(web::stack_add::page_from))
         .route("/live/stats", get(live::stats))
+        .route("/live/events", get(live::events))
         .route("/_caddy/ask", get(proxy::caddy_ask))
         .route("/_health", get(updater::health))
         .route("/mcp/{token}", post(mcp::handle).get(mcp::get_not_allowed))

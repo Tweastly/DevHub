@@ -91,7 +91,8 @@
     const t = setTimeout(() => { if (area) { area.innerHTML = SK; if (!partial) scrollTo(0, 0); } }, 120);
     let res;
     try { res = await fetch(url, { signal: ctrl.signal }); }
-    catch (e) { if (e.name !== 'AbortError') location.href = url; return; }
+    // DevHub doesn't answer (restarting): the waiting page, then this page once it is back.
+    catch (e) { if (e.name !== 'AbortError') { if (waiting) return; health().then(h => { if (h) location.href = url; else waitBack('lost', () => { location.href = url; }); }); } return; }
     clearTimeout(t);
     if (!res.ok || !(res.headers.get('content-type') || '').includes('text/html')) { location.href = url; return; }
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
@@ -254,7 +255,7 @@
     btn?.classList.add('busy');
     let res;
     try { res = await fetch(fAction(f), { method: 'POST', body }); }
-    catch { $$('button', f).forEach(b => { b.disabled = false; }); btn?.classList.remove('busy'); toast('err', 'Connexion perdue : action non envoyée.'); return; }
+    catch { $$('button', f).forEach(b => { b.disabled = false; }); btn?.classList.remove('busy'); toast('err', 'Connexion perdue : action non envoyée.'); checkDown(); return; }
     const type = res.headers.get('content-type') || '';
     if (!type.includes('text/html')) { location.href = res.url; return; }
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
@@ -332,6 +333,77 @@
     if (es) return;
     es = new EventSource('/live/stats');
     es.addEventListener('stats', e => apply(JSON.parse(e.data)));
+  }
+
+  // ---------- DevHub restarting: every open page waits for it ----------
+  // DevHub says so a few seconds before it stops (an update, new settings: /live/events):
+  // the page shows its waiting page while DevHub still answers, then asks /_health until
+  // another DevHub answers and reloads. A connection lost without notice (a version put
+  // back, a crash) shows it too, once /_health doesn't answer. Same look as the page Caddy
+  // shows when the panel doesn't answer (caddy/restarting.html).
+  let wes = null, boot = null, waiting = null;
+  const WHY = {
+    update: 'Une mise à jour est en cours. La page reprend toute seule dans quelques secondes.',
+    settings: 'DevHub applique ses nouveaux réglages. La page reprend toute seule dans quelques secondes.',
+    lost: "DevHub ne répond pas pour l'instant. La page reprend toute seule dès qu'il revient.",
+  };
+  // Which DevHub answers and whether it is about to restart; null when it doesn't answer.
+  async function health() {
+    try {
+      const r = await fetch('/_health', { cache: 'no-store' });
+      return r.ok ? { boot: r.headers.get('x-devhub-boot'), restart: r.headers.get('x-devhub-restart') === '1' } : null;
+    } catch { return null; }
+  }
+  function waitBack(why, then) {
+    if (waiting) return;
+    const w = document.createElement('div');
+    w.className = 'restart-wait';
+    w.setAttribute('role', 'alert');
+    w.innerHTML = '<div class="rw-card"><div class="rw-spin" aria-hidden="true"></div><h2></h2><p></p>' +
+      '<div class="bar rw-bar" hidden><i></i></div><small>Nouvel essai automatique</small></div>';
+    $('h2', w).textContent = why === 'lost' ? 'Reconnexion à DevHub…' : 'DevHub redémarre…';
+    $('p', w).textContent = WHY[why] || WHY.update;
+    document.body.append(w);
+    document.activeElement?.blur?.();
+    let n = 0;
+    // On the update page, its progress bar goes on in the waiting page.
+    const mirror = setInterval(() => {
+      const src = $('#upd .upd-bar > i'), bar = $('.rw-bar', w);
+      bar.hidden = !src;
+      if (src) $('i', bar).style.width = src.style.width;
+    }, 200);
+    const done = () => { clearInterval(mirror); w.remove(); waiting = null; };
+    waiting = { done };
+    const tick = async () => {
+      if (waiting?.done !== done) return;
+      const h = await health();
+      // Another DevHub answers: it is back.
+      if (h && (!boot || h.boot !== boot)) { waiting = { done: () => {} }; (then || (() => location.reload()))(); return; }
+      // The same one, with no restart coming any more: nothing happened after all.
+      if (h && !h.restart) { done(); return; }
+      n++;
+      $('small', w).textContent = 'Toujours en cours… essai ' + n;
+      setTimeout(tick, Math.min(1500 + n * 250, 4000));
+    };
+    setTimeout(tick, 1500);
+  }
+  // A failed request: the waiting page if DevHub doesn't answer.
+  const checkDown = then => { if (!waiting) health().then(h => { if (!h) waitBack('lost', then); }); };
+  function watchRestart() {
+    if (wes || !document.body?.dataset.watch || !window.EventSource) return;
+    wes = new EventSource(document.body.dataset.watch);
+    wes.addEventListener('restart', e => {
+      const d = JSON.parse(e.data);
+      // Back on a new DevHub (the stream reconnects by itself) while the page waits for it.
+      if (waiting && boot && d.boot !== boot) { location.reload(); return; }
+      boot = d.boot;
+      if (d.restart) waitBack(d.restart);
+    });
+    wes.addEventListener('error', () => {
+      // Signed out: the stream is refused for good.
+      if (wes.readyState === EventSource.CLOSED) { wes = null; return; }
+      checkDown();
+    });
   }
 
   // ---------- Page widgets, re-initialised after each navigation ----------
@@ -996,7 +1068,7 @@
     return span;
   }
 
-  const init = () => { live(); widgets(); };
+  const init = () => { live(); widgets(); watchRestart(); };
   document.addEventListener('DOMContentLoaded', init);
   document.addEventListener('devhub:load', init);
 })();
