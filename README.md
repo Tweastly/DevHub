@@ -13,7 +13,7 @@ un panel clair pour tout piloter, et un accès MCP pour que **Claude travaille d
 ![MCP](https://img.shields.io/badge/MCP-Claude%20%26%20co-d97757)
 ![Langues](https://img.shields.io/badge/langues-FR%20%C2%B7%20EN-555)
 
-**[▶ Démo en ligne](https://tweastly.github.io/DevHub/)** · [Installation](#-installation) · [Fonctionnalités](#-fonctionnalités) · [Comment ça marche](#-comment-ça-marche) · [Configuration](#%EF%B8%8F-configuration) · [Sécurité](#-sécurité-et-secrets)
+**[▶ Démo en ligne](https://demo.dev.tweastly.com/)** · [Installation](#-installation) · [Fonctionnalités](#-fonctionnalités) · [Comment ça marche](#-comment-ça-marche) · [Configuration](#%EF%B8%8F-configuration) · [Sécurité](#-sécurité-et-secrets)
 
 <br>
 
@@ -44,7 +44,7 @@ C'est tout. Cette commande installe DevHub sur ton serveur, puis le reste se fai
 
 ## 🖼️ Aperçu
 
-> **[▶ Essayer la démo](https://tweastly.github.io/DevHub/)** : le vrai panel, en lecture seule, avec de faux projets. Navigue partout, sur ordinateur ou sur téléphone ; aucune action n'est envoyée.
+> **[▶ Essayer la démo](https://demo.dev.tweastly.com/)** : le vrai panel, en lecture seule, avec de faux projets. Navigue partout, sur ordinateur ou sur téléphone ; aucune action n'est envoyée.
 
 <table>
 <tr>
