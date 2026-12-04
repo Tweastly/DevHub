@@ -76,6 +76,25 @@ pub struct Project {
     pub entrypoint: Vec<String>,
     /// Its image is built from a Git repository (docker-compose `build:`), into `image`.
     pub build: Option<crate::imagebuild::BuildSpec>,
+    /// The project (several containers) it belongs to, if any: see `Stack`. None = a project of
+    /// its own, of one container, as before projects held several.
+    pub stack: Option<String>,
+}
+
+/// A project of several containers (front, API, cache, database…). Each container is a row of
+/// `projects` whose `stack` names it; a project of one container has no `Stack` at all.
+/// Its containers reach each other by their short name on the project's network
+/// (`docker::stack_network`), and its entry container answers on `<name>.<domain>`.
+#[derive(Clone, Debug, Default)]
+pub struct Stack {
+    pub name: String,
+    pub description: String,
+    /// The container served on the project's own address. None = the first one with a web port.
+    pub entry: Option<String>,
+    /// Optional ceilings for the whole project: the containers' own limits may not add up above.
+    pub memory_mb: Option<i64>,
+    pub cpus: Option<f64>,
+    pub created_at: i64,
 }
 
 /// A Docker volume mounted at `path` in a project's container.
@@ -86,6 +105,18 @@ pub struct VolumeMount {
 }
 
 impl Project {
+    /// Its name inside its project (and on the project's network): its alias ("api"), else its
+    /// name without the project's ("boutique-api" → "api"), else its name.
+    pub fn short_name(&self) -> &str {
+        if let Some(a) = self.alias.as_deref().filter(|a| !a.is_empty()) {
+            return a;
+        }
+        self.stack
+            .as_deref()
+            .and_then(|s| self.name.strip_prefix(s).and_then(|r| r.strip_prefix('-')))
+            .filter(|r| !r.is_empty())
+            .unwrap_or(&self.name)
+    }
     /// The Docker volume mounted on /workspace (and /data for game servers).
     pub fn main_volume(&self) -> String {
         self.volume.clone().unwrap_or_else(|| crate::docker::volume_name(&self.name))
@@ -181,6 +212,17 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     let _ = c.execute("ALTER TABLE projects ADD COLUMN command TEXT NOT NULL DEFAULT '[]'", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN entrypoint TEXT NOT NULL DEFAULT '[]'", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN build TEXT", []);
+    // Projects of several containers: the containers stay rows of `projects` (nothing of the
+    // projects of one container changes), the project itself is a row of `stacks`.
+    let _ = c.execute("ALTER TABLE projects ADD COLUMN stack TEXT", []);
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS stacks(
+            name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', entry TEXT,
+            memory_mb INTEGER, cpus REAL, created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS stack_routes(
+            stack TEXT NOT NULL, path TEXT NOT NULL, project TEXT NOT NULL, port INTEGER NOT NULL,
+            strip INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(stack, path))",
+    )?;
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
@@ -250,6 +292,9 @@ pub struct Profile {
     pub can_shell: bool,
     /// Version of the profile picture, 0 = none (see `avatar`).
     pub avatar_ver: i64,
+    /// Project of several containers of each container that is in one (container → project):
+    /// a profile that may see a project sees all its containers.
+    pub stacks: BTreeMap<String, String>,
 }
 
 pub const OWNER: i64 = 1;
@@ -258,8 +303,10 @@ impl Profile {
     pub fn is_owner(&self) -> bool {
         self.id == OWNER
     }
+    /// `project`: a container (a row of `projects`) or a project of several containers.
     pub fn sees(&self, project: &str) -> bool {
-        self.admin || self.all_projects || self.projects.iter().any(|p| p == project)
+        let has = |n: &str| self.projects.iter().any(|p| p == n);
+        self.admin || self.all_projects || has(project) || self.stacks.get(project).is_some_and(|s| has(s))
     }
     pub fn manages(&self, project: &str) -> bool {
         self.sees(project) && (self.admin || self.can_manage)
@@ -297,18 +344,29 @@ fn row_to_profile(r: &rusqlite::Row) -> rusqlite::Result<Profile> {
         can_manage: r.get::<_, i64>(5)? != 0,
         can_shell: r.get::<_, i64>(6)? != 0,
         avatar_ver: r.get(8)?,
+        stacks: BTreeMap::new(),
     })
+}
+
+/// Container → project of several containers, for `Profile::stacks`.
+fn stack_map(c: &Connection) -> BTreeMap<String, String> {
+    let Ok(mut s) = c.prepare("SELECT name, stack FROM projects WHERE stack IS NOT NULL") else { return BTreeMap::new() };
+    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
 }
 
 const PROFILE_COLS: &str = "id, name, admin, all_projects, projects, can_manage, can_shell, created_at, avatar_ver";
 
 pub fn profiles(c: &Connection) -> Vec<Profile> {
     let Ok(mut s) = c.prepare(&format!("SELECT {PROFILE_COLS} FROM profiles ORDER BY id")) else { return Vec::new() };
-    s.query_map([], row_to_profile).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    let stacks = stack_map(c);
+    s.query_map([], row_to_profile)
+        .map(|rows| rows.filter_map(Result::ok).map(|p| Profile { stacks: stacks.clone(), ..p }).collect())
+        .unwrap_or_default()
 }
 
 pub fn profile(c: &Connection, id: i64) -> Option<Profile> {
-    c.query_row(&format!("SELECT {PROFILE_COLS} FROM profiles WHERE id=?1"), [id], row_to_profile).ok()
+    let p = c.query_row(&format!("SELECT {PROFILE_COLS} FROM profiles WHERE id=?1"), [id], row_to_profile).ok()?;
+    Some(Profile { stacks: stack_map(c), ..p })
 }
 
 /// Inserts (id 0) or updates a profile; the owner always keeps every right.
@@ -408,10 +466,11 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         command: serde_json::from_str(&r.get::<_, String>(22)?).unwrap_or_default(),
         entrypoint: serde_json::from_str(&r.get::<_, String>(23)?).unwrap_or_default(),
         build: r.get::<_, Option<String>>(24)?.and_then(|b| serde_json::from_str(&b).ok()),
+        stack: r.get(25)?,
     })
 }
 
-const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build";
+const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack";
 
 pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
     let mut s = c.prepare(&format!("SELECT {COLS} FROM projects ORDER BY name"))?;
@@ -431,8 +490,8 @@ pub fn project_by_token(c: &Connection, token: &str) -> anyhow::Result<Option<Pr
 
 pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)",
         params![
             p.name,
             p.template,
@@ -458,13 +517,16 @@ pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
             p.alias,
             serde_json::to_string(&p.command)?,
             serde_json::to_string(&p.entrypoint)?,
-            p.build.as_ref().map(serde_json::to_string).transpose()?
+            p.build.as_ref().map(serde_json::to_string).transpose()?,
+            p.stack
         ],
     )?;
     Ok(())
 }
 
 pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
+    c.execute("UPDATE stacks SET entry=NULL WHERE entry=?1", [name])?;
+    c.execute("DELETE FROM stack_routes WHERE project=?1", [name])?;
     c.execute("DELETE FROM projects WHERE name=?1", [name])?;
     c.execute("DELETE FROM domains WHERE project=?1", [name])?;
     c.execute("DELETE FROM project_logos WHERE name=?1", [name])?;
@@ -480,6 +542,8 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     tx.execute("UPDATE project_colors SET name=?2 WHERE name=?1", params![old, new])?;
     tx.execute("UPDATE project_logos SET name=?2 WHERE name=?1", params![old, new])?;
     tx.execute("UPDATE metrics SET scope=?2 WHERE scope=?1", params![old, new])?;
+    tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
+    tx.execute("UPDATE stack_routes SET project=?2 WHERE project=?1", params![old, new])?;
     tx.commit()?;
     rename_in_profiles(c, old, Some(new));
     Ok(())
@@ -502,6 +566,124 @@ pub fn retarget_links(c: &Connection, old: &str, new: Option<&str>) -> Vec<Strin
         }
     }
     changed
+}
+
+// ---------- Projects of several containers ----------
+
+fn row_to_stack(r: &rusqlite::Row) -> rusqlite::Result<Stack> {
+    Ok(Stack { name: r.get(0)?, description: r.get(1)?, entry: r.get(2)?, memory_mb: r.get(3)?, cpus: r.get(4)?, created_at: r.get(5)? })
+}
+
+const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at";
+
+pub fn list_stacks(c: &Connection) -> Vec<Stack> {
+    let Ok(mut s) = c.prepare(&format!("SELECT {STACK_COLS} FROM stacks ORDER BY name")) else { return Vec::new() };
+    s.query_map([], row_to_stack).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+pub fn get_stack(c: &Connection, name: &str) -> Option<Stack> {
+    c.query_row(&format!("SELECT {STACK_COLS} FROM stacks WHERE name=?1"), [name], row_to_stack).ok()
+}
+
+pub fn save_stack(c: &Connection, s: &Stack) -> anyhow::Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at],
+    )?;
+    Ok(())
+}
+
+/// Removes the project of several containers; its containers become projects of their own.
+pub fn delete_stack(c: &Connection, name: &str) -> anyhow::Result<()> {
+    c.execute("UPDATE projects SET stack=NULL WHERE stack=?1", [name])?;
+    c.execute("DELETE FROM stack_routes WHERE stack=?1", [name])?;
+    c.execute("DELETE FROM stacks WHERE name=?1", [name])?;
+    c.execute("DELETE FROM project_colors WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
+    c.execute("DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
+    Ok(())
+}
+
+/// Puts a container in a project of several containers (Some) or takes it out (None).
+pub fn set_stack(c: &Connection, project: &str, stack: Option<&str>) -> anyhow::Result<()> {
+    c.execute("UPDATE projects SET stack=?2 WHERE name=?1", params![project, stack])?;
+    Ok(())
+}
+
+/// The containers of a project of several containers, by name.
+pub fn stack_members(c: &Connection, stack: &str) -> Vec<Project> {
+    list_projects(c).unwrap_or_default().into_iter().filter(|p| p.stack.as_deref() == Some(stack)).collect()
+}
+
+/// The container served on the project's address: the one chosen, else the first one with a
+/// web port (a front before an API: "web", "front", "app" first).
+pub fn stack_entry(stack: &Stack, members: &[Project]) -> Option<Project> {
+    if let Some(e) = stack.entry.as_deref().and_then(|e| members.iter().find(|m| m.name == e)) {
+        return Some(e.clone());
+    }
+    let web = |m: &&Project| m.first_http().is_some();
+    members
+        .iter()
+        .filter(web)
+        .find(|m| matches!(m.short_name(), "web" | "front" | "frontend" | "app" | "site"))
+        .or_else(|| members.iter().find(web))
+        .cloned()
+}
+
+/// A path on the project's address served by one of its containers: `<projet>.<domaine>/api`
+/// → `api:8080`. `strip`: the path is taken off before it reaches the container.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub stack: String,
+    pub path: String,
+    pub project: String,
+    pub port: u16,
+    pub strip: bool,
+}
+
+/// The project's paths, longest first (the one that matches first).
+pub fn routes_of(c: &Connection, stack: &str) -> Vec<Route> {
+    let Ok(mut s) = c.prepare("SELECT stack, path, project, port, strip FROM stack_routes WHERE stack=?1 ORDER BY length(path) DESC, path") else { return Vec::new() };
+    s.query_map([stack], |r| Ok(Route { stack: r.get(0)?, path: r.get(1)?, project: r.get(2)?, port: r.get(3)?, strip: r.get::<_, i64>(4)? != 0 }))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+pub fn add_route(c: &Connection, r: &Route) -> anyhow::Result<()> {
+    c.execute(
+        "INSERT INTO stack_routes(stack, path, project, port, strip) VALUES (?1,?2,?3,?4,?5)",
+        params![r.stack, r.path, r.project, r.port, r.strip as i64],
+    )?;
+    Ok(())
+}
+
+pub fn remove_route(c: &Connection, stack: &str, path: &str) -> anyhow::Result<bool> {
+    Ok(c.execute("DELETE FROM stack_routes WHERE stack=?1 AND path=?2", params![stack, path])? > 0)
+}
+
+/// The route a request path goes to, if any: "/api" matches "/api" and "/api/…", not "/apis".
+pub fn route_for<'a>(routes: &'a [Route], path: &str) -> Option<&'a Route> {
+    routes.iter().find(|r| path == r.path || path.strip_prefix(r.path.as_str()).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// The path the container sees: without the route's prefix when it strips it ("/api/x" → "/x").
+pub fn routed_path(r: &Route, path: &str) -> String {
+    if !r.strip {
+        return path.to_string();
+    }
+    let rest = path.strip_prefix(r.path.as_str()).unwrap_or(path);
+    if rest.is_empty() { "/".into() } else { rest.to_string() }
+}
+
+/// What already holds a name that a new project or container wants: a container, or a project
+/// of several containers (they share the addresses `<name>.<domain>`).
+pub fn name_in_use(c: &Connection, name: &str) -> Option<&'static str> {
+    if get_project(c, name).ok().flatten().is_some() {
+        Some("container")
+    } else if get_stack(c, name).is_some() {
+        Some("stack")
+    } else {
+        None
+    }
 }
 
 pub fn set_color(c: &Connection, name: &str, hue: i64) -> anyhow::Result<()> {

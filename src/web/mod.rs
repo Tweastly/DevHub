@@ -15,6 +15,7 @@ pub mod projects;
 pub mod resources;
 pub mod security;
 pub mod setup;
+pub mod stacks;
 pub mod update;
 pub mod volumes;
 pub mod images;

@@ -470,6 +470,7 @@ async fn create_all(st: &AppState, plan: &Plan, actor: &str, made: &mut Vec<Stri
             batch: others,
             env: s.env.clone(),
             build: s.build.clone(),
+            stack: None,
         };
         ops::create(st, np, actor).await.map_err(|e| format!("service {} : {e}", s.service))?;
         made.push(s.project.clone());

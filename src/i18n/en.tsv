@@ -12,6 +12,7 @@
  (et à tes images privées). Facultatif : les dépôts et les images publics marchent sans.	 (and your private images). Optional: public repositories and images work without it.
  (les passkeys exigent un nom de domaine)	 (passkeys need a domain name)
  (nouvelle tentative)	 (new attempt)
+ (par ex. /api)	 (e.g. /api)
  (proxy Cloudflare ? mets-le en « DNS only »)	 (Cloudflare proxy? set it to “DNS only”)
  (retiré)	 (removed)
  (tes dépôts privés) et 	 (your private repositories) and 
@@ -60,12 +61,15 @@
  Mo (docker-compose)	 MB (docker-compose)
  Mo / 	 MB / 
  Mo : choisis au moins 	 MB: choose at least 
+ Mo de RAM pour 	 MB of RAM for 
+ Mo de RAM à eux tous : baisse leurs limites d'abord, ou choisis au moins 	 MB of RAM between them: lower their limits first, or choose at least 
  Mo réservables	 MB reservable
  Mo réservés pour 	 MB reserved for 
  Mo) dépassera la RAM du serveur. Le noyau tuera un conteneur en cas de saturation.	 MB) will exceed the server's RAM. The kernel will kill a container if it runs out.
  Mo, 	 MB, 
  Mo, CPU 	 MB, CPU 
  Mo. 512 Mo suffisent en général.	 MB. 512 MB is usually enough.
+ Mo. Baisse la limite d'un conteneur ou relève le plafond.	 MB. Lower a container's limit or raise the ceiling.
  Mo. Tous les projets réunis peuvent utiliser jusqu'à 	 MB. All projects together can use up to 
  Sans risque tant que les projets ne pointent pas en même temps.	 No risk as long as projects don't peak at the same time.
  Son contenu survit quand le conteneur est recréé.	 Its content survives when the container is recreated.
@@ -77,6 +81,7 @@
  absent : sans lui, les projets n'ont pas d'adresse	 missing: without it, projects have no address
  absent · facultatif, pour les domaines perso	 missing · optional, for custom domains
  ajouté	 added
+ ajouté.	 added.
  arrêté.	 stopped.
  au premier démarrage.	 on first start.
  aujourd'hui	 today
@@ -89,9 +94,11 @@
  ci-dessous, sinon ses variables manqueront	 below, otherwise its variables will be missing
  connexions ?	 connections?
  conteneur	 container
+ conteneurs regroupés.	 containers grouped.
  conteneurs sur 	 containers out of 
  couches	 layers
  couches · 	 layers · 
+ créé : 	 created: 
  cœur	 core
  cœurs	 cores
  cœurs alloués pour 	 cores allocated for 
@@ -107,6 +114,7 @@
  du catalogue ?	 from the catalog?
  du serveur ?	 from the server?
  démarré.	 started.
+ dépassé : 	 exceeded: 
  en cours de création… 	 being created… 
  en ligne sur 	 online out of 
  en moyenne	 on average
@@ -115,10 +123,12 @@
  est actif : chaque nouveau projet est en HTTPS tout de suite, et un nom inconnu affiche la page 404 de DevHub.	 is active: each new project is on HTTPS right away, and an unknown name shows DevHub's 404 page.
  est ajouté à ses variables.	 is added to its variables.
  est conservé).	 is kept).
+ est déjà dans le projet 	 is already in project 
  est déjà gardé.	 is already kept.
  est déjà géré automatiquement (sous-domaine de 	 is already handled automatically (subdomain of 
  est déjà lié à 	 is already linked to 
  est déjà monté	 is already mounted
+ est déjà utilisé dans 	 is already used in 
  est déjà utilisé par le projet 	 is already used by project 
  est en ligne environ 1 min après.	 is online about 1 min later.
  est encore utilisée par un conteneur	 is still used by a container
@@ -133,6 +143,7 @@
  et peut piloter tout le serveur.	 and can control the whole server.
  et ports à part, sans toucher aux projets d'ici. Le code d'installation s'affiche dans les Journaux.	 and separate ports, without touching the projects here. The installation code shows in the Logs.
  existe déjà	 already exists
+ existe déjà (projet de plusieurs conteneurs)	 already exists (project of several containers)
  existe déjà : choisis un autre nom de pile	 already exists: choose another stack name
  gardé sur le réseau privé (base de données)	 kept on the private network (database)
  h sur les 24 dernières heures	 h over the last 24 hours
@@ -144,9 +155,14 @@
  les utilisent	 use them
  libres sur 	 free out of 
  libérés.	 freed.
+ n'a pas de port web	 has no web port
+ n'a pas de port web : il ne peut pas servir l'adresse du projet	 has no web port: it can't serve the project's address
  n'est pas encore active chez Cloudflare : ses serveurs de noms doivent être ceux que Cloudflare indique, chez le registraire du domaine.	 is not active at Cloudflare yet: its name servers must be the ones Cloudflare gives, at the domain's registrar.
  n'est pas exposé par 	 is not exposed by 
+ n'est pas un chemin de 	 is not a path of 
+ n'est pas un conteneur de 	 is not a container of 
  n'est pas un domaine de 	 is not a domain of 
+ n'est pas un port web de 	 is not a web port of 
  ne pointe pas encore vers ce serveur : revérifie le DNS	 doesn't point to this server yet: check the DNS again
  ne se résout pas : ajoute un enregistrement A vers l'IP du serveur	 doesn't resolve: add an A record to the server's IP
  ne se résout pas encore : crée l'enregistrement A vers 	 doesn't resolve yet: create the A record to 
@@ -185,10 +201,13 @@
  sur 	 on 
  survivent quand le conteneur est recréé ; le reste revient à l'état de l'image.	 folders survive when the container is recreated; the rest goes back to the image's state.
  sélectionné	 selected
+ séparé : chaque conteneur est un projet à part.	 split: each container is a project of its own.
  toi-même. Pour revenir à l'adresse IP, sur le serveur :	 yourself. To go back to the IP address, on the server:
  toujours absente de GitHub après 8 min	 still missing from GitHub after 8 min
  tourne depuis 	 running for 
  tourne toujours, tes projets aussi.	 is still running, your projects too.
+ vCPU pour 	 vCPU for 
+ vCPU à eux tous : baisse leurs limites d'abord, ou choisis au moins 	 vCPU between them: lower their limits first, or choose at least 
  vers 	 to 
  vers l'IP du serveur	 to the server's IP
  volume(s) orphelin(s) ?	 orphan volume(s)?
@@ -278,6 +297,7 @@
 , téléchargement en cours	, downloading
 , une par ligne). Les variables de 	, one per line). The variables of 
 . Aucun projet ne l'utilise ; elle sera retéléchargée si un projet en a besoin.	. No project uses it; it will be downloaded again if a project needs it.
+. Baisse la limite d'un conteneur ou relève le plafond.	. Lower a container's limit or raise the ceiling.
 . Chacun a son réseau, ses limites et son propre 	. Each has its own network, limits and its own 
 . Chaque action est notée dans le journal, et tu peux révoquer l'accès à tout moment.	. Every action is recorded in the log, and you can revoke access at any time.
 . DevHub trouve la zone du domaine et crée (ou corrige) les deux enregistrements, en « DNS only ». Le jeton ne sert qu'à ça : il n'est gardé nulle part. 	. DevHub finds the domain's zone and creates (or fixes) both records, as “DNS only”. The token is used only for that: it isn't kept anywhere. 
@@ -470,6 +490,7 @@ Chaque projet reçoit ces limites, sauf si tu en choisis d'autres pour lui. Modi
 Chaque projet reçoit son certificat à sa première visite (quelques secondes d'attente).	Each project gets its certificate on its first visit (a few seconds' wait).
 Chaque push sur 	Each push to 
 Chaque service devient un projet 	Each service becomes a project 
+Chemin retiré.	Path removed.
 Chez Cloudflare, laisse-les en « DNS only » (nuage gris). Ils sont pris en compte en quelques secondes à quelques minutes.	At Cloudflare, leave them “DNS only” (grey cloud). They take effect within seconds to minutes.
 Chez ton fournisseur de domaine, crée ces deux enregistrements :	At your domain provider, create these two records:
 Choisir une image	Choose an image
@@ -525,6 +546,7 @@ Construction de l'image · 	Building the image ·
 Construire	Build
 Conteneur	Container
 Conteneur créé hors de la liste des projets de DevHub	Container created outside DevHub's project list
+Conteneur d'entrée enregistré.	Entry container saved.
 Contenu du fichier	File content
 Continuer	Continue
 Copier	Copy
@@ -930,6 +952,7 @@ Passkey « 	Passkey “
 Passkeys, un sous-domaine par projet, certificat reconnu par tous les navigateurs.	Passkeys, one subdomain per project, a certificate recognized by every browser.
 Photo de profil	Profile picture
 Pic à 	Peak of 
+Plafond du projet enregistré.	Project ceiling saved.
 Plus ancien →	Older →
 Plus d'actions	More actions
 Plus tard	Later
@@ -958,6 +981,7 @@ Privé : connexion à DevHub obligatoire pour toutes ces adresses	Private: signi
 Privé : passkey obligatoire pour toutes ces adresses	Private: passkey required for all these addresses
 Profil 	Profile 
 Projet	Project
+Projet 	Project 
 Projet arrêté	Project stopped
 Projet privé	Private project
 Projet renommé en 	Project renamed to 
@@ -1245,7 +1269,9 @@ changé 	changed
 changé les ressources de	changed the resources of
 chemin de volume invalide : « 	invalid volume path: “
 chemin invalide	invalid path
+chemin invalide : 	invalid path: 
 chemin manquant	missing path
+choisis au moins un conteneur	choose at least one container
 choisis d'abord ton mot de passe, juste en dessous	choose your password first, just below
 choisis un projet	choose a project
 choisis une image	choose an image
@@ -1366,6 +1392,7 @@ le serveur ne répond pas encore (RCON)	the server isn't responding yet (RCON)
 le volume	the volume
 le volume « 	the volume “
 lecture seule	read only
+les conteneurs ont déjà 	the containers already have 
 les derniers déploiements	the latest deployments
 les deux nouveaux mots de passe ne sont pas identiques	the two new passwords don't match
 les volumes	the volumes
@@ -1418,6 +1445,9 @@ pas téléchargée	not downloaded
 pas un volume DevHub	not a DevHub volume
 passage sur le domaine impossible : 	can't move to the domain: 
 passkey supprimé	passkey removed
+plafond de CPU invalide : 0.1 au moins	invalid CPU ceiling: at least 0.1
+plafond de RAM invalide : 64 Mo au moins	invalid RAM ceiling: at least 64 MB
+plafond du projet 	ceiling of project 
 port déjà pris par « 	port already taken by “
 port hors de la plage des projets : 	port outside the projects' range: 
 port invalide : 	invalid port: 
