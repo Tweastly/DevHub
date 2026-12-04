@@ -1685,6 +1685,51 @@ body.setup-page { min-height: 100vh; display: grid; place-items: center; padding
 .crow .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .crow .v { font: 11.5px var(--mono); color: var(--text-2); text-align: right; white-space: nowrap; }
 .crow.more { display: block; padding: 6px 10px; font-size: 12px; color: var(--text-2); }
+/* Past three containers, the list scrolls: three rows and a half show, the cut says there is more. */
+.cstack.scroll { max-height: 128px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+/* Icon of a container: a button that opens the icons to choose from (« manage »). */
+.cicon > summary.cic { cursor: pointer; transition: border-color .12s, color .12s; }
+.cicon > summary.cic:hover, .cicon[open] > summary.cic { border-color: var(--faint); color: var(--text); }
+.pmenu.icon-menu { left: 0; right: auto; width: 268px; }
+.icon-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 4px 4px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.icon-grid button { height: 36px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-body); cursor: pointer; }
+.icon-grid button:hover { background: var(--hover); color: var(--text); }
+.icon-grid button.on { border-color: var(--sel-border); background: var(--accent-soft); color: var(--accent-ink); }
+.icon-grid button svg { width: 16px; height: 16px; }
+.icon-menu .pmi:disabled { opacity: .5; cursor: default; background: transparent; }
+
+/* Dashboard KPIs: the same blocks in each card (title, value, a visual of the same height,
+   one line under it), so the four cards line up without empty space. */
+.kpis .kpi { display: flex; flex-direction: column; }
+.kpi-viz { height: 74px; margin-top: 12px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; }
+.kpi-viz .spark-w { margin-top: 0; }
+.kpi .kpi-viz .bar { margin-top: 0; }
+.kpis .kpi .foot { margin-top: 12px; }
+.ctiles { display: flex; gap: 2px; height: 8px; }
+.ctiles i, .ctiles i.dot { flex: 1; min-width: 3px; width: auto; height: 100%; border: 0; border-radius: 2px; }
+.ctiles i.none { background: var(--track); }
+.ctiles i.dot.paused, .ctiles i.dot.unknown { background: var(--faint); }
+.kleg { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
+.kleg li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.kleg .kl { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kleg .kl svg { width: 12px; height: 12px; flex: none; color: var(--faint); }
+.kleg .kl .dot { width: 8px; height: 8px; border: 0; border-radius: 2px; }
+.kleg b { font: 500 11.5px var(--mono); color: var(--text); white-space: nowrap; }
+.kleg b.bad { color: var(--st-off); }
+.kleg .ksw { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--meter); }
+.kleg .ksw.img { background: var(--accent); }
+.kleg .ksw.free { background: var(--track); box-shadow: inset 0 0 0 1px var(--border-2); }
+.bar.dsegs { display: flex; }
+.bar.dsegs > i { flex: none; border-radius: 0; }
+.bar.dsegs > i.img { min-width: 3px; background: var(--accent); }
+.ogrid { gap: 16px; }
+@media (max-width: 900px) {
+  .kpis .kpi { padding: 16px 14px; }
+  .kpis .kpi-h { white-space: nowrap; }
+  .kpis .kpi-v { font-size: 24px; }
+  .kpis .kpi-v small { font-size: 12px; }
+  .kpis .kpi .foot { font-size: 12px; }
+}
 .agg { display: inline-flex; align-items: center; gap: 6px; font: 12.5px var(--mono); color: var(--text-body); white-space: nowrap; flex: none; }
 .segbar { display: flex; gap: 3px; }
 .segbar i { width: 14px; height: 6px; border-radius: 3px; background: var(--ok); }
