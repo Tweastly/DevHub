@@ -1,88 +1,149 @@
-# DevHub
+<div align="center">
 
-Panel auto-hébergé (Rust) pour faire tourner tes projets sur un VPS : un conteneur Docker isolé par projet, un sous-domaine HTTPS automatique, une connexion uniquement par passkey, et un accès MCP pour que **Claude travaille directement dans les conteneurs**.
+# 🔺 DevHub
 
+**Ton propre hébergeur de projets, sur ton VPS, en une commande.**
+
+Un conteneur Docker isolé par projet, une adresse HTTPS automatique,<br>
+un panel clair pour tout piloter, et un accès MCP pour que **Claude travaille directement dans tes conteneurs**.
+
+[![image](https://github.com/Tweastly/DevHub/actions/workflows/image.yml/badge.svg)](https://github.com/Tweastly/DevHub/actions/workflows/image.yml)
+![Rust](https://img.shields.io/badge/Rust-axum-b7410e?logo=rust&logoColor=white)
+![Docker](https://img.shields.io/badge/100%25-Docker-2496ed?logo=docker&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-Claude%20%26%20co-d97757)
+![Langues](https://img.shields.io/badge/langues-FR%20%C2%B7%20EN-555)
+
+[Installation](#-installation) · [Fonctionnalités](#-fonctionnalités) · [Comment ça marche](#-comment-ça-marche) · [Configuration](#%EF%B8%8F-configuration) · [Sécurité](#-sécurité-et-secrets)
+
+<br>
+
+<img src="docs/images/vue-ensemble.png" alt="Vue d'ensemble de DevHub : projets en ligne, CPU, mémoire et disque du serveur, cartes des projets" width="100%">
+
+</div>
+
+---
+
+## ✨ En bref
+
+```bash
+docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/tweastly/devhub
 ```
-Navigateur ──passkey──▶ [ conteneur devhub : Caddy (HTTPS) ──▶ DevHub (Rust, axum) ] ──socket──▶ Docker
-Claude ──https://dev.example.com/mcp (OAuth)─┘                                                    ├─ devhub-projet-a (+ volume)
-                                                                                                  └─ devhub-projet-b (+ volume)
+
+C'est tout. Cette commande installe DevHub sur ton serveur, puis le reste se fait **dans le navigateur**.
+
+|  |  |
+|---|---|
+| 🐳 **Tout dans Docker** | Un seul conteneur pour DevHub, un conteneur par projet. Rien n'est installé ni écrit sur le serveur en dehors de Docker. |
+| 🔒 **Isolé et privé par défaut** | Chaque projet a son réseau, ses limites de RAM et de CPU, et ne s'ouvre qu'aux personnes connectées tant que tu ne le rends pas public. |
+| 🌐 **HTTPS sans y penser** | `projet.dev.example.com` pour chaque projet, avec un certificat automatique. Sans nom de domaine, un port par projet sur l'IP du serveur. |
+| 🧩 **Projets de plusieurs conteneurs** | Front, API, base et cache dans un même projet, ou un `docker-compose.yml` importé en un clic. |
+| 🤖 **Fait pour l'IA** | Claude (ou un autre assistant) se connecte par MCP avec OAuth et agit avec tes droits : créer, configurer, lire les journaux, lancer des commandes. |
+| 📱 **Partout** | Interface sombre ou claire, en français ou en anglais, pensée pour le bureau comme pour le téléphone. |
+
+---
+
+## 🖼️ Aperçu
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/projets.png" alt="Liste des projets en cartes"><br><sub><b>Projets</b> : état, CPU et RAM en direct, accès, ports, filtres et sélection multiple.</sub></td>
+<td width="50%"><img src="docs/images/projet-plusieurs-conteneurs.png" alt="Projet de plusieurs conteneurs"><br><sub><b>Un projet, plusieurs conteneurs</b> : chacun joint les autres par son nom (<code>web</code>, <code>api</code>, <code>db</code>…).</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/fichiers.png" alt="Explorateur et éditeur de fichiers"><br><sub><b>Fichiers</b> : explorateur et éditeur dans le conteneur, envoi par glisser-déposer.</sub></td>
+<td><img src="docs/images/terminal.png" alt="Console et shell interactif"><br><sub><b>Terminal</b> : la console de l'app et un vrai shell interactif dans le navigateur.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/reseau.png" alt="Page Réseau, onglet Vue d'ensemble, et schéma Qui parle à qui"><br><sub><b>Réseau</b> : un résumé et le schéma « Qui parle à qui », puis un onglet par usage (depuis Internet, entre projets, configurations).</sub></td>
+<td><img src="docs/images/nouveau-projet.png" alt="Création d'un projet"><br><sub><b>Nouveau projet</b> : un modèle (Node, Rust, Python, Go, bases de données, Minecraft…) ou n'importe quelle image.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/projet-apercu.png" alt="Aperçu d'un projet"><br><sub><b>Page d'un projet</b> : CPU sur 24 h, mémoire, disponibilité, console, adresses et activité.</sub></td>
+<td><img src="docs/images/assistants-ia.png" alt="Connexion des assistants IA par MCP"><br><sub><b>Assistants IA</b> : une URL MCP à coller dans Claude, un interrupteur pour tout couper.</sub></td>
+</tr>
+</table>
+
+<div align="center">
+<img src="docs/images/mobile.png" alt="DevHub sur téléphone : vue d'ensemble, projet de plusieurs conteneurs et page d'un projet" width="88%">
+<br><sub>Sur téléphone : une barre en bas, les mêmes pages, les mêmes actions.</sub>
+</div>
+
+---
+
+## 🚀 Installation
+
+### 1. Une commande sur le serveur
+
+Sur un VPS avec Docker (root ou sudo), sans aucune question :
+
+```bash
+docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/tweastly/devhub
 ```
 
-DevHub tient **entièrement dans Docker** : un seul conteneur, `devhub` (le panel et son Caddy pour le HTTPS, que DevHub lance lui-même), sa base dans le volume `devhub-data`, ses certificats dans `devhub-caddy`, ses réglages dans le conteneur. Rien n'est écrit sur le serveur en dehors de Docker. Chaque projet a son propre conteneur.
+Pas encore de Docker ? Ce script l'installe d'abord, puis lance la même chose :
 
-Dans ce README, `dev.example.com` est le domaine du panel et `example.com` son domaine parent : remplace-les par les tiens.
+```bash
+curl -fsSL https://raw.githubusercontent.com/Tweastly/DevHub/main/install.sh | sh
+```
 
-## Fonctionnalités
+L'image de DevHub s'installe elle-même : elle crée les volumes `devhub-data` et `devhub-caddy` et le conteneur `devhub`, démarre DevHub sur l'**adresse IP du serveur**, puis affiche l'adresse du guide et un **code d'installation**. Aucun fichier n'est écrit sur le serveur. Relancée plus tard, la même commande met DevHub à jour en gardant ses données et ses réglages.
 
-### Projets
-- **Création** à partir d'un modèle (Page web, Node, Rust, Python, Go, Debian, Minecraft Java, Minecraft Bedrock) ou de n'importe quelle image Docker, avec un dépôt Git optionnel cloné dans `/workspace`.
-- **Deux modes de lancement** pour une image perso : *Service* (la commande de l'image tourne, la console écrit sur son entrée standard) ou *Environnement de dev* (le conteneur reste allumé et lance `/workspace/start.sh` s'il existe, logs dans `/tmp/start.log`).
-- **Confirmations** : un dialogue DevHub (neutre, attention, danger) remplace ceux du navigateur ; les suppressions de données irréversibles demandent de taper le nom.
-- **Actions sans rechargement** : chaque bouton s'exécute en arrière-plan, la page se met à jour sur place et le résultat s'affiche en notification.
-- **Liste des projets** en cartes ou en liste : état, CPU et RAM en direct, badges (accès, ports, domaines, durée), filtres et tri. **Sélection multiple** pour démarrer, arrêter, redémarrer, recréer ou supprimer plusieurs projets d'un coup.
-- **Tous les conteneurs du serveur** dans cette liste (administrateurs) : ceux créés hors de DevHub (compose, `docker run`, autres outils) apparaissent sous les projets, avec leur état, CPU et RAM en direct, leur origine et leurs ports, une page avec leurs informations et leurs journaux, et Démarrer / Arrêter / Redémarrer. Le conteneur de DevHub lui-même y figure, sans ces boutons.
-- **Page projet** : même en-tête sur tous les onglets (état, accès, « Ouvrir le site », Redémarrer / Recréer / Arrêter) et six onglets :
-  - **Aperçu** : CPU (historique 24 h), mémoire, adresses, console de l'app, activité récente.
-  - **Réseau** : l'adresse d'abord (URL du site avec Privé / Public, ou adresse + port à taper dans le jeu), le tableau des ports avec leur état (« Répond » / « Rien n'écoute »), l'ajout d'un port (Site web / TCP / UDP), les sous-domaines personnalisés et l'état de leur certificat HTTPS.
-  - **Fichiers** : explorateur de `/workspace` (ou `/data`) avec éditeur (Ctrl+S), envoi (200 Mo max), création, renommage, suppression, téléchargement.
-  - **Terminal** : la console de l'app (commandes RCON pour Minecraft Java, entrée standard pour PocketMine et les services, bash dans `/workspace` sinon) et un shell interactif xterm.js.
-  - **Journaux** : logs du conteneur en direct, téléchargeables.
-  - **Paramètres** : ressources (RAM / CPU, à chaud), mode de lancement, variables d'environnement, volumes, suppression.
-- **Volumes en plus** de `/workspace`, à la création ou dans Paramètres : un nouveau volume pour un dossier de l'image (ex. `/var/lib/postgresql/data`), ou un volume existant, comme les données d'un projet supprimé. Les images du catalogue peuvent proposer leurs dossiers par défaut.
-- **Serveurs Minecraft** : Java (`itzg/minecraft-server`, Paper, port `25565/tcp`) et Bedrock (`ghcr.io/pmmp/pocketmine-mp`, port `19132/udp`). Joueurs en ligne, console, monde et plugins dans l'onglet Fichiers. La mémoire Java suit la limite RAM du projet. Ouvre le port dans le pare-feu (`ufw allow 19132/udp`).
+### 2. Le guide dans le navigateur
 
-- **Bases de données** : modèles PostgreSQL 17, Redis 7 et MariaDB 11, avec leurs données dans le volume du projet, un mot de passe généré et aucun port ouvert. L'Aperçu montre comment s'y connecter (hôte, port, utilisateur, mot de passe, URL).
-- **Import d'un docker-compose.yml** (Nouveau projet → « Importer ») : chaque service devient un projet `<pile>-<service>`, lié aux autres et joignable par son nom de service (`db:5432`). Sont repris `image`, `ports`, `environment`, `command` et les volumes nommés ; une image à construire (`build`) ou un dossier du serveur sont signalés dans l'aperçu, avant toute création. Les ports d'une base de données restent privés.
-- **Projets liés** : un projet en rejoint d'autres par leur nom sur un réseau privé (`ma-base:5432`), à la création (« Lier à ») ou dans son onglet Réseau, sans redémarrage. Pour une base, `DATABASE_URL` ou `REDIS_URL` est ajouté à ses variables. Les autres projets restent isolés ; renommer ou supprimer une base met les liaisons à jour.
+Ouvre `https://<IP du serveur>/setup` (le navigateur peut avertir du certificat la première fois : continue) et tape le code.
 
-### Réseau
-- **Sous-domaines automatiques** : `projet.dev.example.com` pointe vers le premier port web, `projet-5173.dev.example.com` vers un port précis. Les WebSockets passent (HMR de Vite/Next).
-- **Privé par défaut** : un projet ne s'ouvre qu'aux profils connectés qui y ont accès. Un clic le rend public. Le cookie DevHub n'est jamais transmis aux projets.
-- **Sous-domaines personnalisés** : `<nom>.example.com` (tape juste `app`), avec HTTPS automatique. Les projets privés restent protégés grâce à un passage de session à usage unique.
-- **Ports TCP / UDP publics** (jeux) : publiés directement sur l'IP du serveur, sans HTTPS ni passkey. Les ports web restent sur `127.0.0.1`, joignables seulement par les sous-domaines.
-- **Page 404** pour un sous-domaine inconnu, si le certificat wildcard est activé (voir Configuration).
+<img src="docs/images/installation.png" alt="Guide d'installation : choix d'un nom de domaine" width="100%">
 
-### Serveur
-- **Vue d'ensemble** : projets en ligne, CPU du serveur (colonnes 24 h / 7 j / 30 j avec l'heure et la valeur au survol), RAM réservée, activité récente.
-- **Images** : le catalogue « Mes images » (image, nom, ports, volumes et mode par défaut), proposé en tuiles à la création d'un projet, et les images Docker du serveur avec les projets qui les utilisent, leur taille, leur suppression et un nettoyage.
-- **Volumes** : les données de chaque projet (`/workspace`, `/data` pour les jeux) et les volumes ajoutés, avec leur taille et où ils sont montés. Un volume orphelin (monté par aucun projet) s'attache à un projet ou se supprime.
-- **Ressources** : limites RAM / CPU du conteneur DevHub lui-même et limites par défaut des projets, appliquées à chaud.
-- **Isolation** : chaque projet a son réseau, ses limites RAM / CPU / PIDs, `no-new-privileges` et des capabilities retirées. Il n'a **aucun** accès au socket Docker.
-- **Journal** : chaque action (y compris celles de Claude), filtres par acteur, projet et période, export CSV.
-- **Français / English** : le panel, le guide d'installation et la page de connexion passent en anglais d'un clic (menu du profil, ou le lien en bas de la connexion et en haut du guide). Le choix est gardé dans le navigateur ; les pages des projets ne sont jamais touchées.
+Le guide fait tout le reste, étape par étape :
 
-### Accès
-- **Passkeys** (WebAuthn), sans mot de passe, plusieurs appareils par profil.
-- **Mon profil** : tes passkeys, ta photo et ton **compte GitHub**. Une fois connecté (« Se connecter avec GitHub » ou un jeton collé), DevHub télécharge les images ghcr.io privées, clone les dépôts privés, lit son propre dépôt pour les mises à jour et propose tes dépôts dans « Nouveau projet ».
-- **Claude (MCP)** : une URL fixe, `https://dev.example.com/mcp`, à ajouter dans Claude (Réglages → Connecteurs → Ajouter un connecteur personnalisé). On se connecte avec son passkey et on clique sur « Autoriser » (OAuth 2.1 + PKCE). Claude agit avec les droits du profil qui l'a autorisé. Un interrupteur coupe l'accès sans changer l'URL, et chaque connexion se révoque.
-- **MCP par projet** : une URL secrète par projet, limitée à ce seul conteneur (`run_command`, `read_file`, `write_file`, `edit_file`, `list_dir`, `project_info`), régénérable.
+- **Nom de domaine** : il affiche les deux enregistrements DNS à créer (`dev.example.com` et `*.dev.example.com` vers l'IP du serveur), ou les crée lui-même chez Cloudflare avec un jeton « Zone › DNS › Modifier » collé une fois et jamais gardé. Il les vérifie, puis fait redémarrer DevHub sur le domaine. Sans domaine, DevHub reste sur l'IP ([voir plus bas](#sans-nom-de-domaine)).
+- **Ton compte** : un passkey avec un domaine, un mot de passe sans.
+- Puis le HTTPS, les ressources, GitHub, les mises à jour, les assistants IA et ton premier projet.
 
-### Mises à jour
-- **Page Mise à jour** : une seule carte selon l'état (à jour, nouveautés à installer, installation en 4 étapes en direct, échec avec la raison et « Réessayer »), le déploiement automatique, la source et l'historique des déploiements (durée, résultat).
-- **Progression en continu et temps restant** : pendant l'installation, la barre suit les octets réellement téléchargés, puis la durée habituelle du redémarrage (DevHub retient la durée de chaque phase des dernières mises à jour). Elle avance aussi pendant les quelques secondes où DevHub redémarre, sans jamais reculer, et affiche « Fin dans environ 30 s ».
-- DevHub vérifie GitHub toutes les 30 min et propose « Mettre à jour » : il télécharge l'image que GitHub a construite pour le nouveau commit, puis un conteneur temporaire de cette image remplace le conteneur `devhub` (mêmes volumes, mêmes réglages ; l'ancien est remis en route si le nouveau ne démarre pas). Le panel et les sites des projets sont coupés quelques secondes ; les projets eux-mêmes continuent de tourner.
-- La page de mise à jour suit le redémarrage et reprend toute seule dès que le panel répond.
-- **Déploiement automatique** (option) : chaque commit poussé est déployé environ 20 s après.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Toi
+    participant VPS as Docker du serveur
+    participant I as Installateur (temporaire)
+    participant D as Conteneur devhub
+    Toi->>VPS: docker run … ghcr.io/tweastly/devhub
+    VPS->>I: démarre l'image avec le socket Docker
+    I->>VPS: volumes devhub-data et devhub-caddy
+    I->>D: crée et démarre le conteneur devhub (IP du serveur)
+    I-->>Toi: adresse de /setup et code d'installation
+    Toi->>D: https://IP/setup + code
+    D-->>Toi: domaine ? DNS vérifié (ou créé chez Cloudflare)
+    D->>D: redémarre sur dev.example.com
+    Toi->>D: crée ton compte (passkey ou mot de passe)
+```
 
-## Déploiement sur le VPS
+Le code ne sert qu'une fois et survit au passage sur le domaine (après 20 essais faux, un nouveau s'affiche dans `docker logs devhub`). Une fois l'installation finie, le guide ne revient plus : chaque réglage a sa page (**Adresse et domaine**, Ressources, Mise à jour, Assistants IA, Mon profil).
 
-1. **Sur le VPS**, une seule commande (root ou sudo), qui ne pose aucune question :
-   ```bash
-   docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/tweastly/devhub
-   ```
-   C'est l'image de DevHub elle-même : lancée ainsi, sans autre réglage, elle s'installe. Elle n'utilise que le Docker du serveur : elle télécharge l'image de DevHub, crée les volumes `devhub-data` et `devhub-caddy` et le conteneur `devhub`, démarre DevHub sur l'**adresse IP du serveur** et affiche l'adresse du guide et le **code d'installation**. Aucun fichier n'est écrit sur le serveur. Relancé, il met DevHub à jour en gardant ses données et ses réglages.
-   Sans Docker sur le serveur, le même script l'installe d'abord : `curl -fsSL https://raw.githubusercontent.com/Tweastly/DevHub/main/install.sh | sh`.
-2. **Dans ton navigateur**, ouvre `https://<IP du serveur>/setup` (le navigateur peut avertir du certificat la première fois : continue) et tape le code. L'**assistant d'installation** fait tout le reste :
-   - **Nom de domaine** : si tu en as un, il affiche les deux enregistrements DNS à créer (`dev.example.com` et `*.dev.example.com` vers l'IP du serveur) — ou les crée lui-même chez Cloudflare avec un jeton « Zone › DNS › Modifier » collé une fois et jamais gardé —, les vérifie, puis fait redémarrer DevHub sur le domaine et t'y emmène avec ton code. Sinon, DevHub reste sur l'adresse IP (voir plus bas).
-   - **Ton compte** : un passkey avec un domaine, un mot de passe sans.
-   - Puis le HTTPS, les ressources, GitHub, les mises à jour, les assistants IA et ton premier projet.
+### 3. Le pare-feu
 
-   Le code ne sert qu'une fois, et il survit au redémarrage sur le domaine (après 20 essais faux, un nouveau s'affiche dans `docker logs devhub`). Une fois l'installation finie, le guide ne revient plus : chaque réglage se change sur sa page : **Adresse et domaine** (passer d'une IP à un domaine et inversement), Ressources, Mise à jour, Assistants IA, Mon profil (GitHub, connexion).
-3. **Pare-feu** : 80 et 443 doivent être ouverts (plus 20000-20099 sans domaine, et les ports des jeux si tu en héberges). DevHub ne touche pas au pare-feu du serveur.
+Ouvre **80** et **443** (plus **20000-20099** sans domaine, et les ports de tes jeux si tu en héberges). DevHub ne touche jamais au pare-feu du serveur.
 
-Les options s'ajoutent à la fin de la commande, à l'installation comme plus tard pour changer un réglage : `--domain dev.example.com` démarre directement sur le domaine, `--ip` revient à l'adresse IP, `--cloudflare-token` active le certificat joker, `--env CLÉ=VALEUR` règle n'importe quelle variable de la table plus bas (`--help` les liste). Exemple : `docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/tweastly/devhub --domain dev.example.com`.
+<details>
+<summary><b>Options de l'installateur</b></summary>
 
-<details><summary>Sans installateur : une seule commande qui crée directement DevHub</summary>
+Elles s'ajoutent à la fin de la commande, à l'installation comme plus tard pour changer un réglage :
+
+| Option | Effet |
+|---|---|
+| `--domain dev.example.com` | démarre directement sur le domaine |
+| `--ip` | revient à l'adresse IP |
+| `--cloudflare-token …` | active le certificat joker |
+| `--env CLÉ=VALEUR` | règle n'importe quelle variable de la [configuration](#%EF%B8%8F-configuration) |
+| `--help` | liste tout |
+
+```bash
+docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/tweastly/devhub --domain dev.example.com
+```
+</details>
+
+<details>
+<summary><b>Sans installateur : une seule commande qui crée directement DevHub</b></summary>
 
 La commande courte lance un installateur temporaire qui crée le conteneur `devhub` puis disparaît (`--rm`). Celle-ci crée directement le conteneur `devhub`, avec tout ce qu'il lui faut :
 
@@ -93,42 +154,208 @@ docker run -d --name devhub --restart unless-stopped --network host --init \
   ghcr.io/tweastly/devhub
 ```
 
-Nommée `devhub`, l'image se reconnaît comme le panel : réseau du serveur, Caddy, DevHub joignable seulement par Caddy, et l'adresse IP publique du serveur trouvée toute seule (sinon `-e DEVHUB_PUBLIC_IP=…`, ou `-e DEVHUB_DOMAIN=dev.example.com` pour un domaine). Le code d'installation : `docker logs devhub | grep CODE`. Les mises à jour se font ensuite depuis le panel, comme avec la commande courte.
+Nommée `devhub`, l'image se reconnaît comme le panel : réseau du serveur, Caddy, DevHub joignable seulement par Caddy, et l'adresse IP publique du serveur trouvée toute seule (sinon `-e DEVHUB_PUBLIC_IP=…`, ou `-e DEVHUB_DOMAIN=dev.example.com` pour un domaine). Le code d'installation : `docker logs devhub | grep CODE`. Les mises à jour se font ensuite depuis le panel.
 </details>
 
-**Installé avant, avec docker compose dans `/opt/devhub` ?** La mise à jour suivante fait passer DevHub dans les volumes Docker tout seul (sa base et ses certificats sont copiés, ses réglages repris du conteneur), ou la page Mise à jour propose « Passer dans Docker ». Relancer l'installateur fait de même. Le dossier reste en place : supprime-le une fois que tout va bien.
+<details>
+<summary><b>Installé avant, avec docker compose dans <code>/opt/devhub</code> ?</b></summary>
 
-**Sauvegarde** de la base : `docker run --rm -v devhub-data:/d -v "$PWD":/b debian tar czf /b/devhub-data.tgz -C /d .`
+La mise à jour suivante fait passer DevHub dans les volumes Docker tout seul (sa base et ses certificats sont copiés, ses réglages repris du conteneur), ou la page Mise à jour propose « Passer dans Docker ». Relancer l'installateur fait de même. Le dossier reste en place : supprime-le une fois que tout va bien.
+</details>
 
-L'image de DevHub (`ghcr.io/tweastly/devhub:latest`, Caddy et l'installateur compris, une étiquette par commit) est construite par GitHub à chaque push ; `:install` en est un alias qui démarre directement sur l'installateur (anciennes commandes). Le paquet doit être public pour qu'un serveur les télécharge sans compte (GitHub › Packages › devhub › Package settings › Change visibility).
+**Sauvegarde** de la base :
+
+```bash
+docker run --rm -v devhub-data:/d -v "$PWD":/b debian tar czf /b/devhub-data.tgz -C /d .
+```
 
 ### Sans nom de domaine
 
-C'est le choix « Non » de la première étape du guide, et le mode de départ de toute installation :
+C'est le mode de départ de toute installation, et le choix « Non » du guide :
 
 | | Avec un domaine | Sans domaine |
 |---|---|---|
-| Adresse du panel | `https://dev.example.com` | `https://203.0.113.7` |
-| Connexion | passkey | mot de passe (12 caractères min.) |
-| Projets web | `https://projet.dev.example.com` | `https://203.0.113.7:20000`, `:20001`… (un port par projet) |
-| Certificat | Let's Encrypt par projet, ou joker | Let's Encrypt pour l'IP (6 jours, renouvelé seul), sinon celui de Caddy avec un avertissement du navigateur |
+| Adresse du panel | `https://dev.example.com` | `https://localhost` |
+| Connexion | passkey (ou mot de passe) | mot de passe (12 caractères min.) |
+| Projets web | `https://projet.dev.example.com` | `https://localhost:20000`, `:20001`… |
+| Certificat | Let's Encrypt par projet, ou joker | Let's Encrypt pour l'IP (6 jours, renouvelé seul), sinon celui de Caddy avec un avertissement |
 | Ports à ouvrir | 80, 443 | 80, 443 et 20000-20099 |
 
-- Sans domaine, les passkeys sont impossibles (WebAuthn refuse une adresse IP), d'où le mot de passe, limité à 5 essais faux par adresse et par quart d'heure. Les projets privés restent protégés : il faut être connecté à DevHub pour les ouvrir. Un projet peut quand même avoir son propre nom de domaine (onglet Réseau : un enregistrement A vers l'IP, HTTPS à la première visite). DevHub le reconnaît à l'IP dans `DEVHUB_DOMAIN` et lance Caddy avec `caddy/Caddyfile.ip`.
-- **Passer plus tard à un domaine** (une fois le compte créé) : **Adresse et domaine › Passer à un nom de domaine**, dans le navigateur. Les mêmes enregistrements DNS à créer (ou à faire créer par Cloudflare), leur vérification, puis DevHub redémarre sur le domaine en gardant les projets, et la page t'y emmène créer ton passkey. Sur le serveur, l'installateur avec `--domain dev.example.com` fait de même, et `--ip` le chemin inverse.
+- Les passkeys sont impossibles sur une IP (WebAuthn la refuse), d'où le mot de passe, limité à 5 essais faux par adresse et par quart d'heure. Les projets privés restent protégés : il faut être connecté à DevHub pour les ouvrir.
+- Un projet peut quand même avoir son propre nom de domaine (onglet Réseau : un enregistrement A vers l'IP, HTTPS à la première visite).
+- **Passer plus tard à un domaine** : page **Adresse et domaine**, dans le navigateur. Mêmes étapes que le guide, les projets sont gardés, et la page t'emmène créer ton passkey. Le chemin inverse (domaine → IP) est sur la même page.
 
-### Certificat wildcard (recommandé)
-Par défaut, chaque projet reçoit son certificat à la première visite, et un nom inconnu provoque une erreur TLS dans le navigateur. Avec un certificat `*.dev.example.com`, tout sous-domaine a un HTTPS valide : les noms inconnus affichent la page 404 de DevHub et les nouveaux projets n'attendent plus.
+### Certificat joker (recommandé)
+
+Par défaut, chaque projet reçoit son certificat à sa première visite, et un nom inconnu provoque une erreur TLS. Avec un certificat `*.dev.example.com`, tout sous-domaine a un HTTPS valide : les noms inconnus affichent la page 404 de DevHub et les nouveaux projets n'attendent plus.
+
 1. Cloudflare → Mon profil → Jetons d'API → Créer un jeton : **Zone → DNS → Modifier**, zone `example.com`.
-2. Colle-le dans l'assistant d'installation (étape « Adresse et HTTPS › Passer au certificat joker »), ou relance l'installateur avec `--cloudflare-token …`. DevHub redémarre avec son Caddy en quelques secondes. L'état est visible par MCP (`server_resources` → `https`, sans jamais montrer le jeton).
+2. Colle-le dans le guide (étape « Adresse et HTTPS › Passer au certificat joker »), ou relance l'installateur avec `--cloudflare-token …`. DevHub redémarre avec son Caddy en quelques secondes.
 
-## Configuration
+---
+
+## 🧰 Fonctionnalités
+
+### Projets
+
+- **Création** à partir d'un modèle (Page web, Node.js, Rust, Python, Go, Debian, Minecraft Java et Bedrock, PostgreSQL, Redis, MariaDB), de n'importe quelle image Docker ou d'une image de ton catalogue, avec un dépôt Git optionnel cloné dans `/workspace`.
+- **Noms libres** : « Boutique en ligne » s'affiche tel quel, DevHub en fait l'identifiant `boutique-en-ligne` (adresse, conteneur, MCP).
+- **Deux modes** pour une image perso : *Service* (la commande de l'image tourne, la console écrit sur son entrée standard) ou *Environnement de dev* (le conteneur reste allumé et lance `/workspace/start.sh` s'il existe).
+- **Page d'un projet** avec sept onglets : **Aperçu** (CPU sur 24 h, mémoire, disponibilité, console, activité), **Réseau**, **Fichiers** (explorateur et éditeur, Ctrl+S, envoi de 200 Mo), **Volumes**, **Terminal** (console et shell xterm.js), **Journaux** (en direct, téléchargeables) et **Paramètres** (RAM et CPU à chaud, variables, nom, icône, suppression).
+- **Images sans shell** (distroless, scratch) : fichiers lus et écrits par l'API d'archive de Docker, sans rien installer dans l'image.
+- **Sélection multiple** pour démarrer, arrêter, redémarrer, recréer ou supprimer plusieurs projets d'un coup. **Épingler** un projet le met dans le menu.
+- **Actions sans rechargement** : chaque bouton s'exécute en arrière-plan, la page se met à jour sur place, et les suppressions de données demandent de taper le nom.
+
+### Projets de plusieurs conteneurs
+
+<img src="docs/images/projet-reseau.png" alt="Onglet Réseau d'un projet de plusieurs conteneurs" width="100%">
+
+- Un projet regroupe un front, une API, une base, un cache… Chaque conteneur joint les autres par son nom court (`db:5432`) sur le réseau privé du projet.
+- Le conteneur d'entrée sert l'adresse du projet ; un **chemin** (`/api`) peut mener à un autre conteneur.
+- **Ajouter un conteneur** : modèle, image Docker ou dépôt Git. Si le plafond RAM/CPU du projet est atteint, DevHub propose de le relever juste assez.
+- **Import d'un `docker-compose.yml`** : un projet, un conteneur par service, `image`, `ports`, `environment`, `command`, `entrypoint`, `env_file` et volumes nommés repris. Un `build:` se construit depuis un dépôt Git. Tout ou rien : en cas d'échec, rien ne reste.
+
+### Bases de données et liaisons
+
+- Modèles **PostgreSQL 17**, **Redis 7** et **MariaDB 11** : données dans un volume, mot de passe généré, aucun port ouvert. L'Aperçu montre comment s'y connecter.
+- **Lier** un projet à un autre le fait rejoindre son réseau, sans redémarrage. Pour une base, `DATABASE_URL` ou `REDIS_URL` est ajouté aux variables, et reste à jour si la base est renommée.
+- **Réseaux partagés** et **configurations réseau** nommées (accès, ports, réseaux, liaisons) qui s'appliquent à un projet en une fois.
+
+### Réseau et adresses
+
+- **Sous-domaines automatiques** : `projet.dev.example.com` vers le premier port web, `projet-5173.dev.example.com` vers un port précis. Les WebSockets passent (HMR de Vite ou Next).
+- **Privé par défaut** : un projet ne s'ouvre qu'aux profils connectés qui y ont accès ; un clic le rend public. Le cookie de DevHub n'est jamais transmis aux projets.
+- **Domaines personnalisés** (`app.example.com`) avec HTTPS automatique, même pour un projet privé.
+- **Ports TCP / UDP** (jeux) publiés directement sur l'IP du serveur ; les ports web restent derrière Caddy.
+- **Page Réseau**, en quatre onglets : **Vue d'ensemble** (résumé et schéma « Qui parle à qui » de tout le serveur), **Depuis Internet** (adresses web et ports ouverts, public ou privé en un clic), **Entre projets** (liaisons et réseaux partagés) et **Configurations** (réglages réseau nommés, appliqués à un projet en une fois). Un filtre limite la page à un projet ; chaque ajout (domaine, liaison, réseau, configuration) s'ouvre dans une fenêtre.
+
+### Serveur
+
+- **Vue d'ensemble** : projets en ligne, CPU et mémoire du serveur sur 24 h, 7 j ou 30 j, disque, activité.
+- **Images** : ton catalogue (« Mes images ») et les images Docker du serveur, avec qui les utilise, leur taille et un nettoyage.
+- **Volumes** : taille, où ils sont montés ; un volume orphelin se rattache à un projet ou se supprime.
+- **Conteneurs créés hors DevHub** (administrateurs) : visibles, masquables, et soit **suivis** dans un projet sans être recréés, soit **repris** (recréés comme projet DevHub, données copiées).
+- **Journal** de chaque action, Claude compris, avec filtres et export CSV.
+- **Mises à jour en un clic** depuis le panel, ou automatiques à chaque commit poussé.
+
+### Accès
+
+- **Passkeys** (WebAuthn), plusieurs appareils par profil ; mot de passe sans domaine.
+- **Compte GitHub** dans Mon profil : images ghcr.io privées, dépôts privés clonés, dépôts proposés à la création d'un projet.
+- **Claude et les assistants IA (MCP)** : une URL fixe, `https://dev.example.com/mcp`, à ajouter dans Claude (Réglages → Connecteurs → Ajouter un connecteur personnalisé). On se connecte avec son passkey et on clique sur « Autoriser » (OAuth 2.1 + PKCE). L'assistant agit avec les droits du profil qui l'a autorisé ; un interrupteur coupe l'accès sans changer l'URL, et chaque connexion se révoque.
+- **MCP par projet** : une URL secrète limitée à un seul conteneur (`run_command`, `read_file`, `write_file`, `edit_file`, `list_dir`, `project_info`).
+- **Français / English** d'un clic, dans le menu du profil. Les pages des projets ne sont jamais touchées.
+
+---
+
+## 🔧 Comment ça marche
+
+### Architecture
+
+DevHub est un seul binaire Rust (axum, maud, SQLite) qui pilote Docker par son socket. Il lance et surveille Caddy dans son propre conteneur : Caddy s'occupe du HTTPS, DevHub vérifie qui a le droit d'ouvrir chaque projet et lui transmet la requête, WebSockets compris.
+
+```mermaid
+flowchart LR
+    U["🧑 Navigateur"]
+    AI["🤖 Claude / assistant IA"]
+
+    subgraph S["Serveur (VPS) · rien hors de Docker"]
+        subgraph DH["Conteneur devhub · réseau du serveur"]
+            C["Caddy<br/>HTTPS :80 :443"]
+            P["DevHub<br/>Rust · axum"]
+            C --> P
+        end
+        DB[("devhub-data<br/>SQLite")]
+        CERT[("devhub-caddy<br/>certificats")]
+        SOCK{{"Socket Docker"}}
+
+        subgraph PR["Conteneurs des projets"]
+            A["devhub-blog"]
+            B["devhub-boutique-web"]
+            BA["devhub-boutique-api"]
+            BD["devhub-boutique-db"]
+        end
+    end
+
+    U -- "dev.example.com" --> C
+    U -- "projet.dev.example.com" --> C
+    AI -- "/mcp · OAuth" --> C
+    P -- "proxy · accès vérifié" --> A
+    P -- "proxy · accès vérifié" --> B
+    P --- DB
+    C --- CERT
+    P -- "créer, démarrer, journaux, fichiers" --> SOCK
+    SOCK --> PR
+```
+
+### Isolement des projets
+
+Chaque projet a son propre réseau Docker. Rien ne se parle tant que tu ne le décides pas : les conteneurs d'un même projet partagent le réseau du projet, une **liaison** fait rejoindre le réseau d'un autre projet, et un **réseau partagé** ne contient que les projets que tu y ajoutes.
+
+```mermaid
+flowchart TB
+    I(("Internet")) --> CADDY["Caddy + DevHub<br/>HTTPS · accès"]
+
+    subgraph N1["devhub-stack-boutique · un projet, 4 conteneurs"]
+        W["web :80"] --> API["api"]
+        API --> DB[("db :5432")]
+        API --> CA[("cache :6379")]
+    end
+
+    subgraph N2["devhub-net-blog"]
+        BL["blog :80"]
+    end
+
+    subgraph N3["devhub-net-analytics"]
+        AN[("analytics :5432")]
+    end
+
+    subgraph N4["devhub-net-bot"]
+        BOT["bot (service)<br/>aucune liaison : isolé"]
+    end
+
+    CADDY -- "boutique.dev.example.com" --> W
+    CADDY -- "blog.dev.example.com" --> BL
+    BL -. "liaison · DATABASE_URL" .-> AN
+```
+
+Chaque conteneur a aussi ses limites de RAM, de CPU et de processus, `no-new-privileges` et des capabilities retirées. Aucun projet n'a accès au socket Docker.
+
+### Mises à jour
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as GitHub
+    participant R as ghcr.io/tweastly/devhub
+    participant D as DevHub (ancien)
+    participant T as Conteneur temporaire
+    participant N as DevHub (nouveau)
+    G->>G: push sur main → tests (cargo test) et image
+    G->>R: image publiée seulement si les tests passent
+    D->>G: vérifie toutes les 30 min (ou à chaque commit, en automatique)
+    D->>R: télécharge l'image du nouveau commit
+    D-->>D: prévient les pages ouvertes (page d'attente)
+    D->>T: lance le remplacement
+    T->>N: crée le nouveau devhub (mêmes volumes, mêmes réglages)
+    alt le nouveau répond
+        N-->>T: OK, l'ancien est supprimé
+    else il ne démarre pas
+        T->>D: l'ancien est remis en route
+    end
+```
+
+Le panel et les sites des projets sont coupés quelques secondes ; les projets eux-mêmes continuent de tourner. La page Mise à jour suit la progression en direct et reprend seule quand le nouveau DevHub répond.
+
+---
+
+## ⚙️ Configuration
 
 Les réglages sont les variables du conteneur `devhub` : l'installateur les pose (`--env CLÉ=VALEUR`, `--domain`, `--cloudflare-token`) et les garde d'une mise à jour à l'autre.
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `DEVHUB_DOMAIN` | `localhost` | domaine du panel (aussi l'identifiant WebAuthn des passkeys) |
+| `DEVHUB_DOMAIN` | `localhost` | domaine du panel (aussi l'identifiant WebAuthn des passkeys), ou une IP |
 | `DEVHUB_ORIGIN` | `https://$DOMAIN` | origine exacte du panel |
 | `DEVHUB_PORT_RANGE` | `20000-20999` (`20000-20099` sans domaine) | plage des ports hôte des projets |
 | `DEVHUB_MEMORY_MB` / `DEVHUB_CPUS` | `4096` / `2` | limites par défaut des projets (modifiables dans Ressources) |
@@ -145,7 +372,11 @@ Les réglages sont les variables du conteneur `devhub` : l'installateur les pose
 | `DEVHUB_PUBLIC_HOST` | `DEVHUB_DOMAIN` | nom affiché pour rejoindre les ports de jeu (ex. `mc.example.com`) |
 | `HTTP_PORT` | `80` | port HTTP de Caddy s'il est déjà pris |
 
-## Sécurité et secrets
+L'image (`ghcr.io/tweastly/devhub:latest`, Caddy et l'installateur compris, une étiquette par commit) est construite par GitHub à chaque push sur `main`, une fois les tests passés ; `:install` en est un alias qui démarre directement sur l'installateur. Le paquet doit être public pour qu'un serveur le télécharge sans compte (GitHub › Packages › devhub › Package settings › Change visibility).
+
+---
+
+## 🔐 Sécurité et secrets
 
 Le dépôt ne contient aucun secret : tout ce qui est sensible vit **uniquement dans le Docker du serveur**.
 
@@ -161,11 +392,21 @@ Avant de publier ou de pousser :
 - `git status` ne doit jamais lister `.env` ni `data/` (dev local, anciennes installations) ;
 - si un jeton a été partagé ailleurs (chat, capture, ticket), révoque-le et recrée-le.
 
-Les URL MCP par projet contiennent un jeton de 256 bits : traite-les comme des mots de passe et régénère-les si elles fuient.
+Les URL MCP par projet contiennent un jeton de 256 bits : traite-les comme des mots de passe et régénère-les si elles fuient. L'accès MCP ne touche jamais le serveur lui-même : ses outils restent limités aux projets et aux réglages de DevHub.
 
-## Dev local
+---
+
+## 🛠️ Développer DevHub
 
 ```bash
 DEVHUB_ORIGIN=http://localhost:8080 cargo run
 ```
-Les navigateurs acceptent les passkeys sur `localhost` sans HTTPS, et les sous-domaines `projet.localhost:8080` fonctionnent pour les projets publics.
+
+Les navigateurs acceptent les passkeys sur `localhost` sans HTTPS, et les sous-domaines `projet.localhost:8080` fonctionnent pour les projets publics. Pour essayer le mode sans domaine : `DEVHUB_DOMAIN=127.0.0.1 DEVHUB_ORIGIN=http://127.0.0.1:8080 cargo run`.
+
+Les tests : `cargo test` (et `cargo test -- --ignored` pour ceux qui ont besoin de Docker).
+
+<div align="center">
+<br>
+<sub>Les captures de ce README viennent d'un DevHub de démonstration, sans domaine, sur localhost, avec des projets fictifs.</sub>
+</div>

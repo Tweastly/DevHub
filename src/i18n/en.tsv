@@ -2111,3 +2111,44 @@ Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Ses volume
 Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Leurs volumes de données sont gardés.	All its containers, their networks, their addresses and their MCP URLs are removed. Their data volumes are kept.
 Conteneur · 	Container · 
 Projet · 	Project · 
+Comment tes projets sont joints depuis Internet, et comment ils se parlent entre eux.	How your projects are reached from the Internet, and how they talk to each other.
+Voir tous les projets	Show all projects
+Parties de la page Réseau	Parts of the Network page
+Depuis Internet	From the Internet
+Entre projets	Between projects
+Voir les adresses et les ports →	See the addresses and ports →
+Voir qui joint qui →	See who reaches whom →
+Voir les configurations →	See the configurations →
+à appliquer à un projet en un clic	to apply to a project in one click
+Aucun projet pour l'instant : le schéma apparaîtra avec le premier.	No project yet: the diagram will appear with the first one.
+Ce que les visiteurs peuvent joindre. 	What visitors can reach. 
+ : il faut être connecté à DevHub. 	: you must be signed in to DevHub. 
+ et ports TCP / UDP : ouvert à tous.	 and TCP / UDP ports: open to everyone.
+Ajouter un domaine	Add a domain
+Un nom de domaine à toi, qui mène à un site d'un projet.	A domain name of yours, leading to a project's site.
+Échap pour fermer	Esc to close
+Chaque projet est isolé sur son propre réseau. Deux façons de les faire se parler : une 	Each project is isolated on its own network. Two ways to make them talk: a 
+>liaison	link
+ (un projet en joint un autre) ou un 	 (one project reaches another) or a 
+>réseau partagé	shared network
+ (tous ceux qui y sont se joignent).	 (everyone on it reaches each other).
+Liaisons	Links
+un projet en joint un autre par son nom	one project reaches another by its name
+Lier deux projets	Link two projects
+Aucune. Lie une base de données ou un autre projet pour qu'un projet le joigne par son nom.	None. Link a database or another project so that a project reaches it by its name.
+tous ses projets se joignent	all its projects reach each other
+Créer un réseau	Create a network
+Créer un réseau partagé	Create a shared network
+Ajouter un projet	Add a project
+Réseau Docker	Docker network
+Il joindra les autres projets de ce réseau par leur nom, et eux le joindront.	It will reach the other projects of this network by their name, and they will reach it.
+Seuls les projets que tu y ajoutes sont dessus : ils se joignent par leur nom et restent isolés des autres.	Only the projects you add are on it: they reach each other by name and stay isolated from the others.
+Base commune	Shared base
+À quoi il sert	What it is for
+À quoi elle sert	What it is for
+Le premier joint le second par son nom, sur le réseau privé du second.	The first reaches the second by its name, on the second's private network.
+Réseau de chaque projet	Each project's network
+Des réglages réseau nommés (par exemple « Site public » ou « Interne seulement »), à appliquer à un projet en un clic. Changer une configuration ensuite ne change pas les projets.	Named network settings (for example "Public site" or "Internal only"), to apply to a project in one click. Changing a configuration afterwards does not change the projects.
+Appliquer à un projet…	Apply to a project…
+Aucune configuration pour l'instant.	No configuration yet.
+Des réglages réseau nommés, à appliquer ensuite à un projet en un clic. Un nom déjà pris remplace la configuration de ce nom.	Named network settings, to apply to a project in one click later. A name already taken replaces the configuration of that name.

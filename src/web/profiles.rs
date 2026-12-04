@@ -143,7 +143,7 @@ pub async fn logo_set(
     mut mp: axum::extract::Multipart,
 ) -> Result<Redirect, Response> {
     let me = crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
-    let back = format!("/projects/{name}/settings#general");
+    let back = logo_back(&st, &name);
     let mut data = Vec::new();
     while let Ok(Some(field)) = mp.next_field().await {
         if field.name() == Some("logo") {
@@ -173,5 +173,15 @@ pub async fn logo_remove(State(st): State<AppState>, jar: CookieJar, Path(name):
     let c = st.db.lock().unwrap();
     db::set_logo(&c, &name, None).map_err(|e| crate::AppError(e).into_response())?;
     db::audit(&c, &me.actor(), "project.logo", &format!("{name} (retiré)"));
-    Ok(Redirect::to(&crate::with_param(&format!("/projects/{name}/settings#general"), "ok", "Logo retiré.")))
+    Ok(Redirect::to(&crate::with_param(&logo_back(&st, &name), "ok", "Logo retiré.")))
+}
+
+/// Where the logo's settings are: the project of several containers' own page when `name`
+/// is one (a container never has a logo, even one named like its project), else the project's.
+fn logo_back(st: &AppState, name: &str) -> String {
+    if db::get_stack(&st.db.lock().unwrap(), name).is_some() {
+        format!("/stacks/{name}/settings#general")
+    } else {
+        format!("/projects/{name}/settings#general")
+    }
 }
