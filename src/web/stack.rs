@@ -467,30 +467,57 @@ fn position(i: usize, total: usize) -> String {
 /// role, live state); the arrows go to the previous and next one. `sub` is the section shown
 /// (« /logs »…): every link keeps it.
 pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str) -> Markup {
+    switcher(ctx, s, Some(current), sub)
+}
+
+/// The same selector on the project's own page: « projet / Tout le projet ▾ », the next arrow
+/// going to its first container.
+pub fn project_switcher(ctx: &Ctx, s: &db::Stack, sub: &str) -> Markup {
+    switcher(ctx, s, None, sub)
+}
+
+/// « projet / … ▾ » with the arrows: `current` is the container shown, none on the project's
+/// page. « Tout le projet » comes before the first container, so the arrows go through all.
+fn switcher(ctx: &Ctx, s: &db::Stack, current: Option<&Project>, sub: &str) -> Markup {
     let (members, entry) = members_of(ctx, s);
     let n = &s.name;
     let role_of = |p: &Project| Role::of(p, entry.as_deref());
-    let at = members.iter().position(|p| p.name == current.name);
-    let prev = at.and_then(|i| i.checked_sub(1)).and_then(|i| members.get(i));
-    let next = at.and_then(|i| members.get(i + 1));
+    let at = current.and_then(|c| members.iter().position(|p| p.name == c.name));
+    // None: the project's page; Some(None): the project's page as a step.
+    let prev: Option<Option<&Project>> = match (current, at) {
+        (None, _) => None,
+        (Some(_), Some(0)) => Some(None),
+        (Some(_), Some(i)) => members.get(i - 1).map(Some),
+        (Some(_), None) => None,
+    };
+    let next = match (current, at) {
+        (None, _) => members.first(),
+        (Some(_), Some(i)) => members.get(i + 1),
+        (Some(_), None) => None,
+    };
     html! {
         div.csw {
-            a.csw-proj href={"/stacks/" (n) (sub)} title="Retour au projet" {
+            a.csw-proj href={"/stacks/" (n) (sub)} title=[current.map(|_| "Retour au projet")] {
                 (ctx.avatar(n, "sm", None))
                 span { (s.label()) }
             }
             span.csw-slash aria-hidden="true" { "/" }
             details.pmore.csw-pick {
                 summary.cpick aria-label="Changer de conteneur" title="Changer de conteneur" {
-                    span.cic { (icon(container_icon(ctx, current, role_of(current)))) }
-                    span.cpick-n { (current.short_label()) }
+                    @if let Some(c) = current {
+                        span.cic { (icon(container_icon(ctx, c, role_of(c)))) }
+                        span.cpick-n { (c.short_label()) }
+                    } @else {
+                        span.cic { (icon("grid")) }
+                        span.cpick-n { "Tout le projet" }
+                    }
                     (icon_c("chevron-down", "sm"))
                 }
                 div.pmenu.cmenu role="menu" aria-label="Conteneurs du projet" {
-                    a.pmi.up role="menuitem" href={"/stacks/" (n) (sub)} { (icon_c("grid", "sm")) "Tout le projet" }
+                    a class={"pmi up" @if current.is_none() { " on" }} role="menuitem" href={"/stacks/" (n) (sub)} aria-current=[current.is_none().then_some("page")] { (icon_c("grid", "sm")) "Tout le projet" }
                     div.cmenu-sep {}
                     @for p in &members {
-                        @let on = p.name == current.name;
+                        @let on = current.is_some_and(|c| p.name == c.name);
                         @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
                         a class={"pmi" @if on { " on" }} role="menuitem" href={"/projects/" (p.name) (sub)} aria-current=[on.then_some("page")] title=(p.name) {
                             span.cic { (icon(container_icon(ctx, p, role_of(p)))) }
@@ -507,31 +534,17 @@ pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str
             }
             @if let Some(i) = at { span.csw-pos { (position(i + 1, members.len())) } }
             nav.csw-step aria-label="Conteneur précédent ou suivant" {
-                @if let Some(p) = prev {
-                    a.prev href={"/projects/" (p.name) (sub)} title={"Conteneur précédent : " (p.short_label())} { (icon_c("chevron-left", "sm")) span { (p.short_label()) } }
+                @match prev {
+                    Some(Some(p)) => {
+                        a.prev href={"/projects/" (p.name) (sub)} title={"Conteneur précédent : " (p.short_label())} { (icon_c("chevron-left", "sm")) span { (p.short_label()) } }
+                    }
+                    Some(None) => {
+                        a.prev href={"/stacks/" (n) (sub)} title="Retour au projet" { (icon_c("chevron-left", "sm")) span { "Tout le projet" } }
+                    }
+                    None => {}
                 }
                 @if let Some(p) = next {
                     a.next href={"/projects/" (p.name) (sub)} title={"Conteneur suivant : " (p.short_label())} { span { (p.short_label()) } (icon_c("chevron-right", "sm")) }
-                }
-            }
-        }
-    }
-}
-
-/// Under the project's header: its containers, one click away, in the section shown.
-pub fn container_links(ctx: &Ctx, s: &db::Stack, sub: &str) -> Markup {
-    let (members, entry) = members_of(ctx, s);
-    html! {
-        @if !members.is_empty() {
-            nav.cjump aria-label="Conteneurs du projet" {
-                span.cjump-l { "Conteneurs" }
-                @for p in &members {
-                    @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
-                    a.cchip href={"/projects/" (p.name) (sub)} title=(p.name) {
-                        span.cic { (icon(container_icon(ctx, p, Role::of(p, entry.as_deref())))) }
-                        (p.short_label())
-                        span class={"dot " (state)} data-live={(p.name) ":dot"} {}
-                    }
                 }
             }
         }
@@ -877,7 +890,7 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
     let tabs = [Tab::Overview, Tab::Network, Tab::Files, Tab::Volumes, Tab::Terminal, Tab::Logs, Tab::Settings];
     let head = html! {
         div.phero-wrap {
-            a.back href="/projects" { "← Tous les projets" }
+            (project_switcher(ctx, &v.stack, tab.path()))
             section.phero.proj {
                 div.phero-top {
                     (ctx.avatar(n, "phero-av", None))
@@ -938,8 +951,6 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
                     }
                 }
             }
-            // On the overview, the containers' cards say it already.
-            @if tab != Tab::Overview { (container_links(ctx, &v.stack, tab.path())) }
         }
     };
     let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into())), (v.stack.label().to_string(), Some(base.clone()))];
