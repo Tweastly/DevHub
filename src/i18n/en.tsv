@@ -54,6 +54,7 @@
  Dernière action : 	 Last action: 
  DevHub et 	 DevHub and 
  Dépôt privé : définis 	 Private repository: set 
+Elle ne contient ni bash ni sh (image distroless ou scratch) : pas de terminal ni de commandes ici.	It has neither bash nor sh (a distroless or scratch image): no terminal or commands here.
  Go	 GB
  Go RAM	 GB RAM
  Go de RAM	 GB of RAM
@@ -1959,3 +1960,11 @@ Tout le serveur →	Whole server →
 les visiteurs entrent par DevHub ou par un port direct ; chaque projet reste sur son réseau	visitors come in through DevHub or a direct port; each project stays on its network
 les visiteurs entrent par DevHub ou par un port direct ; le reste passe par les réseaux privés	visitors come in through DevHub or a direct port; the rest goes through private networks
 survole un conteneur : en vert ce qu'il joint, en jaune ce qui le joint	hover a container: in green what it reaches, in yellow what reaches it
+Cette image n'a pas de shell	This image has no shell
+Cette image n'a pas de shell (image distroless ou scratch) : DevHub peut y lire, envoyer, créer et modifier des fichiers, mais pas les renommer ni les supprimer.	This image has no shell (a distroless or scratch image): DevHub can read, upload, create and edit files in it, but not rename or delete them.
+cette image n'a pas de shell (ni sh ni bash, image distroless ou scratch) : les commandes ne peuvent pas s'y lancer	this image has no shell (neither sh nor bash, a distroless or scratch image): commands can't run in it
+Cette image n'a pas de shell.	This image has no shell.
+ DevHub lit et écrit ses fichiers par Docker : tu peux ouvrir, modifier, envoyer et créer des fichiers, mais pas les renommer ni les supprimer ici.	 DevHub reads and writes its files through Docker: you can open, edit, upload and create files, but not rename or delete them here.
+Liste incomplète : ce dossier est trop gros pour être lu en entier sans shell dans l'image.	Incomplete list: this folder is too big to be read in full without a shell in the image.
+Ouvrir les fichiers	Open the files
+ Ses fichiers restent accessibles dans l'onglet Fichiers, et ses messages dans les journaux.	 Its files are still available in the Files tab, and its output in the logs.

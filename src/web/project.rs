@@ -891,6 +891,8 @@ pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let n = &x.p.name;
     let logs = if x.s.state == "absent" { String::new() } else { docker::logs(&st.docker, n, 400).await };
     let shell = ctx.profile.shell(n);
+    // An image without a shell (distroless, scratch): say so instead of a terminal that can't open.
+    let no_shell = shell && x.s.state == "running" && matches!(docker::shell_of(&st.docker, &docker::container_name(n)).await, Ok(None));
     let body = html! {
         (console(&ctx, &x, true, &logs))
         p.help style="margin:10px 0 24px" {
@@ -898,7 +900,9 @@ pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
             @else { "Chaque ligne s'exécute dans " code { "/workspace" } " (60 s max). Pour un éditeur ou une commande interactive, ouvre le shell ci-dessous. " }
             "↑ et ↓ rappellent les commandes précédentes."
         }
-        @if shell {
+        @if no_shell {
+            (no_shell_card(&format!("/projects/{n}/files")))
+        } @else if shell {
             details.card.shell #shell {
                 summary.card-h style="cursor:pointer;border-bottom:0" {
                     h3 { "Shell interactif" } span.sub { "bash, avec couleurs, éditeurs et raccourcis" }
@@ -947,6 +951,18 @@ pub async fn logs(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
         }
     };
     Ok(frame(&ctx, &x, Tab::Logs, body))
+}
+
+/// In place of the interactive shell, for an image that has none.
+pub(super) fn no_shell_card(files: &str) -> Markup {
+    html! {
+        div.card #shell {
+            (empty("lock", "Cette image n'a pas de shell", html! {
+                "Elle ne contient ni bash ni sh (image distroless ou scratch) : pas de terminal ni de commandes ici."
+                @if !files.is_empty() { " Ses fichiers restent accessibles dans l'onglet Fichiers, et ses messages dans les journaux." }
+            }, html! { @if !files.is_empty() { a.btn href=(files) { (icon("folder")) "Ouvrir les fichiers" } } }))
+        }
+    }
 }
 
 /// Interactive shell (xterm over a WebSocket), connected the first time its panel opens.

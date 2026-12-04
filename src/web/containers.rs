@@ -320,6 +320,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
     let here = page_url(&o);
     let manage = o.controllable() && may(&ctx, &o, Need::Manage);
     let shell = o.controllable() && running && may(&ctx, &o, Need::Shell);
+    let no_shell = shell && matches!(docker::shell_of(&st.docker, &o.id).await, Ok(None));
     // Its limits now: none set = the whole server.
     let mem_limit = hc.memory.filter(|m| *m > 0).map(|m| m / 1_048_576).filter(|m| ctx.host.mem_total_mb <= 0 || *m < ctx.host.mem_total_mb);
     let cpu_limit = hc.nano_cpus.filter(|c| *c > 0).map(|c| c as f64 / 1e9).filter(|c| *c < ctx.host.ncpu.max(1) as f64);
@@ -448,7 +449,9 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
             pre.logs #logpre data-stream={(here) "/logs/stream"} data-tag="#logtag" { (logs) }
             div.term-f { span { "400 dernières lignes · " span data-errcount="#logpre" { "0" } " erreur(s)" } }
         }
-        @if shell {
+        @if no_shell {
+            div style="margin-top:24px" { (super::project::no_shell_card("")) }
+        } @else if shell {
             details.card.shell #shell style="margin-top:24px" {
                 summary.card-h style="cursor:pointer;border-bottom:0" {
                     h3 { "Terminal" } span.sub { "un shell dans le conteneur (bash, sinon sh)" }

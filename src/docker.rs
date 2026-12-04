@@ -789,6 +789,7 @@ pub async fn container_logs(d: &Docker, name: &str, tail: usize) -> String {
     out
 }
 
+#[derive(Debug)]
 pub struct ExecResult {
     pub exit_code: i64,
     pub output: String,
@@ -797,27 +798,73 @@ pub struct ExecResult {
 
 const MAX_OUTPUT: usize = 100_000;
 
+/// The program asked for (a shell, mkdir…) is not in the image: distroless or scratch
+/// images have neither bash nor sh. Docker says so in the exec's output (or its error).
+#[derive(Debug)]
+pub struct NotInImage(pub String);
+
+impl std::fmt::Display for NotInImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if matches!(self.0.as_str(), "sh" | "bash") {
+            write!(f, "{NO_SHELL}")
+        } else {
+            write!(f, "cette image n'a pas la commande {}", self.0)
+        }
+    }
+}
+
+impl std::error::Error for NotInImage {}
+
+pub const NO_SHELL: &str = "cette image n'a pas de shell (ni sh ni bash, image distroless ou scratch) : les commandes ne peuvent pas s'y lancer";
+
+/// Docker's answer when the program of an exec isn't in the container.
+pub fn exec_not_found(text: &str) -> bool {
+    text.contains("executable file not found")
+}
+
+/// The error says the image has no shell.
+pub fn no_shell(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<NotInImage>().is_some_and(|n| matches!(n.0.as_str(), "sh" | "bash"))
+}
+
+/// Runs `cmd` with bash (a login shell: nvm, conda… loaded), or sh when the image has no bash.
 pub async fn exec(d: &Docker, p: &str, cmd: &str, workdir: Option<&str>, timeout: Duration) -> anyhow::Result<ExecResult> {
-    exec_argv(d, p, vec!["bash", "-lc", cmd], workdir, timeout, &[]).await
+    exec_env(d, p, cmd, workdir, timeout, &[]).await
 }
 
 /// `exec` with extra environment variables (secrets stay out of the command line).
 pub async fn exec_env(d: &Docker, p: &str, cmd: &str, workdir: Option<&str>, timeout: Duration, env: &[String]) -> anyhow::Result<ExecResult> {
-    exec_argv(d, p, vec!["bash", "-lc", cmd], workdir, timeout, env).await
+    let c = container_name(p);
+    match exec_in(d, &c, vec!["bash", "-lc", cmd], workdir, timeout, env).await {
+        Err(e) if e.downcast_ref::<NotInImage>().is_some() => exec_in(d, &c, vec!["sh", "-c", cmd], workdir, timeout, env).await,
+        r => r,
+    }
 }
 
 /// Like `exec`, with plain `sh` instead of a bash login shell: no profile to load (nvm,
 /// conda… can take a second), for DevHub's own quick commands (the Files tab).
 pub async fn exec_sh(d: &Docker, p: &str, cmd: &str, workdir: Option<&str>, timeout: Duration) -> anyhow::Result<ExecResult> {
-    exec_argv(d, p, vec!["sh", "-c", cmd], workdir, timeout, &[]).await
+    exec_in(d, &container_name(p), vec!["sh", "-c", cmd], workdir, timeout, &[]).await
 }
 
-async fn exec_argv(d: &Docker, p: &str, argv: Vec<&str>, workdir: Option<&str>, timeout: Duration, env: &[String]) -> anyhow::Result<ExecResult> {
+/// The interactive shell `container` (name or id) has: "bash", else "sh"; None without one.
+pub async fn shell_of(d: &Docker, container: &str) -> anyhow::Result<Option<&'static str>> {
+    match exec_in(d, container, vec!["sh", "-c", "command -v bash >/dev/null 2>&1 && echo bash || echo sh"], Some("/"), Duration::from_secs(5), &[]).await {
+        Ok(r) => Ok(Some(if r.output.trim() == "bash" { "bash" } else { "sh" })),
+        Err(e) if no_shell(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Runs `argv` in `container` (name or id). A program missing from the image is a
+/// `NotInImage` error, not an output.
+pub async fn exec_in(d: &Docker, container: &str, argv: Vec<&str>, workdir: Option<&str>, timeout: Duration, env: &[String]) -> anyhow::Result<ExecResult> {
+    let missing = || anyhow::Error::new(NotInImage(argv[0].to_string()));
     let e = d
         .create_exec(
-            &container_name(p),
+            container,
             CreateExecOptions {
-                cmd: Some(argv),
+                cmd: Some(argv.clone()),
                 env: (!env.is_empty()).then(|| env.iter().map(String::as_str).collect()),
                 working_dir: Some(workdir.unwrap_or("/workspace")),
                 attach_stdout: Some(true),
@@ -828,7 +875,11 @@ async fn exec_argv(d: &Docker, p: &str, argv: Vec<&str>, workdir: Option<&str>, 
         .await?;
     let mut output = String::new();
     let mut timed_out = false;
-    if let StartExecResults::Attached { output: mut s, .. } = d.start_exec(&e.id, None).await? {
+    let started = match d.start_exec(&e.id, None).await {
+        Err(err) if exec_not_found(&err.to_string()) => return Err(missing()),
+        r => r?,
+    };
+    if let StartExecResults::Attached { output: mut s, .. } = started {
         let collect = async {
             while let Some(Ok(chunk)) = s.next().await {
                 if output.len() < MAX_OUTPUT {
@@ -845,30 +896,30 @@ async fn exec_argv(d: &Docker, p: &str, argv: Vec<&str>, workdir: Option<&str>, 
         output.push_str("\n…[sortie tronquée]");
     }
     let exit_code = d.inspect_exec(&e.id).await?.exit_code.unwrap_or(-1);
+    if exit_code != 0 && exec_not_found(&output) && output.contains(&format!("\"{}\"", argv[0])) {
+        return Err(missing());
+    }
     Ok(ExecResult { exit_code, output, timed_out })
 }
 
+/// Through Docker's archive API: works on images without a shell. A missing folder is
+/// created by the container's user (mkdir) when the image has mkdir, else by Docker.
 pub async fn write_file(d: &Docker, p: &str, path: &str, content: &[u8]) -> anyhow::Result<()> {
     let path = absolute(path);
+    let c = container_name(p);
     let (dir, file) = path.rsplit_once('/').context("bad path")?;
     let dir = if dir.is_empty() { "/" } else { dir };
-    // Make sure the parent exists; tar upload requires it.
-    exec(d, p, &format!("mkdir -p '{}'", dir.replace('\'', "'\\''")), Some("/"), Duration::from_secs(10)).await?;
-    let mut tar = tar::Builder::new(Vec::new());
-    let mut h = tar::Header::new_gnu();
-    h.set_size(content.len() as u64);
-    h.set_mode(0o644);
-    h.set_mtime(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
-    h.set_cksum();
-    tar.append_data(&mut h, file, content)?;
-    let body = tar.into_inner()?;
-    d.upload_to_container(
-        &container_name(p),
-        Some(UploadToContainerOptions { path: dir.to_string(), ..Default::default() }),
-        body.into(),
-    )
-    .await?;
-    Ok(())
+    match crate::archive::upload(d, &c, dir, crate::archive::tar_of(file, Some(content))?).await {
+        Err(e) if crate::archive::not_found(&e) => {
+            let made = exec_in(d, &c, vec!["mkdir", "-p", "--", dir], Some("/"), Duration::from_secs(10), &[]).await;
+            if made.is_ok_and(|r| r.exit_code == 0) {
+                crate::archive::upload(d, &c, dir, crate::archive::tar_of(file, Some(content))?).await
+            } else {
+                crate::archive::put(d, &c, &path, Some(content)).await
+            }
+        }
+        r => r,
+    }
 }
 
 pub async fn read_file(d: &Docker, p: &str, path: &str) -> anyhow::Result<Vec<u8>> {
