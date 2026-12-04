@@ -6,7 +6,7 @@
 
 use crate::mcp::{project_tool, text};
 use crate::ops::{self, Change};
-use crate::{auth, db, docker, proxy, updater, AppState};
+use crate::{auth, db, docker, proxy, stacks, updater, AppState};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
@@ -46,6 +46,9 @@ pub async fn handle(State(st): State<AppState>, headers: HeaderMap, Json(req): J
                 "Tu travailles dans DevHub ({}) avec les droits du profil « {} » ({}). Selon ces droits, tu peux créer, configurer, redémarrer et supprimer des projets, \
                  et travailler dans leurs conteneurs (paramètre `project`). Chaque projet est servi sur \
                  https://<projet>.{} (premier port) et https://<projet>-<port>.{}. \
+                 Un projet peut regrouper plusieurs conteneurs (front, API, cache, base…) : list_projects les montre sous `containers`, \
+                 ils se joignent par leur nom court sur le réseau du projet, et les outils qui agissent sur un conteneur \
+                 (logs, set_env, run_command…) prennent son nom complet (<projet>-<nom>). \
                  create_project rend la main tout de suite : l'image se télécharge en arrière-plan, \
                  vérifie avec get_project que l'état passe à running avant d'y lancer des commandes. \
                  Demande confirmation à l'utilisateur avant toute suppression.",
@@ -64,22 +67,25 @@ pub async fn handle(State(st): State<AppState>, headers: HeaderMap, Json(req): J
 }
 
 fn project_prop() -> Value {
-    json!({ "type": "string", "description": "Nom du projet" })
+    json!({ "type": "string", "description": "Nom du projet (pour un conteneur d'un projet de plusieurs conteneurs : son nom complet, ex. boutique-api)" })
 }
 
 fn tools() -> Value {
     let p = project_prop();
     let mut list = vec![
-        json!({ "name": "list_projects", "description": "Liste tous les projets avec leur état, image, URLs et accès.",
+        json!({ "name": "list_projects", "description": "Liste tous les projets avec leur état, image, URLs et accès. Un projet de plusieurs conteneurs liste les siens sous containers : nom complet (pour les outils d'un conteneur), nom court (son nom sur le réseau du projet), image et état.",
                 "inputSchema": { "type": "object", "properties": {} } }),
-        json!({ "name": "get_project", "description": "Détails d'un projet : état, CPU/RAM, ports, URLs, variables d'environnement.",
-                "inputSchema": { "type": "object", "properties": { "project": p }, "required": ["project"] } }),
+        json!({ "name": "get_project", "description": "Détails d'un projet : état, CPU/RAM, ports, URLs, variables d'environnement. Pour un projet de plusieurs conteneurs : son adresse, son conteneur d'entrée, son plafond, ses chemins et ses conteneurs ; container donne le détail de l'un d'eux. Le détail d'un conteneur indique son projet (stack).",
+                "inputSchema": { "type": "object", "properties": {
+                    "project": p, "container": { "type": "string", "description": "Projet de plusieurs conteneurs : le conteneur à détailler (nom court ou complet)" }
+                }, "required": ["project"] } }),
         json!({ "name": "list_templates", "description": "Modèles disponibles pour create_project.",
                 "inputSchema": { "type": "object", "properties": {} } }),
         json!({ "name": "create_project",
                 "description": "Crée un projet (conteneur isolé). template : un modèle de list_templates, ou \"custom\" avec image. Le modèle \"site\" génère une page web servie sur 8000. Le modèle \"minecraft\" crée un serveur Minecraft Java (Paper) joignable en TCP sur 25565 ; règle TYPE, VERSION, MOTD… avec set_env et la RAM avec set_resources. Le modèle \"pocketmine\" crée un serveur Minecraft Bedrock (PocketMine-MP) joignable en UDP sur 19132 ; ses réglages sont dans /workspace/server.properties et ses plugins (.phar) dans /workspace/plugins (redémarrer après).",
                 "inputSchema": { "type": "object", "properties": {
-                    "name": { "type": "string", "description": "a-z, 0-9, -, 32 max" },
+                    "name": { "type": "string", "description": "a-z, 0-9, -, 32 max ; avec project, le nom court du conteneur (api, worker…)" },
+                    "project": { "type": "string", "description": "Projet de plusieurs conteneurs où ajouter ce conteneur (optionnel) : il s'appelle alors <projet>-<name>, rejoint le réseau du projet et les autres conteneurs le joignent par name" },
                     "template": { "type": "string" },
                     "image": { "type": "string", "description": "Image Docker si template = custom" },
                     "git_url": { "type": "string", "description": "Dépôt cloné dans /workspace (optionnel)" },
@@ -87,7 +93,7 @@ fn tools() -> Value {
                     "volumes": { "type": "string", "description": "Volumes en plus de /workspace, séparés par des virgules : « /chemin » crée un volume dédié, « volume:/chemin » monte un volume DevHub existant (ex. celui d'un projet supprimé : ancien-projet:/data)" },
                     "ports": { "type": "array", "items": { "type": ["integer", "string"] }, "description": "Ports du conteneur à exposer : 3000 (web, via sous-domaine HTTPS), \"25565/tcp\" (TCP public, Minecraft Java) ou \"19132/udp\" (UDP public, Minecraft Bedrock / PocketMine)" }
                 }, "required": ["name", "template"] } }),
-        json!({ "name": "project_action", "description": "start, stop, restart ou rebuild (recrée le conteneur, /workspace est conservé).",
+        json!({ "name": "project_action", "description": "start, stop, restart ou rebuild (recrée le conteneur, /workspace est conservé). Sur un projet de plusieurs conteneurs, start, stop et restart agissent sur tous ses conteneurs (bases de données d'abord) ; rebuild se fait conteneur par conteneur (nom complet).",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "action": { "type": "string", "enum": ["start", "stop", "restart", "rebuild"] }
                 }, "required": ["project", "action"] } }),
@@ -152,10 +158,23 @@ fn tools() -> Value {
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "host": { "type": "string" }
                 }, "required": ["project", "host"] } }),
-        json!({ "name": "delete_project", "description": "Supprime un projet. DEMANDE CONFIRMATION à l'utilisateur avant. keep_data garde le volume /workspace.",
+        json!({ "name": "delete_project", "description": "Supprime un projet. DEMANDE CONFIRMATION à l'utilisateur avant. keep_data garde le volume /workspace. Un projet de plusieurs conteneurs est supprimé avec tous ses conteneurs ; pour n'en supprimer qu'un, donne son nom complet.",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "keep_data": { "type": "boolean", "default": false }
                 }, "required": ["project"] } }),
+        json!({ "name": "group_containers", "description": "Regroupe des conteneurs existants (projets d'un seul conteneur, services d'un ancien import docker-compose) en un projet de plusieurs conteneurs, sans les recréer : ils rejoignent le réseau du projet et s'y joignent par leur nom court.",
+                "inputSchema": { "type": "object", "properties": {
+                    "name": { "type": "string", "description": "Nom du nouveau projet : a-z, 0-9, -, 32 max" },
+                    "containers": { "type": "array", "items": { "type": "string" }, "description": "Noms des conteneurs à regrouper" }
+                }, "required": ["name", "containers"] } }),
+        json!({ "name": "set_route", "description": "Sert un conteneur d'un projet de plusieurs conteneurs sur un chemin de l'adresse du projet (ex. /api → https://<projet>.<domaine>/api), ou retire ce chemin (remove). strip (défaut true) retire le chemin avant de passer la requête au conteneur.",
+                "inputSchema": { "type": "object", "properties": {
+                    "project": p, "path": { "type": "string", "description": "ex. /api" },
+                    "container": { "type": "string", "description": "Nom court ou complet du conteneur (pas pour remove)" },
+                    "port": { "type": "integer", "description": "Un de ses ports web (défaut : le premier)" },
+                    "strip": { "type": "boolean", "default": true },
+                    "remove": { "type": "boolean", "default": false }
+                }, "required": ["project", "path"] } }),
         json!({ "name": "logs", "description": "Dernières lignes de logs du conteneur.",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "tail": { "type": "integer", "default": 200 }
@@ -192,10 +211,10 @@ enum Need {
 fn need(tool: &str) -> Need {
     match tool {
         "create_project" | "delete_project" | "devhub_update" | "audit_log" | "list_templates" | "list_volumes" | "delete_volume" | "list_images" | "pull_image"
-        | "save_catalog_image" | "remove_catalog_image" | "github_repos" => Need::Admin,
+        | "save_catalog_image" | "remove_catalog_image" | "github_repos" | "group_containers" => Need::Admin,
         "list_projects" | "server_resources" => Need::Nothing,
         "get_project" | "logs" => Need::See,
-        "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources" | "add_domain" | "remove_domain" | "update_project" | "set_volumes" => Need::Manage,
+        "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources" | "add_domain" | "remove_domain" | "update_project" | "set_volumes" | "set_route" => Need::Manage,
         _ => Need::Shell, // in-container tools
     }
 }
@@ -271,6 +290,10 @@ async fn project_json(st: &AppState, p: &db::Project, with_env: bool) -> Value {
             "custom": p.memory_mb.is_some() || p.cpus.is_some(),
         },
     });
+    if let Some(s) = &p.stack {
+        v["stack"] = json!(s);
+        v["short_name"] = json!(p.short_name());
+    }
     if with_env {
         v["env"] = json!(p.env);
     }
@@ -282,6 +305,83 @@ async fn project_json(st: &AppState, p: &db::Project, with_env: bool) -> Value {
         .map(|((h, port), t)| json!({ "host": h, "port": port, "https": match t { Some(Ok(())) => json!("ok"), Some(Err(e)) => json!(e), None => Value::Null } }))
         .collect::<Vec<_>>());
     v
+}
+
+/// A project of several containers, from what is known of it: `states` = each container's
+/// state (same order as `members`), `url` = its address. `detail`: its ceilings, paths and
+/// each container's ports too (get_project); else the short form (list_projects).
+fn stack_summary(st: &AppState, s: &db::Stack, members: &[db::Project], states: &[String], url: Option<String>, routes: &[db::Route], detail: bool) -> Value {
+    let entry = db::stack_entry(s, members);
+    let short = |name: &str| members.iter().find(|m| m.name == name).map(|m| m.short_name().to_string()).unwrap_or_else(|| name.to_string());
+    let containers: Vec<Value> = members
+        .iter()
+        .zip(states)
+        .map(|(m, state)| {
+            let mut c = json!({ "name": m.name, "short_name": m.short_name(), "image": m.image, "state": state });
+            if detail {
+                c["template"] = json!(m.template);
+                c["ports"] = json!(m.ports.iter().map(|x| if x.is_public() { format!("{}/{}", x.container, x.proto()) } else { x.container.to_string() }).collect::<Vec<_>>());
+                c["database"] = json!(m.is_database());
+                c["limits"] = json!({ "memory_mb": m.memory_mb.unwrap_or(st.default_mb()), "cpus": m.cpus.unwrap_or(st.default_cpus()) });
+            }
+            c
+        })
+        .collect();
+    let mut v = json!({
+        "name": s.name, "description": s.description, "url": url,
+        "entry": entry.as_ref().map(|e| e.short_name().to_string()),
+        "containers": containers,
+    });
+    if detail {
+        let (mem, cpus) = stacks::allotted(st, members);
+        v["limits"] = json!({ "memory_mb": s.memory_mb, "cpus": s.cpus, "allotted": { "memory_mb": mem, "cpus": cpus } });
+        v["routes"] = json!(routes.iter().map(|r| json!({ "path": r.path, "container": short(&r.project), "port": r.port, "strip": r.strip })).collect::<Vec<_>>());
+    }
+    v
+}
+
+/// `stack_summary` of the containers `who` sees (None: none of them).
+async fn stack_json(st: &AppState, who: &db::Profile, s: &db::Stack, detail: bool) -> Option<Value> {
+    let (all, routes) = {
+        let c = st.db.lock().unwrap();
+        (db::stack_members(&c, &s.name), db::routes_of(&c, &s.name))
+    };
+    let entry = db::stack_entry(s, &all);
+    let members: Vec<db::Project> = all.into_iter().filter(|m| who.sees(&m.name)).collect();
+    if members.is_empty() {
+        return None;
+    }
+    let mut states = Vec::new();
+    for m in &members {
+        let state = crate::current_status(st, &m.name).await.state;
+        states.push(ops::shown_state(st, &m.name, &state));
+    }
+    let url = proxy::stack_url(st, &s.name, entry.as_ref());
+    Some(stack_summary(st, s, &members, &states, url, &routes, detail))
+}
+
+/// After "projet introuvable" for the name of a project of several containers (no container
+/// of that name): its containers' names, for the tools that act on one.
+fn container_hint(st: &AppState, name: &str) -> String {
+    let c = st.db.lock().unwrap();
+    if name.is_empty() || db::get_stack(&c, name).is_none() || db::get_project(&c, name).ok().flatten().is_some() {
+        return String::new();
+    }
+    let names: Vec<String> = db::stack_members(&c, name).into_iter().map(|m| m.name).collect();
+    format!(". {name} est un projet de plusieurs conteneurs : donne le nom complet d'un de ses conteneurs ({})", names.join(", "))
+}
+
+/// With `project`: the container `name` added to that project of several containers, named
+/// "<project>-<short>" (`name` may already be the full name) → (full name, short name).
+fn member_name(project: &str, name: &str) -> Result<(String, String), String> {
+    let name = name.trim().to_ascii_lowercase();
+    let short = name.strip_prefix(&format!("{project}-")).unwrap_or(&name).to_string();
+    if short.is_empty() || short.starts_with('-') || short.ends_with('-') || !short.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err(format!("nom court invalide : « {name} » (a-z, 0-9 et tirets, ex. api)"));
+    }
+    let full = format!("{project}-{short}");
+    ops::valid_name(&full)?;
+    Ok((full, short))
 }
 
 fn pretty(v: &Value) -> Value {
@@ -316,22 +416,59 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
         let audit = |detail: &str| db::audit(&st.db.lock().unwrap(), actor, name, detail);
         Ok(match name {
             "list_projects" => {
-                let ps = db::list_projects(&st.db.lock().unwrap()).map_err(|e| e.to_string())?;
+                let (ps, multi) = {
+                    let c = st.db.lock().unwrap();
+                    (db::list_projects(&c).map_err(|e| e.to_string())?, db::list_stacks(&c))
+                };
                 let mut out = Vec::new();
-                for p in ps.iter().filter(|p| who.sees(&p.name)) {
+                // Projects of several containers first, each with its containers.
+                for s in &multi {
+                    out.extend(stack_json(st, who, s, false).await);
+                }
+                for p in ps.iter().filter(|p| p.stack.is_none() && who.sees(&p.name)) {
                     out.push(project_json(st, p, false).await);
                 }
                 pretty(&json!(out))
             }
             // Variables can hold secrets: only for profiles that may change them.
-            "get_project" => pretty(&project_json(st, &ops::load(st, &project)?, who.manages(&project)).await),
+            "get_project" => {
+                let stack = db::get_stack(&st.db.lock().unwrap(), &project);
+                match (stack, s("container")) {
+                    (Some(st_), c) if c.is_empty() => pretty(&stack_json(st, who, &st_, true).await.ok_or_else(|| format!("projet introuvable : {project}"))?),
+                    (Some(_), c) => {
+                        let members = db::stack_members(&st.db.lock().unwrap(), &project);
+                        let m = members.into_iter().find(|m| m.name == c || m.short_name() == c).ok_or_else(|| format!("{c} n'est pas un conteneur de {project}"))?;
+                        if !who.sees(&m.name) {
+                            return Err(format!("refusé : le profil « {} » ne voit pas {}", who.name, m.name));
+                        }
+                        pretty(&project_json(st, &m, who.manages(&m.name)).await)
+                    }
+                    (None, _) => pretty(&project_json(st, &ops::load(st, &project)?, who.manages(&project)).await),
+                }
+            }
             "list_templates" => pretty(&json!(docker::TEMPLATES
                 .iter()
                 .map(|(k, img, d)| json!({ "template": k, "image": img, "description": d }))
                 .collect::<Vec<_>>())),
             "create_project" => {
+                // Into a project of several containers: "<project>-<short>", its short name as alias.
+                let into = Some(project.trim().to_string()).filter(|x| !x.is_empty());
+                let (cname, alias) = match &into {
+                    Some(stack) => {
+                        let (full, short) = member_name(stack, &s("name"))?;
+                        let c = st.db.lock().unwrap();
+                        if db::get_stack(&c, stack).is_none() {
+                            return Err(format!("projet introuvable : {stack} (un projet de plusieurs conteneurs ; voir list_projects)"));
+                        }
+                        if db::stack_members(&c, stack).iter().any(|m| m.short_name() == short) {
+                            return Err(format!("{stack} a déjà un conteneur {short}"));
+                        }
+                        (full, Some(short))
+                    }
+                    None => (s("name"), None),
+                };
                 let np = ops::NewProject {
-                    name: s("name"),
+                    name: cname,
                     template: s("template"),
                     image: a["image"].as_str().map(String::from),
                     git_url: a["git_url"].as_str().map(String::from),
@@ -340,13 +477,13 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     volumes: a["volumes"].as_str().unwrap_or("").to_string(),
                     web_port: None,
                     links: a["links"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-                    alias: None,
+                    alias: alias.clone(),
                     command: Vec::new(),
                     entrypoint: Vec::new(),
                     batch: Vec::new(),
                     env: Default::default(),
                     build: None,
-                    stack: None,
+                    stack: into.clone(),
                 };
                 let p = ops::create(st, np, actor).await?;
                 let addr = match (p.first_http(), p.public_ports().next()) {
@@ -354,7 +491,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     (None, Some(m)) => format!("adresse des joueurs : {} ({})", proxy::public_address(st, m), m.proto().to_uppercase()),
                     _ => "aucun port".into(),
                 };
-                text(format!("Projet {} créé, construction en cours. {addr}", p.name), false)
+                match (&into, &alias) {
+                    (Some(stack), Some(short)) => text(format!("Conteneur {} ajouté au projet {stack} (nom sur son réseau : {short}), construction en cours. {addr}", p.name), false),
+                    _ => text(format!("Projet {} créé, construction en cours. {addr}", p.name), false),
+                }
             }
             "project_action" => {
                 let c = match s("action").as_str() {
@@ -364,6 +504,17 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     "rebuild" => Change::Rebuild,
                     x => return Err(format!("action inconnue : {x}")),
                 };
+                // A project of several containers: all its containers at once.
+                let all = match c {
+                    Change::Start => Some(stacks::Action::Start),
+                    Change::Stop => Some(stacks::Action::Stop),
+                    Change::Restart => Some(stacks::Action::Restart),
+                    _ => None,
+                };
+                if let Some(what) = all.filter(|_| db::get_stack(&st.db.lock().unwrap(), &project).is_some()) {
+                    stacks::action(st, &project, what, actor).await?;
+                    return Ok(text(format!("{} : {} fait sur tous ses conteneurs", project, s("action")), false));
+                }
                 ops::apply(st, &project, c, actor).await?;
                 text(format!("{} : {} fait", project, s("action")), false)
             }
@@ -530,8 +681,38 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                 text(format!("{} retiré de {project}", s("host")), false)
             }
             "delete_project" => {
+                if db::get_stack(&st.db.lock().unwrap(), &project).is_some() {
+                    let n = db::stack_members(&st.db.lock().unwrap(), &project).len();
+                    stacks::delete(st, &project, a["keep_data"].as_bool().unwrap_or(false), actor).await?;
+                    return Ok(text(format!("{project} supprimé avec ses {n} conteneurs"), false));
+                }
                 ops::apply(st, &project, Change::Delete { keep_data: a["keep_data"].as_bool().unwrap_or(false) }, actor).await?;
                 text(format!("{project} supprimé"), false)
+            }
+            "group_containers" => {
+                let names: Vec<String> = a["containers"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(|x| x.trim().to_string())).collect()).unwrap_or_default();
+                let name = s("name").trim().to_ascii_lowercase();
+                let made = stacks::regroup(st, &name, &names, actor).await?;
+                let mut v = stack_json(st, who, &made, true).await.unwrap_or(Value::Null);
+                v["message"] = json!(format!("Projet {name} créé : {} conteneurs regroupés", names.len()));
+                pretty(&v)
+            }
+            "set_route" => {
+                stacks::load(st, &project)?;
+                if a["remove"].as_bool() == Some(true) {
+                    stacks::remove_route(st, &project, &s("path"), actor)?;
+                    text(format!("{} retiré de {project}", s("path")), false)
+                } else {
+                    let port = a["port"].as_u64().map(|n| u16::try_from(n).map_err(|_| format!("port invalide : {n}"))).transpose()?;
+                    let r = stacks::add_route(st, &project, &s("path"), &s("container"), port, a["strip"].as_bool().unwrap_or(true), actor)?;
+                    let (stack, members) = stacks::load(st, &project)?;
+                    let base = proxy::stack_url(st, &project, db::stack_entry(&stack, &members).as_ref());
+                    let short = members.iter().find(|m| m.name == r.project).map(|m| m.short_name().to_string()).unwrap_or(r.project.clone());
+                    text(match base {
+                        Some(u) => format!("{u}{} → {short}:{}", r.path, r.port),
+                        None => format!("{project}{} → {short}:{} (le projet n'a pas encore d'adresse : aucun conteneur d'entrée avec un port web)", r.path, r.port),
+                    }, false)
+                }
             }
             "logs" => {
                 ops::load(st, &project)?;
@@ -564,7 +745,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
         })
     }
     .await;
-    r.unwrap_or_else(|e| text(format!("erreur : {e}"), true))
+    r.unwrap_or_else(|e| {
+        let hint = if e.starts_with("projet introuvable") { container_hint(st, &project) } else { String::new() };
+        text(format!("erreur : {e}{hint}"), true)
+    })
 }
 
 // --- Panel switch: Claude's access on / off (the URL never changes) ---
@@ -580,4 +764,75 @@ pub async fn admin_action(State(st): State<AppState>, jar: CookieJar, Path(actio
     db::set_setting(&c, ENABLED, on.then_some("1")).map_err(|e| crate::AppError(e).into_response())?;
     db::audit(&c, &who.actor(), &format!("claude.{action}"), "");
     Ok(Redirect::to("/ia"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::compose::tests::{row, state};
+    use crate::db;
+
+    #[test]
+    fn a_container_added_to_a_project_is_named_after_it() {
+        assert_eq!(super::member_name("boutique", "api").unwrap(), ("boutique-api".to_string(), "api".to_string()));
+        assert_eq!(super::member_name("boutique", " Boutique-API ").unwrap(), ("boutique-api".to_string(), "api".to_string()));
+        for bad in ["", "boutique-", "a b", "-x", "x_y", "a-very-long-short-name-for-it"] {
+            assert!(super::member_name("boutique", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_project_of_several_containers_lists_them() {
+        let st = state(":memory:");
+        let s = db::Stack { name: "boutique".into(), description: "La boutique".into(), memory_mb: Some(4096), ..Default::default() };
+        let mut web = db::Project { stack: Some("boutique".into()), memory_mb: Some(512), cpus: Some(1.0), ..row("boutique-web") };
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        let api = db::Project { stack: Some("boutique".into()), alias: Some("api".into()), memory_mb: Some(256), cpus: Some(0.5), ..row("boutique-backend") };
+        let base = db::Project { stack: Some("boutique".into()), template: "postgres".into(), image: "postgres:17".into(), memory_mb: Some(1024), cpus: Some(1.0), ..row("boutique-db") };
+        let members = vec![web, api, base];
+        let states = vec!["running".to_string(), "exited".to_string(), "running".to_string()];
+        let routes = vec![db::Route { stack: "boutique".into(), path: "/api".into(), project: "boutique-backend".into(), port: 8080, strip: true }];
+        let url = Some("https://boutique.example.com".to_string());
+        // Short form (list_projects).
+        let v = super::stack_summary(&st, &s, &members, &states, url.clone(), &routes, false);
+        assert_eq!(v["name"], "boutique");
+        assert_eq!(v["url"], "https://boutique.example.com");
+        assert_eq!(v["entry"], "web");
+        let cs = v["containers"].as_array().unwrap();
+        let shown: Vec<(&str, &str, &str)> = cs.iter().map(|c| (c["name"].as_str().unwrap(), c["short_name"].as_str().unwrap(), c["state"].as_str().unwrap())).collect();
+        assert_eq!(shown, [("boutique-web", "web", "running"), ("boutique-backend", "api", "exited"), ("boutique-db", "db", "running")]);
+        assert_eq!(cs[2]["image"], "postgres:17");
+        assert!(v.get("routes").is_none() && v.get("limits").is_none() && cs[0].get("ports").is_none());
+        // Detail (get_project): ceilings, paths by short name, ports.
+        let v = super::stack_summary(&st, &s, &members, &states, url, &routes, true);
+        assert_eq!(v["limits"]["memory_mb"], 4096);
+        assert!(v["limits"]["cpus"].is_null());
+        assert_eq!(v["limits"]["allotted"]["memory_mb"], 1792);
+        assert_eq!(v["limits"]["allotted"]["cpus"], 2.5);
+        assert_eq!(v["routes"][0]["container"], "api");
+        assert_eq!(v["routes"][0]["path"], "/api");
+        assert_eq!(v["containers"][0]["ports"][0], "3000");
+        assert_eq!(v["containers"][2]["database"], true);
+    }
+
+    #[test]
+    fn new_tools_have_their_rights() {
+        let all = super::tools();
+        let names: Vec<&str> = all.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for t in ["group_containers", "set_route"] {
+            assert!(names.contains(&t), "{t}");
+        }
+        assert!(matches!(super::need("group_containers"), super::Need::Admin));
+        assert!(matches!(super::need("set_route"), super::Need::Manage));
+        let create = all.as_array().unwrap().iter().find(|t| t["name"] == "create_project").unwrap();
+        assert!(create["inputSchema"]["properties"]["project"].is_object());
+        assert_eq!(create["inputSchema"]["required"], serde_json::json!(["name", "template"]), "project stays optional");
+        let get = all.as_array().unwrap().iter().find(|t| t["name"] == "get_project").unwrap();
+        assert!(get["inputSchema"]["properties"]["container"].is_object());
+        // A developer manages a project of several containers through its name.
+        let dev = db::Profile { name: "dev".into(), can_manage: true, projects: vec!["boutique".into()], ..Default::default() };
+        assert!(super::allowed(&dev, "set_route", "boutique"));
+        assert!(super::allowed(&dev, "project_action", "boutique"));
+        assert!(!super::allowed(&dev, "group_containers", ""));
+        assert!(!super::allowed(&dev, "set_route", "autre"));
+    }
 }
