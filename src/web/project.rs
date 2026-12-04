@@ -997,9 +997,7 @@ pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                     }
                 }
             }
-            link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css";
-            script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" {}
-            script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js" {}
+            (crate::web::xterm_assets())
             script { (PreEscaped(TERMINAL_JS.replace("__NAME__", n))) }
         }
     };

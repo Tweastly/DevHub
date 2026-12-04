@@ -18,6 +18,10 @@ pub async fn handle(State(st): State<AppState>, Path(token): Path<String>, Json(
     let Some(p) = project else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    // The same switch as the assistants' access to DevHub: off, no project URL answers either.
+    if !crate::mcp_admin::enabled(&st) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "access_denied", "error_description": "l'accès des assistants IA est coupé dans DevHub" }))).into_response();
+    }
     db::touch_mcp(&st.db.lock().unwrap(), &p.name);
 
     // Notifications (no id) only need an ack.
@@ -107,6 +111,10 @@ pub fn text(s: impl Into<String>, is_error: bool) -> Value {
 }
 
 async fn call(st: &AppState, p: &db::Project, params: &Value) -> Value {
+    // A project with the server's Docker is the whole server: no assistant works in it.
+    if p.docker_access && params["name"].as_str() != Some("project_info") {
+        return text("refusé : ce projet a accès à Docker du serveur, et les assistants IA n'agissent pas sur le serveur lui-même.", true);
+    }
     project_tool(st, p, params["name"].as_str().unwrap_or(""), &params["arguments"], &db::ai_actor("URL du projet")).await
 }
 

@@ -272,6 +272,24 @@ pub fn reserved_paths(game: bool) -> &'static [&'static str] {
     if game { &["/workspace", "/data"] } else { &["/workspace"] }
 }
 
+/// `who` may mount these volumes in `project`: its own, those of projects it sees, and for
+/// an administrator the orphan ones (of a deleted project). Another project's data never
+/// reaches a profile that can't see that project.
+pub fn volumes_allowed(st: &AppState, who: &db::Profile, project: &str, text: &str) -> R<()> {
+    let p = load(st, project)?;
+    let mounts = parse_volumes(text, project, reserved_paths(p.is_game()))?;
+    let own = format!("{}.", docker::volume_name(project));
+    let projects = db::list_projects(&st.db.lock().unwrap()).map_err(internal)?;
+    for m in mounts.iter().filter(|m| !m.volume.starts_with(&own) && m.volume != p.main_volume()) {
+        let owners: Vec<&db::Project> = projects.iter().filter(|o| o.main_volume() == m.volume || o.mounts.iter().any(|x| x.volume == m.volume)).collect();
+        let ok = if owners.is_empty() { who.admin } else { owners.iter().all(|o| who.sees(&o.name)) };
+        if !ok {
+            return Err(format!("volume introuvable : {}", m.volume));
+        }
+    }
+    Ok(())
+}
+
 /// Volumes named in `mounts` must exist (a bare path's new volume is created by Docker).
 async fn check_volumes(st: &AppState, project: &str, mounts: &[db::VolumeMount]) -> R<()> {
     let own = format!("{}.", docker::volume_name(project));

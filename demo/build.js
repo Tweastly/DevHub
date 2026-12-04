@@ -362,6 +362,10 @@ function build(statsByLang) {
   fs.writeFileSync(path.join(OUT, 'demo-map.js'), `window.DEMO_MAP=${JSON.stringify(map)};window.DEMO_STATS=${JSON.stringify(stats)};\n`);
   fs.copyFileSync(path.join(HERE, 'demo.js'), path.join(OUT, 'demo.js'));
   fs.copyFileSync(path.join(HERE, 'demo.css'), path.join(OUT, 'demo.css'));
+  // The fonts app.css names (url(fonts/…)): app.css is saved under data/, so are they.
+  const fonts = path.join(HERE, '..', 'assets', 'fonts');
+  fs.mkdirSync(path.join(OUT, 'data', 'fonts'), { recursive: true });
+  for (const f of fs.readdirSync(fonts)) if (f.endsWith('.woff2')) fs.copyFileSync(path.join(fonts, f), path.join(OUT, 'data', 'fonts', f));
   fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
   fs.writeFileSync(path.join(OUT, '404.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${'./'}"><title>DevHub · démo</title><a href="./">Démo de DevHub</a>\n`);
   return map;
@@ -402,7 +406,7 @@ function leakCheck() {
   if (!CODE && !REUSE) throw new Error('--code : le code d\'installation affiché par DevHub');
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
-  // Only DevHub itself: fonts and the terminal's script come from the Internet on the demo.
+  // Only DevHub itself (fonts and the terminal's script are DevHub's own files).
   await ctx.route(u => !u.href.startsWith(BASE), r => r.abort());
   const page = await ctx.newPage();
   if (REUSE) {

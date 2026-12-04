@@ -129,15 +129,24 @@ pub async fn guard(State(st): State<AppState>, req: axum::extract::Request, next
         db::audit(&st.db.lock().unwrap(), "?", "csrf.blocked", req.uri().path());
         return (StatusCode::FORBIDDEN, "requête refusée : elle ne vient pas de DevHub").into_response();
     }
+    // The guide and the address page watch for DevHub answering on its new address.
+    let moving = req.uri().path().starts_with("/setup") || req.uri().path().starts_with("/address");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     // Nothing embeds the dashboard: no clickjacking from a project page.
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static("frame-ancestors 'none'"));
+    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(if moving { CSP_MOVING } else { CSP }));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     res
 }
+
+/// What the dashboard's pages may load: only DevHub itself (scripts, styles, fonts, the
+/// terminal), never another site, and forms post only to DevHub (or, through the OAuth
+/// consent's redirect, to the assistant). Inline scripts stay allowed: the pages have some.
+pub const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https: http://localhost:* http://127.0.0.1:*";
+/// The same, where the page checks that DevHub answers on its new address (https).
+const CSP_MOVING: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https: http://localhost:* http://127.0.0.1:*";
 
 /// The browser says the request comes from the dashboard itself (Sec-Fetch-Site, or Origin
 /// for older browsers). Without either header it isn't a browser's cross-site request.
@@ -178,7 +187,10 @@ pub fn require_project(st: &AppState, jar: &CookieJar, project: &str, need: Need
         Need::Manage => p.manages(project),
         Need::Shell => p.shell(project),
     };
-    if ok { Ok(p) } else { Err(forbidden(st, jar)) }
+    // A project with the server's Docker is the whole server: only the owner, who gave it
+    // that access, changes it or works in it.
+    let host_wide = need != Need::See && !p.is_owner() && db::get_project(&st.db.lock().unwrap(), project).ok().flatten().is_some_and(|x| x.docker_access);
+    if ok && !host_wide { Ok(p) } else { Err(forbidden(st, jar)) }
 }
 
 /// Passkey (id, name) behind the current session.
@@ -280,6 +292,7 @@ pub async fn password_login(State(st): State<AppState>, jar: CookieJar, headers:
     }
     let stored = db::passwords(&st.db.lock().unwrap());
     let typed = b.password;
+    let _turn = crate::password::CHECKS.acquire().await?;
     let found = tokio::task::spawn_blocking(move || stored.into_iter().find(|(_, h)| crate::password::verify(&typed, h)).map(|(id, _)| id)).await?;
     let Some(profile_id) = found else {
         crate::password::failed(&ip, now);
@@ -405,7 +418,9 @@ pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b):
         Some(exclude),
     )?;
     let id = random_token(16);
-    st.reg_states.lock().unwrap().insert(id.clone(), PendingRegistration { name: b.name, profile_id, invite, state });
+    if !remember(&mut st.reg_states.lock().unwrap(), id.clone(), PendingRegistration { name: b.name, profile_id, invite, state }) {
+        return Ok((StatusCode::TOO_MANY_REQUESTS, BUSY).into_response());
+    }
     Ok(Json(json!({ "id": id, "options": opts })).into_response())
 }
 
@@ -416,7 +431,7 @@ pub struct Finish {
 }
 
 pub async fn register_finish(State(st): State<AppState>, jar: CookieJar, Json(b): Json<Finish>) -> Result<Response, AppError> {
-    let Some(PendingRegistration { name, profile_id, invite, state }) = st.reg_states.lock().unwrap().remove(&b.id) else {
+    let Some((_, PendingRegistration { name, profile_id, invite, state })) = st.reg_states.lock().unwrap().remove(&b.id) else {
         return Ok((StatusCode::BAD_REQUEST, "cérémonie inconnue").into_response());
     };
     let cred: RegisterPublicKeyCredential = serde_json::from_value(b.credential)?;
@@ -448,6 +463,23 @@ pub async fn register_finish(State(st): State<AppState>, jar: CookieJar, Json(b)
     }
 }
 
+/// A WebAuthn ceremony lasts a few minutes at most; anyone may start one without signing
+/// in, so they are kept for 5 minutes and at most 1000 at a time.
+const CEREMONY_TTL: i64 = 300;
+const CEREMONIES: usize = 1000;
+const BUSY: &str = "trop de connexions en cours : réessaie dans quelques minutes";
+
+/// Keeps a ceremony's state; false when too many are under way.
+pub fn remember<T>(map: &mut std::collections::HashMap<String, (i64, T)>, id: String, state: T) -> bool {
+    let now = db::now();
+    map.retain(|_, (since, _)| now - *since < CEREMONY_TTL);
+    if map.len() >= CEREMONIES {
+        return false;
+    }
+    map.insert(id, (now, state));
+    true
+}
+
 pub async fn login_start(State(st): State<AppState>) -> Result<Response, AppError> {
     if st.cfg.ip_mode {
         return Ok((StatusCode::BAD_REQUEST, NO_PASSKEYS).into_response());
@@ -458,13 +490,15 @@ pub async fn login_start(State(st): State<AppState>) -> Result<Response, AppErro
     }
     let (opts, state) = st.webauthn.start_passkey_authentication(&pks)?;
     let id = random_token(16);
-    st.auth_states.lock().unwrap().insert(id.clone(), state);
+    if !remember(&mut st.auth_states.lock().unwrap(), id.clone(), state) {
+        return Ok((StatusCode::TOO_MANY_REQUESTS, BUSY).into_response());
+    }
     Ok(Json(json!({ "id": id, "options": opts })).into_response())
 }
 
 pub async fn login_finish(State(st): State<AppState>, jar: CookieJar, headers: HeaderMap, Json(b): Json<Finish>) -> Result<Response, AppError> {
     let ip = masked_ip(&headers);
-    let Some(state) = st.auth_states.lock().unwrap().remove(&b.id) else {
+    let Some((_, state)) = st.auth_states.lock().unwrap().remove(&b.id) else {
         return Ok((StatusCode::BAD_REQUEST, "cérémonie inconnue").into_response());
     };
     let cred: PublicKeyCredential = serde_json::from_value(b.credential)?;
@@ -572,6 +606,18 @@ mod tests {
         // Without a domain a passkey doesn't count, the password does.
         c.execute("DELETE FROM passwords", []).unwrap();
         assert!(!super::owner_ready(&c, true));
+    }
+
+    #[test]
+    fn ceremonies_are_bounded() {
+        let mut m = std::collections::HashMap::new();
+        for i in 0..super::CEREMONIES {
+            assert!(super::remember(&mut m, i.to_string(), ()));
+        }
+        assert!(!super::remember(&mut m, "one more".into(), ()));
+        // Old ones go: room again.
+        m.values_mut().for_each(|(since, _)| *since -= super::CEREMONY_TTL);
+        assert!(super::remember(&mut m, "later".into(), ()) && m.len() == 1);
     }
 
     #[test]

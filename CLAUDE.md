@@ -46,6 +46,10 @@
 - Domaine personnalisé d'un projet privé : la connexion passe par un code (`proxy::handoff`) envoyé seulement si le domaine mène à ce serveur (`proxy::points_here`, DNS comparé à celui de DevHub), et la session ouverte ne vaut que pour ce domaine (colonne `sessions.host`, `db::session_profile_on`), jamais pour le tableau de bord.
 - Accord OAuth (`/oauth/authorize`) : la page affiche le domaine où part l'accès et avertit quand ce n'est pas celui d'un assistant connu (`oauth::known_host`) ; enregistrements en attente plafonnés.
 - Jeton GitHub : jamais dans le conteneur d'un projet. Le clone d'un dépôt passe par un conteneur temporaire `docker:cli` qui monte le volume du projet (`imagebuild::clone_into`), l'adresse après `--`.
+- CSP sur toutes les pages (`auth::CSP`, `CSP_MOVING` pour le guide et `/address`) : rien ne se charge d'un autre site. Polices (`assets/fonts`) et xterm.js (`assets/xterm`, `web::xterm_assets`) sont servis par DevHub ; une mise à jour de xterm remplace les fichiers et le `?v=`.
+- Projet avec accès Docker (`docker_access`) : seul le propriétaire le gère ou y ouvre un terminal, et ni le MCP par projet ni le MCP admin n'y agissent (sauf `project_info` et `project_action`). Le MCP par projet ne répond que si l'accès IA est activé. Monter un volume : seulement ceux des projets que le profil voit (`ops::volumes_allowed`), les volumes orphelins pour un admin.
+- Réponses d'un projet : jamais de `Set-Cookie` pour `devhub_session` (`proxy::drop_session_cookies`). Défis WebAuthn, codes de passage et essais de mot de passe ont une durée et un nombre bornés.
+- Dépendances : `cargo audit` (`.github/workflows/audit.yml`), Dependabot, images de base épinglées par empreinte dans le `Dockerfile`, actions par commit.
 
 ## Façon de travailler
 - Répondre à l'utilisateur en français.

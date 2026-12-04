@@ -124,7 +124,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
                     (copy_btn(&full))
                 }
             }
-            div.card-f.help { "Pour régénérer l'URL d'un projet, va dans son onglet Aperçu." }
+            div.card-f.help { "Elles marchent seulement quand l'accès des assistants est activé, et n'agissent pas dans un projet qui a accès à Docker du serveur. Pour régénérer l'URL d'un projet, va dans son onglet Aperçu." }
         }
     };
     Ok(render(&ctx, Shell { title: "Assistants IA", nav: Nav::Claude, crumbs: vec![("DevHub".into(), Some("/".into())), ("Assistants IA".into(), None)], actions: html! {} }, body))

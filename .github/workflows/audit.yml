@@ -1,0 +1,33 @@
+# Checks DevHub's Rust dependencies against the RustSec advisory database (cargo audit):
+# every week, and on a pull request that changes Cargo.toml or Cargo.lock. A known
+# vulnerability fails the run; "unmaintained" warnings are only shown.
+#
+# Shell steps only (no `uses:`), like image.yml.
+name: audit
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  pull_request:
+    paths: [Cargo.toml, Cargo.lock]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: cargo audit
+        run: |
+          cargo install --locked cargo-audit
+          cargo audit

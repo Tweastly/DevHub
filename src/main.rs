@@ -67,8 +67,9 @@ pub struct AppState {
     pub webauthn: Arc<Webauthn>,
     pub cfg: Arc<Config>,
     pub setup_token: Arc<Mutex<Option<String>>>,
-    pub reg_states: Arc<Mutex<HashMap<String, auth::PendingRegistration>>>,
-    pub auth_states: Arc<Mutex<HashMap<String, PasskeyAuthentication>>>,
+    /// WebAuthn ceremonies under way, with when they started (`auth::remember`).
+    pub reg_states: Arc<Mutex<HashMap<String, (i64, auth::PendingRegistration)>>>,
+    pub auth_states: Arc<Mutex<HashMap<String, (i64, PasskeyAuthentication)>>>,
     pub update: Arc<Mutex<updater::Info>>,
     /// CPU/memory per project, refreshed in the background so pages never wait on `docker stats`.
     pub stats: Arc<Mutex<HashMap<String, docker::Status>>>,
@@ -307,6 +308,8 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(web::overview::page))
         .route("/assets/{file}", get(web::asset))
+        .route("/assets/fonts/{file}", get(web::font))
+        .route("/assets/xterm/{file}", get(web::xterm))
         .route("/menu", get(web::menu))
         .route("/lang/{code}", get(i18n::switch))
         .route("/login", get(login_page))
@@ -831,6 +834,11 @@ async fn project_action(
         },
         _ => return Err(bad("action inconnue")),
     };
+    if let ops::Change::Volumes(text) = &change {
+        if let Err(e) = ops::volumes_allowed(&st, &who, &name, text) {
+            return Ok(fail(e));
+        }
+    }
     let is_domain = action == "domain-add";
     let renamed = (action == "rename").then(|| field("name").trim().to_ascii_lowercase());
     match ops::apply(&st, &name, change, &who.actor()).await {

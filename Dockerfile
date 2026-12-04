@@ -4,14 +4,14 @@ ARG BUILD_FROM=deps
 
 # Caddy, DevHub's HTTPS front, with the Cloudflare DNS module (wildcard certificate,
 # DEVHUB_TLS=wildcard). It runs inside DevHub's container, started by DevHub.
-FROM caddy:2-builder AS caddy-build
-RUN xcaddy build --with github.com/caddy-dns/cloudflare
+FROM caddy:2-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS caddy-build
+RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4
 # Caddy's binary alone: the final image copies it from this small layer, so a cached build
 # doesn't download the whole Go toolchain of caddy-build just to copy one file.
 FROM scratch AS caddy
 COPY --from=caddy-build /usr/bin/caddy /caddy
 
-FROM rust:1-bookworm AS deps
+FROM rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS deps
 WORKDIR /src
 # Dependencies first, in their own layer: it is reused (locally, and from the registry
 # cache on GitHub) as long as Cargo.toml and Cargo.lock don't change, so only DevHub
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # (--build-context prev-target=docker-image://…:target-cache, BUILD_FROM=restored): the
 # release profile is incremental (Cargo.toml), so rustc only recompiles what changed.
 FROM scratch AS prev-target
-FROM rust:1-bookworm AS restored
+FROM rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS restored
 WORKDIR /src
 COPY --from=prev-target / /src/target/
 
@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM scratch AS target
 COPY --from=build /src/target /
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 && rm -rf /var/lib/apt/lists/*
 # What changes least first: Caddy and its files stay cached layers, only DevHub's binary
 # (the last layer) is new on each commit.
