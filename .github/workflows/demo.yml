@@ -20,9 +20,11 @@ permissions:
   pages: write
   id-token: write
 
+# A run in progress always finishes (main can move faster than a demo is built): the
+# newest commit waits for it, older waiting ones are dropped.
 concurrency:
   group: demo
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
