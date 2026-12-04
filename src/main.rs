@@ -732,6 +732,7 @@ async fn project_action(
         "rename" => ops::Change::Rename(field("name").trim().to_ascii_lowercase()),
         "describe" => ops::Change::Describe(field("description").to_string()),
         "color" => ops::Change::Color(field("hue").trim().parse().map_err(|_| fail("couleur invalide".into()).into_response())?),
+        "icon" => ops::Change::Icon(Some(field("icon").trim()).filter(|i| !i.is_empty()).map(String::from)),
         "autostart" => ops::Change::Autostart(field("on") == "1"),
         "auto-domain" => ops::Change::AutoDomain(field("on") == "1"),
         // Mounting the server's Docker gives the project the whole server: the owner only.
@@ -831,6 +832,7 @@ async fn project_action(
                 "rename" => format!("Projet renommé en {}.", renamed.as_deref().unwrap_or("")),
                 "describe" => "Description enregistrée.".into(),
                 "color" => "Couleur enregistrée.".into(),
+                "icon" => "Icône enregistrée.".into(),
                 "autostart" if field("on") == "1" => "Démarrage automatique activé.".into(),
                 "autostart" => "Démarrage automatique désactivé.".into(),
                 "auto-domain" if field("on") == "1" => "Adresse automatique réactivée.".into(),

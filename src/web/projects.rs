@@ -42,9 +42,18 @@ pub fn last_activity(ctx: &Ctx) -> HashMap<String, i64> {
     m
 }
 
-pub fn sort_by_activity(ctx: &Ctx, rows: &mut [Row]) {
+/// Projects (of one container or several) by their latest activity, newest first.
+pub fn sort_items_by_activity(ctx: &Ctx, items: &mut [super::stack::Item]) {
+    use super::stack::Item;
     let act = last_activity(ctx);
-    rows.sort_by_key(|r| std::cmp::Reverse(act.get(&r.p.name).copied().unwrap_or(r.p.created_at)));
+    let last = |i: &Item| {
+        let own = match i {
+            Item::Stack(s, _) => act.get(&s.name).copied().unwrap_or(s.created_at),
+            Item::Solo(_) => 0,
+        };
+        i.rows().iter().map(|r| act.get(&r.p.name).copied().unwrap_or(r.p.created_at)).fold(own, i64::max)
+    };
+    items.sort_by_key(|i| std::cmp::Reverse(last(i)));
 }
 
 pub fn mem_cell(ctx: &Ctx, r: &Row) -> Markup {
@@ -134,15 +143,6 @@ fn bulk_bar(ctx: &Ctx) -> Markup {
 }
 
 /// `select`: a checkbox column for the bulk actions (projects page only).
-pub fn table(ctx: &Ctx, rows: &[Row], back: &str, select: bool) -> Markup {
-    html! {
-        table.tbl.cards.ptbl {
-            (table_head(select))
-            tbody { @for r in rows { (table_row(ctx, r, back, select)) } }
-        }
-    }
-}
-
 fn table_head(select: bool) -> Markup {
     html! { thead { tr { @if select { th.psel-c { span.sr { "Sélection" } } } th { "Projet" } th { "État" } th.num { "CPU" } th { "Mémoire" } th { "Accès" } th.num { "Actions" } } } }
 }
@@ -163,7 +163,7 @@ fn table_row(ctx: &Ctx, r: &Row, back: &str, select: bool) -> Markup {
 
 /// Project card: the whole top opens the project; one line of badges (the ones that don't
 /// fit are cut); quiet actions, the orange button only to start a stopped project.
-fn card(ctx: &Ctx, r: &Row) -> Markup {
+pub fn card(ctx: &Ctx, r: &Row, back: &str) -> Markup {
     let p = &r.p;
     let n = &p.name;
     let base = format!("/projects/{n}");
@@ -245,16 +245,16 @@ fn card(ctx: &Ctx, r: &Row) -> Markup {
                     a.btn.sm.ghost href={(base) "/logs"} data-reload { "Journaux" }
                     @if manages {
                         form.inline.end method="post" action={(base) "/restart"} {
-                            input type="hidden" name="back" value="/projects";
+                            input type="hidden" name="back" value=(back);
                             button.icon-btn.sm type="submit" title="Redémarrer" aria-label={"Redémarrer " (n)} { (icon("refresh")) }
                         }
                     }
                 } @else if r.s.state == "absent" {
-                    @if manages { (build_button(ctx, n, "/projects", "sm")) }
+                    @if manages { (build_button(ctx, n, back, "sm")) }
                     @if ctx.profile.admin { a.btn.sm.ghost href={"/audit?project=" (n)} { "Journal" } }
                 } @else {
                     @if manages {
-                        form.inline method="post" action={(base) "/start"} { input type="hidden" name="back" value="/projects"; button.btn.sm.primary { (icon_c("play", "sm")) "Démarrer" } }
+                        form.inline method="post" action={(base) "/start"} { input type="hidden" name="back" value=(back); button.btn.sm.primary { (icon_c("play", "sm")) "Démarrer" } }
                     }
                     a.btn.sm.ghost href={(base) "/logs"} data-reload { "Journaux" }
                 }
@@ -317,17 +317,7 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         "name" => shown.sort_by(|a, b| a.name().cmp(b.name())),
         "cpu" => shown.sort_by(|a, b| b.cpu().total_cmp(&a.cpu())),
         "ram" => shown.sort_by_key(|i| std::cmp::Reverse(i.mem())),
-        _ => {
-            let act = last_activity(&ctx);
-            let last = |i: &Item| {
-                let own = match i {
-                    Item::Stack(s, _) => act.get(&s.name).copied().unwrap_or(s.created_at),
-                    Item::Solo(_) => 0,
-                };
-                i.rows().iter().map(|r| act.get(&r.p.name).copied().unwrap_or(r.p.created_at)).fold(own, i64::max)
-            };
-            shown.sort_by_key(|i| std::cmp::Reverse(last(i)));
-        }
+        _ => sort_items_by_activity(&ctx, &mut shown),
     }
     // Stacks imported before projects held several containers: offered for « Regrouper ».
     let piles = if ctx.profile.admin && query.is_none() {
@@ -431,8 +421,8 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             div.pgrid.selectable {
                 @for i in &shown {
                     @match i {
-                        Item::Solo(r) => (card(&ctx, r)),
-                        Item::Stack(s, rows) => (stack::list_card(&ctx, s, rows)),
+                        Item::Solo(r) => (card(&ctx, r, back)),
+                        Item::Stack(s, rows) => (stack::list_card(&ctx, s, rows, back)),
                     }
                 }
             }
