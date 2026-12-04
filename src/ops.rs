@@ -118,6 +118,8 @@ pub enum Change {
     Describe(String),
     /// Hue (0–359) of the project's colour (avatar, charts).
     Color(i64),
+    /// Icon of a container of a project (`web::stack::CONTAINER_ICONS`); None = its role's.
+    Icon(Option<String>),
     Autostart(bool),
     AutoDomain(bool),
     /// Mounts the server's Docker socket in the container (owner only); recreates it.
@@ -152,6 +154,7 @@ impl Change {
             Change::Rename(_) => "rename",
             Change::Describe(_) => "describe",
             Change::Color(_) => "color",
+            Change::Icon(_) => "icon",
             Change::Autostart(_) => "autostart",
             Change::AutoDomain(_) => "auto-domain",
             Change::DockerAccess(_) => "docker-access",
@@ -753,6 +756,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
         }
         Change::Color(hue) => {
             db::set_color(&st.db.lock().unwrap(), name, hue).map_err(internal)?;
+            return Ok(());
+        }
+        Change::Icon(icon) => {
+            if icon.as_deref().is_some_and(|i| !crate::web::stack::CONTAINER_ICONS.iter().any(|(k, _)| *k == i)) {
+                return Err("icône inconnue".into());
+            }
+            db::set_container_icon(&st.db.lock().unwrap(), name, icon.as_deref()).map_err(internal)?;
             return Ok(());
         }
         Change::AutoDomain(on) => {
