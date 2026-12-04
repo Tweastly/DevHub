@@ -1,9 +1,18 @@
-# Builds DevHub's Docker image (DevHub and its Caddy, one container) on every push to main
-# and publishes it on GitHub's registry as ghcr.io/<owner>/<repo>:<commit> (and :latest),
-# plus :install (the same image, started on its installer), so a single visibility setting
-# covers both. DevHub's update pulls the image of the new commit: nothing is built on the
-# server. The tests run first: if `cargo test` fails, nothing is built or published. On a
-# pull request, only the tests run.
+# Builds DevHub's Docker image (DevHub and its Caddy, one container) and, on main, publishes
+# it on GitHub's registry as ghcr.io/<owner>/<repo>:<commit> (and :latest), plus :install
+# (the same image, started on its installer), so a single visibility setting covers both.
+# DevHub's update pulls the image of the new commit: nothing is built on the server.
+#
+# The tests and the image run side by side; the image is first pushed without a tag, and
+# only tagged (published) once `cargo test` has passed: if a test fails, nothing is
+# published. On a pull request, the tests run and the image is built, nothing is pushed.
+#
+# Caches, all in the same package (written from main only):
+#   :test-cache    the tests' compiled dependencies;
+#   :cache         the image's layers (Caddy, dependencies…);
+#   :target-cache  the previous build's target directory: rustc only recompiles what
+#                  changed (incremental release profile). Labelled with a key (Dockerfile,
+#                  base images): a different key starts again from the dependencies layer.
 #
 # Shell steps only (no `uses:`), so it runs whatever the repository's allowed-actions policy is.
 name: image
@@ -22,52 +31,121 @@ concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  # Caches are written by main only; pull requests read them.
+  WRITE_CACHE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
 jobs:
   test:
     runs-on: ubuntu-24.04
-    # The same compiler as the image's build stage (Dockerfile: rust:1-bookworm).
-    container: rust:1-bookworm
-    env:
-      GH_TOKEN: ${{ github.token }}
-      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout
         run: |
-          # The workspace belongs to the runner's user, not to the container's root.
-          git config --global --add safe.directory "$PWD"
           git init -q .
           git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
       - name: cargo test
-        run: cargo test --locked
+        run: |
+          IMG="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use --name devhub >/dev/null
+          # The same compiler as the image (rust:1-bookworm). The dependencies are compiled
+          # in their own layer, kept in the registry: only DevHub itself is recompiled.
+          # No full debug info (line numbers stay in backtraces): smaller and faster to build.
+          cat > /tmp/test.Dockerfile <<'EOF'
+          FROM rust:1-bookworm AS deps
+          WORKDIR /src
+          ENV CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only
+          COPY Cargo.toml Cargo.lock ./
+          RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo test --locked --no-run && rm -rf src
+          FROM deps
+          COPY . .
+          RUN touch src/main.rs && cargo test --locked
+          EOF
+          CACHE="--cache-from type=registry,ref=${IMG}:test-cache"
+          if [ "$WRITE_CACHE" = true ]; then
+            docker buildx build --progress plain -f /tmp/test.Dockerfile --target deps $CACHE \
+              --cache-to "type=registry,ref=${IMG}:test-cache,mode=max" .
+          fi
+          docker buildx build --progress plain -f /tmp/test.Dockerfile $CACHE .
 
   build:
-    # Publishes only once the tests have passed, and never from a pull request.
-    needs: test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    env:
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         run: |
           git init -q .
           git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - name: Build and push
+      - name: Build
+        id: build
         run: |
           IMG="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx create --use --name devhub >/dev/null
-          # The registry cache keeps the compiled dependencies between runs.
-          docker buildx build --push \
-            --cache-from "type=registry,ref=${IMG}:cache" \
-            --cache-to "type=registry,ref=${IMG}:cache,mode=max" \
+
+          # The previous target directory is reused only when it was built from the same
+          # Dockerfile and base images (a new compiler starts again from the dependencies).
+          KEY=$( { cat Dockerfile; for i in rust:1-bookworm caddy:2-builder debian:bookworm-slim; do
+            docker buildx imagetools inspect --raw "$i"; done; } | sha256sum | cut -c1-32)
+          PREV=$(docker buildx imagetools inspect "${IMG}:target-cache" \
+            --format '{{ index .Image.Config.Labels "devhub.key" }}' 2>/dev/null || true)
+          set -- --cache-from "type=registry,ref=${IMG}:cache" \
+            --build-arg "REVISION=${GITHUB_SHA}" --build-arg "REPOSITORY=${GITHUB_REPOSITORY}"
+          CACHE_TO=""
+          if [ "$PREV" = "$KEY" ]; then
+            echo "Reusing the previous target directory (${KEY})."
+            set -- "$@" --build-arg BUILD_FROM=restored \
+              --build-context "prev-target=docker-image://${IMG}:target-cache"
+          else
+            echo "New key ${KEY} (previous: ${PREV:-none}): building from the dependencies layer."
+            # The layers (Caddy, dependencies) are exported only when the key changes:
+            # otherwise the cache already has them, and the target directory does the rest.
+            CACHE_TO="type=registry,ref=${IMG}:cache,mode=max"
+          fi
+
+          if [ "$WRITE_CACHE" != true ]; then
+            docker buildx build --progress plain "$@" --output type=cacheonly .
+            exit 0
+          fi
+          # The image is pushed without a tag; the publish job tags it once the tests pass.
+          # Meanwhile the target directory is pushed for the next build.
+          docker buildx build --progress plain "$@" --target target --provenance=false \
+            --label "devhub.key=${KEY}" \
+            --output "type=image,name=${IMG}:target-cache,push=true,compression=zstd,compression-level=1" . \
+            > /tmp/target-cache.log 2>&1 &
+          TARGET_PID=$!
+          docker buildx build --progress plain "$@" ${CACHE_TO:+--cache-to "$CACHE_TO"} --metadata-file /tmp/meta.json \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --build-arg "REVISION=${GITHUB_SHA}" --build-arg "REPOSITORY=${GITHUB_REPOSITORY}" \
-            -t "${IMG}:${GITHUB_SHA}" -t "${IMG}:latest" .
+            --output "type=image,name=${IMG},push-by-digest=true,push=true" .
+          echo "digest=$(jq -r '."containerimage.digest"' /tmp/meta.json)" >> "$GITHUB_OUTPUT"
+          # A failed cache push only makes the next build slower.
+          wait "$TARGET_PID" || { echo "::warning::target-cache not pushed"; tail -n 30 /tmp/target-cache.log; }
+
+  publish:
+    # Only once the tests have passed, and only from main.
+    needs: [test, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Tag and push
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          IMG="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "${IMG}:${GITHUB_SHA}" -t "${IMG}:latest" "${IMG}@${DIGEST}"
           # :install, the former name of the installer: the same image, started on `devhub install`.
+          docker buildx create --use --name devhub >/dev/null
           docker buildx build --push \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --build-arg "BASE=${IMG}:${GITHUB_SHA}" \
