@@ -1882,3 +1882,39 @@ whitelist add Pseudo	whitelist add Name
 ← Retour	← Back
 ← Tous les projets	← All projects
 ↑ et ↓ rappellent les commandes précédentes.	↑ and ↓ bring back previous commands.
+ projet isolé sur son propre réseau	 project isolated on its own network
+ projets isolés, chacun sur son réseau	 projects isolated, each on its own network
+ sur le serveur, hors DevHub	 on the server, outside DevHub
+://<projet>.	://<project>.
+Accès au serveur	Server access
+Adresse et domaine →	Address and domain →
+Adresses web	Web addresses
+Aucun port ouvert par les projets : tout passe par 80 et 443.	No port opened by the projects: everything goes through 80 and 443.
+Aucun réseau partagé : chaque projet est seul sur son réseau. Lie un projet (une base de données…) dans son onglet Réseau pour qu'un autre le joigne par son nom.	No shared network: each project is alone on its network. Link a project (a database…) in its Network tab so another one reaches it by its name.
+Aucun. Dans l'onglet Réseau d'un projet : « Lier un projet ».	None. In a project's Network tab: "Link a project".
+Aucune adresse web : aucun projet n'a de port de site web.	No web address: no project has a website port.
+Autres réseaux Docker	Other Docker networks
+Certificats	Certificates
+Chaque projet a son propre réseau : les autres projets ne le joignent que s'ils y sont liés. Les conteneurs d'un même projet se joignent par leur nom court (	Each project has its own network: other projects only reach it when linked to it. Containers of the same project reach each other by their short name (
+HTTPS automatique (Caddy, Let's Encrypt)	Automatic HTTPS (Caddy, Let's Encrypt)
+Ouvert à tous	Open to all
+Pilote	Driver
+Ports ouverts	Open ports
+Réglages réseau de 	Network settings of 
+Réglages réseau	Network settings
+Réseaux privés	Private networks
+Sites des projets	Project sites
+Tout ce qui relie tes projets à Internet et entre eux : adresses web, ports ouverts sur le serveur, réseaux privés et projets liés. Chaque réglage se change dans l'onglet Réseau du projet.	Everything that connects your projects to the Internet and to each other: web addresses, ports open on the server, private networks and linked projects. Each setting is changed in the project's Network tab.
+Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub : c'est l'application qui gère l'accès.	A TCP or UDP port is open to the whole Internet, without signing in to DevHub: the application handles access.
+adresse donnée à chaque projet	address given to each project
+en plus de 80 et 443 (DevHub et les sites)	besides 80 and 443 (DevHub and the sites)
+en plus de 80 et 443 (DevHub)	besides 80 and 443 (DevHub)
+liaisons par nom sur un réseau privé	links by name on a private network
+>liaisons	links
+mot de passe (les passkeys demandent un domaine)	password (passkeys need a domain)
+ports TCP / UDP ouverts à tous	TCP / UDP ports open to all
+qui joint qui, par son nom	who reaches whom, by name
+sans nom de domaine : un port de l'IP par site	no domain name: one port of the IP per site
+sites web et ports TCP / UDP	websites and TCP / UDP ports
+un sous-domaine par projet, en HTTPS	one subdomain per project, over HTTPS
+À donner	To share

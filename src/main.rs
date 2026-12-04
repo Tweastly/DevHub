@@ -341,6 +341,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/images/remove", post(web::images::remove))
         .route("/images/prune", post(web::images::prune))
         .route("/volumes", get(web::volumes::page))
+        .route("/network", get(web::network::page))
         .route("/volumes/sizes", get(web::volumes::sizes))
         .route("/volumes/prune", post(web::volumes::prune))
         .route("/volumes/{volume}/delete", post(web::volumes::delete))
