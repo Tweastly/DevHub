@@ -64,11 +64,14 @@ jobs:
           RUN touch src/main.rs && cargo test --locked
           EOF
           CACHE="--cache-from type=registry,ref=${IMG}:test-cache"
-          if [ "$WRITE_CACHE" = true ]; then
+          set -o pipefail
+          docker buildx build --progress plain -f /tmp/test.Dockerfile $CACHE . 2>&1 | tee /tmp/test.log
+          # The dependencies layer is exported only when it was compiled again (Cargo.toml,
+          # Cargo.lock or the Rust image changed): otherwise the cache already holds it.
+          if [ "$WRITE_CACHE" = true ] && awk '/Compiling.* v[0-9]/ && !/devhub v/ { f = 1 } END { exit !f }' /tmp/test.log; then
             docker buildx build --progress plain -f /tmp/test.Dockerfile --target deps $CACHE \
               --cache-to "type=registry,ref=${IMG}:test-cache,mode=max" .
           fi
-          docker buildx build --progress plain -f /tmp/test.Dockerfile $CACHE .
 
   build:
     runs-on: ubuntu-24.04
