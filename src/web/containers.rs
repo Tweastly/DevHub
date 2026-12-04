@@ -39,6 +39,41 @@ pub async fn list(ctx: &Ctx) -> Vec<(Other, Detail)> {
     others.into_iter().zip(details).collect()
 }
 
+/// Setting: every container created outside DevHub hidden from the projects list.
+pub const HIDE_ALL: &str = "hide_others";
+
+/// What the projects list hides: (all of them, those hidden one by one).
+pub fn hidden(st: &AppState) -> (bool, std::collections::HashSet<String>) {
+    let c = st.db.lock().unwrap();
+    (db::setting(&c, HIDE_ALL).is_some(), db::hidden_containers(&c))
+}
+
+/// Shown only under « Hors DevHub » when it is hidden from the list.
+fn hidden_chip(ctx: &Ctx, o: &Other) -> Markup {
+    let (all, one) = hidden(&ctx.st);
+    html! { @if ctx.profile.admin && (all || one.contains(&o.name)) { span.chip title="Masqué de la liste des projets" { (icon_c("eye-off", "sm")) "masqué" } } }
+}
+
+/// "Masquer" / "Afficher" in the projects list (administrators).
+fn hide_button(ctx: &Ctx, o: &Other, back: &str, label: bool) -> Markup {
+    let hidden = db::hidden_containers(&ctx.st.db.lock().unwrap()).contains(&o.name);
+    html! {
+        @if ctx.profile.admin {
+            form.inline method="post" action="/containers-visibility" {
+                input type="hidden" name="name" value=(o.name);
+                input type="hidden" name="hide" value=(if hidden { "0" } else { "1" });
+                input type="hidden" name="back" value=(back);
+                @if label {
+                    button.btn.sm.ghost type="submit" { (icon_c(if hidden { "eye" } else { "eye-off" }, "sm")) @if hidden { "Afficher dans la liste" } @else { "Masquer de la liste" } }
+                } @else {
+                    @let t = if hidden { "Afficher dans la liste des projets" } else { "Masquer de la liste des projets" };
+                    button.icon-btn.sm type="submit" title=(t) aria-label={(t) " : " (o.name)} { (icon(if hidden { "eye" } else { "eye-off" })) }
+                }
+            }
+        }
+    }
+}
+
 /// The project it is followed in, if any.
 fn followed_in(ctx: &Ctx, o: &Other) -> Option<String> {
     db::followed_in(&ctx.st.db.lock().unwrap(), &o.name)
@@ -155,6 +190,7 @@ pub fn card(ctx: &Ctx, o: &Other, det: &Detail) -> Markup {
                 div.chips {
                     (kind_chip(&o.kind))
                     (followed_chip(ctx, o))
+                    (hidden_chip(ctx, o))
                     @for p in &o.ports { span.chip.mono { (port_text(p)) } }
                     @if running {
                         @if let Some(t) = det.started_at {
@@ -166,7 +202,7 @@ pub fn card(ctx: &Ctx, o: &Other, det: &Detail) -> Markup {
             }
             div.ft {
                 a.btn.sm.ghost href={(page_url(o)) "#logs"} { "Journaux" }
-                div.row.tight.end { (actions(ctx, o, running, "/projects", "")) }
+                div.row.tight.end { (hide_button(ctx, o, "/projects", false)) (actions(ctx, o, running, "/projects", "")) }
             }
         }
     }
@@ -192,8 +228,8 @@ pub fn row(ctx: &Ctx, o: &Other, select: bool) -> Markup {
                     } @else { span.mono.dim { "—" } div.bar {} }
                 }
             }
-            td.hide-m { div.row.tight { (kind_chip(&o.kind)) (followed_chip(ctx, o)) @for p in &o.ports { span.chip { (port_text(p)) } } } }
-            td { div.row.tight.end { (actions(ctx, o, running, "/projects?view=list", "")) a.btn.sm href=(page_url(o)) { "Ouvrir" } } }
+            td.hide-m { div.row.tight { (kind_chip(&o.kind)) (followed_chip(ctx, o)) (hidden_chip(ctx, o)) @for p in &o.ports { span.chip { (port_text(p)) } } } }
+            td { div.row.tight.end { (hide_button(ctx, o, "/projects?view=list", false)) (actions(ctx, o, running, "/projects?view=list", "")) a.btn.sm href=(page_url(o)) { "Ouvrir" } } }
         }
     }
 }
@@ -322,7 +358,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
                     }
                 }
             }
-            div.acts { (actions(&ctx, &o, running, &here, "")) }
+            div.acts { (hide_button(&ctx, &o, &here, true)) (actions(&ctx, &o, running, &here, "")) }
         }
         (flash(&q))
         @if !o.controllable() {
@@ -748,5 +784,38 @@ pub fn taken_note(p: &Project) -> Markup {
                 "Repris d'un conteneur de la pile compose " span.mono { (c) } " : un " code { "docker compose up" } " dans cette pile le recréerait en double, à côté de celui-ci. Retire ce service du fichier compose."
             })) }
         }
+    }
+}
+
+/// POST /containers-visibility: hides a container created outside DevHub from the projects
+/// list, or shows it again (`name`, `hide` = 1 or 0); all of them with `all` instead of `name`.
+/// Administrators. Nothing changes for the container itself, nor in its project.
+pub async fn visibility(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Response {
+    let who = match crate::auth::require_admin(&st, &jar) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let back = back_to(&f, "/projects".into());
+    let hide = f.get("hide").map(String::as_str) == Some("1");
+    let c = st.db.lock().unwrap();
+    let res = if f.contains_key("all") {
+        if !hide {
+            // Showing them all again also brings back those hidden one by one.
+            let _ = c.execute("DELETE FROM hidden_containers", []);
+        }
+        db::set_setting(&c, HIDE_ALL, hide.then_some("1")).map(|_| if hide { "Conteneurs hors DevHub masqués de la liste.".to_string() } else { "Conteneurs hors DevHub affichés de nouveau.".to_string() })
+    } else {
+        let name = f.get("name").map(|s| s.trim().to_string()).unwrap_or_default();
+        if name.is_empty() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        db::set_hidden(&c, &name, hide).map(|_| if hide { format!("{name} masqué de la liste des projets.") } else { format!("{name} affiché dans la liste des projets.") })
+    };
+    match res {
+        Ok(msg) => {
+            db::audit(&c, &who.actor(), if hide { "container.hide" } else { "container.show" }, f.get("name").map(String::as_str).unwrap_or("*"));
+            Redirect::to(&crate::with_param(&back, "ok", &msg)).into_response()
+        }
+        Err(e) => Redirect::to(&crate::with_param(&back, "err", &format!("{e:#}"))).into_response(),
     }
 }
