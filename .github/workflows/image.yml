@@ -2,7 +2,7 @@
 # and publishes it on GitHub's registry as ghcr.io/<owner>/<repo>:<commit> (and :latest),
 # plus :install (the same image, started on its installer), so a single visibility setting
 # covers both. DevHub's update pulls the image of the new commit: nothing is built on the
-# server.
+# server. The tests run first: if `cargo test` fails, nothing is built or published.
 #
 # Shell steps only (no `uses:`), so it runs whatever the repository's allowed-actions policy is.
 name: image
@@ -21,7 +21,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    # The same compiler as the image's build stage (Dockerfile: rust:1-bookworm).
+    container: rust:1-bookworm
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: cargo test
+        run: cargo test --locked
+
   build:
+    # Publishes only once the tests have passed.
+    needs: test
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
