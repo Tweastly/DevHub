@@ -6,8 +6,12 @@
 //! Isolation stays the rule: only the projects added to it are on it.
 //!
 //! A network configuration (`db::NetPreset`) is a named set of settings applied to a project
-//! in one go: public or private, automatic address, shared networks, linked projects. It is
-//! applied once: changing it later doesn't change the projects it was applied to.
+//! in one go: public or private, automatic address, ports to open, shared networks, linked
+//! projects. It is applied once: changing it later doesn't change the projects it was
+//! applied to.
+//!
+//! Who makes them: every profile that manages projects (`builds`). A shared network is
+//! deleted by an administrator, or by a profile that manages every project on it.
 
 use crate::{db, docker, ops, AppState};
 
@@ -16,6 +20,22 @@ type R<T> = Result<T, String>;
 /// A message built in each language (its words move around the name).
 pub fn say(fr: String, en: String) -> String {
     if crate::i18n::en() { en } else { fr }
+}
+
+/// Creates shared networks and configurations: administrators and profiles that manage projects.
+pub fn builds(p: &db::Profile) -> bool {
+    p.admin || p.can_manage
+}
+
+/// Deletes a shared network: an administrator, or a builder who manages all its projects.
+pub fn may_delete(p: &db::Profile, members: &[String]) -> bool {
+    p.admin || (builds(p) && members.iter().all(|m| p.manages(m)))
+}
+
+/// The ports of a configuration, from the form ("3000, 25565/tcp"), in the ports field syntax.
+pub fn port_specs(text: &str) -> R<Vec<String>> {
+    let v = ops::parse_ports(text)?;
+    Ok(v.iter().map(|s| db::PortMap { container: s.container, host: 0, tcp: s.tcp, udp: s.udp }.spec()).collect())
 }
 
 /// A shared network's name: lowercase letters, digits and dashes, starting with a letter,
@@ -124,6 +144,11 @@ pub fn plan(preset: &db::NetPreset, p: &db::Project, projects: &[db::Project]) -
     if let Some(auto) = preset.auto_domain.filter(|v| *v != p.auto_domain) {
         out.push(Step::AutoDomain(auto));
     }
+    let has: Vec<String> = p.ports.iter().map(|m| m.spec()).collect();
+    let open: Vec<String> = preset.ports.iter().filter(|s| !has.contains(s)).cloned().collect();
+    if !open.is_empty() {
+        out.push(Step::Ports(open));
+    }
     for n in &preset.networks {
         if !p.networks.iter().any(|x| x.network == docker::lan_network(n)) {
             out.push(Step::Join(n.clone()));
@@ -141,6 +166,8 @@ pub fn plan(preset: &db::NetPreset, p: &db::Project, projects: &[db::Project]) -
 pub enum Step {
     Public(bool),
     AutoDomain(bool),
+    /// Ports to add to the project's own.
+    Ports(Vec<String>),
     Join(String),
     Link(String),
 }
@@ -150,10 +177,19 @@ pub async fn apply(st: &AppState, preset: &db::NetPreset, project: &str, actor: 
     let p = ops::load(st, project)?;
     let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
     let steps = plan(preset, &p, &projects);
+    // The ports first checked with the project's own, before anything changes.
+    let ports = match steps.iter().find_map(|s| if let Step::Ports(v) = s { Some(v) } else { None }) {
+        Some(add) => {
+            let all: Vec<String> = p.ports.iter().map(|m| m.spec()).chain(add.iter().cloned()).collect();
+            Some(ops::parse_ports(&all.join(",")).map_err(|e| say(format!("{project} : {e}"), format!("{project}: {e}")))?)
+        }
+        None => None,
+    };
     for s in &steps {
         match s {
             Step::Public(v) => ops::apply(st, project, ops::Change::SetPublic(*v), actor).await?,
             Step::AutoDomain(v) => ops::apply(st, project, ops::Change::AutoDomain(*v), actor).await?,
+            Step::Ports(_) => ops::apply(st, project, ops::Change::Ports(ports.clone().unwrap_or_default()), actor).await?,
             Step::Join(n) => join(st, n, project, actor).await?,
             Step::Link(t) => ops::apply(st, project, ops::Change::Link { target: t.clone(), env: preset.link_env }, actor).await?,
         }
@@ -198,6 +234,25 @@ mod tests {
         // Already so: nothing to do.
         let same = db::NetPreset { public: Some(true), networks: vec!["front".into()], ..Default::default() };
         assert!(plan(&same, &p, &projects).is_empty());
+        // Ports: only those missing are added.
+        p.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        let ports = db::NetPreset { ports: port_specs("3000, 25565/TCP").unwrap(), ..Default::default() };
+        assert_eq!(ports.ports, vec!["3000".to_string(), "25565/tcp".to_string()]);
+        assert_eq!(plan(&ports, &p, &projects), vec![Step::Ports(vec!["25565/tcp".into()])]);
+        assert!(port_specs("80, 80").is_err() && port_specs("x").is_err());
+    }
+
+    #[test]
+    fn who_makes_and_deletes() {
+        let admin = db::Profile { admin: true, ..Default::default() };
+        let maker = db::Profile { can_manage: true, projects: vec!["site".into(), "api".into()], ..Default::default() };
+        let viewer = db::Profile { projects: vec!["site".into()], ..Default::default() };
+        assert!(builds(&admin) && builds(&maker) && !builds(&viewer));
+        let mine = ["site".to_string(), "api".to_string()];
+        let shared = ["site".to_string(), "pg".to_string()];
+        assert!(may_delete(&maker, &mine) && may_delete(&maker, &[]));
+        assert!(!may_delete(&maker, &shared), "a project it doesn't manage is on it");
+        assert!(may_delete(&admin, &shared) && !may_delete(&viewer, &[]));
     }
 
     #[test]

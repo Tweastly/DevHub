@@ -1948,6 +1948,7 @@ body.setup-page { min-height: 100vh; display: grid; place-items: center; padding
 .netpage .pgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .netpage .pgrid .sel { height: 34px; min-height: 34px; width: 100%; }
 .netpage .pgrid input { width: 100%; }
+.netpage .pgrid .pports { grid-column: 1 / -1; }
 .netpage .pform input[type=checkbox] { width: auto; flex: none; }
 .netpage .net-made .lk-row { min-width: 0; }
 .netpage .net-made .lk-row form { margin-left: auto; }

@@ -1999,3 +1999,5 @@ facultatif	optional
 Description	Description
 Site public	Public site
 Supprimer le réseau	Delete the network
+Ajoutés s'ils manquent, les autres ports du projet restent. Un nombre seul = un site web, /tcp ou /udp = un port public.	Added if missing, the project's other ports stay. A number alone = a website, /tcp or /udp = a public port.
+Ports à ouvrir	Ports to open

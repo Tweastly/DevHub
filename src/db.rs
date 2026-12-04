@@ -719,6 +719,9 @@ pub struct NetPreset {
     /// Linking a database also adds its connection URL to the variables.
     #[serde(default)]
     pub link_env: bool,
+    /// Ports opened if missing ("3000", "25565/tcp"); the project's other ports stay.
+    #[serde(default)]
+    pub ports: Vec<String>,
 }
 
 pub fn net_presets(c: &Connection) -> Vec<NetPreset> {
