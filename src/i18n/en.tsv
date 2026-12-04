@@ -21,18 +21,23 @@
  : Réglages → Connecteurs → Ajouter un connecteur personnalisé.	: Settings → Connectors → Add custom connector.
  : active le mode développeur, puis crée un connecteur avec cette URL (authentification OAuth).	: turn on developer mode, then create a connector with this URL (OAuth authentication).
  : ajoute-le d'abord dans ses ports	: add it to its ports first
+ : argument de construction « 	: build argument “
  : choisis un autre nom de pile	: choose another stack name
+ : des arguments de construction utilisent ${…} : DevHub ne les remplace pas	: some build arguments use ${…}: DevHub doesn't replace them
  : image non retéléchargée, version locale gardée : 	: image not downloaded again, local version kept: 
  : le domaine est-il sur ce compte, et le jeton a-t-il Zone › DNS › Modifier sur ce domaine ?	: is the domain on this account, and does the token have Zone › DNS › Edit on this domain?
+ : le dépôt qui contient ce fichier, avec 	: the repository holding this file, with 
  : le mot de passe circule en clair	: the password travels in clear text
  : les images ghcr.io privées ne pourront pas être téléchargées.	: private ghcr.io images can't be downloaded.
  : ouvre ces ports dans le pare-feu du serveur	: open these ports in the server's firewall
  : pas de certificat HTTPS. 	: no HTTPS certificate. 
  : pas le droit	: not allowed
  : ports 80 et 443 ouverts, certificat valide	: ports 80 and 443 open, valid certificate
+ : reconstruction de l'image lancée.	: image rebuild started.
  : s'il ne mène pas à ce serveur, supprime-le.	: if it doesn't lead to this server, delete it.
  : seul le premier a été corrigé, supprime les autres.	: only the first one was fixed, delete the others.
  : supprime-le dans Cloudflare, puis réessaie.	: delete it in Cloudflare, then try again.
+ : « build.	: “build.
  = port TCP ou UDP public (jeux). « Page web » utilise 8000, « Minecraft Java » 25565/tcp, « Minecraft Bedrock » 19132/udp par défaut.	 = public TCP or UDP port (games). “Web page” uses 8000, “Minecraft Java” 25565/tcp, “Minecraft Bedrock” 19132/udp by default.
  = site web via sous-domaine HTTPS, 	 = website via HTTPS subdomain, 
  Ajoute le port 	 Add port 
@@ -99,6 +104,7 @@
  en cours de création… 	 being created… 
  en ligne sur 	 online out of 
  en moyenne	 on average
+ en option. DevHub le clone et construit l'image sur le serveur, dans un conteneur temporaire. Un dépôt GitHub privé passe par le compte connecté dans Mon profil.	 optional. DevHub clones it and builds the image on the server, in a temporary container. A private GitHub repository goes through the account connected in My profile.
  en tout	 in total
  est actif : chaque nouveau projet est en HTTPS tout de suite, et un nom inconnu affiche la page 404 de DevHub.	 is active: each new project is on HTTPS right away, and an unknown name shows DevHub's 404 page.
  est ajouté à ses variables.	 is added to its variables.
@@ -199,15 +205,22 @@
  »	”
  » (un chemin absolu, ex. /data)	” (an absolute path, e.g. /data)
  » (un seul nom, sans espace, ex. nginx:latest)	” (a single name, no space, e.g. nginx:latest)
+ » (une adresse https://…, avec #branche en option)	” (an https://… address, with an optional #branch)
+ » : indique le dépôt Git qui contient ce fichier (champ « Dépôt Git »)	”: give the Git repository holding this file (“Git repository” field)
  » ajouté. Tu peux maintenant te connecter depuis cet appareil.	” added. You can now sign in from this device.
  » ajoutée au catalogue	” added to the catalog
  » enregistrée.	” saved.
  » est encore utilisé par un conteneur	” is still used by a container
  » est monté par un projet : retire-le de ses Paramètres d'abord.	” is mounted by a project: remove it from its Settings first.
  » est réservé, choisis un autre nom	” is reserved, choose another name
+ » hors du dossier	” outside the folder
+ » hors du dépôt	” outside the repository
+ » invalide	” invalid
  » n'est pas un nom de domaine valide (exemple : dev.mondomaine.fr)	” isn't a valid domain name (example: dev.mydomain.com)
  » n'existe pas, a été renommé ou supprimé, ou ton profil ne peut pas le voir.	” doesn't exist, was renamed or deleted, or your profile can't see it.
+ » non pris en charge, ignoré	” not supported, ignored
  » pour confirmer la suppression.	” to confirm the deletion.
+ » sans valeur, ignoré	” without a value, ignored
  » supprimé.	” deleted.
  » · choisis le dossier	” · choose the folder
  » · installée 	” · installed 
@@ -218,11 +231,12 @@
  épinglé.	 pinned.
  — Node, Rust, Python, Go, Debian, une page web prête à l'emploi ou ton image Docker	 — Node, Rust, Python, Go, Debian, a ready-to-use web page or your Docker image
 (commande exécutée, pas de réponse)	(command run, no answer)
+(facultatif)	(optional)
+(reconstruction depuis Git)	(rebuilt from Git)
 ) : les passkeys exigent HTTPS hors de localhost	): passkeys need HTTPS outside localhost
 ) : ses ressources ne peuvent pas être limitées depuis le panel.	): its resources can't be limited from the panel.
 ) et un certificat sans avertissement. Tes projets et tes réglages sont gardés : DevHub redémarre en quelques secondes, puis tu crées ton passkey sur le domaine.	) and a certificate without warning. Your projects and settings are kept: DevHub restarts in a few seconds, then you create your passkey on the domain.
 ) ou ChatGPT (connecteur personnalisé, mode développeur), colle cette URL :	) or ChatGPT (custom connector, developer mode), paste this URL:
-) ou un dossier du serveur ne peuvent pas l'être : ils sont signalés avant de créer quoi que ce soit.	) or a folder of the server can't be: they are listed before anything is created.
 ) sont proposés, privés compris.	) are offered, private ones included.
 ), et la connexion par mot de passe (les passkeys exigent un domaine).	), and password sign-in (passkeys need a domain).
 ), puis te ramène ici.	), then brings you back here.
@@ -238,7 +252,7 @@
 , et 	, and 
 , et plugins 	, and plugins 
 , le total réservé (	, the total reserved (
-, les volumes nommés. Une image à construire (	, named volumes. An image to build (
+, les volumes nommés. Un dossier du serveur ne peut pas l'être : il est signalé avant de créer quoi que ce soit.	, named volumes. A folder of the server can't be: it is listed before anything is created.
 , lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (	, linked to the file's other services: they reach each other by their service name, as with compose (
 , noms 	, names 
 , proxy Cloudflare	, Cloudflare proxy
@@ -445,6 +459,7 @@ Choisir une image	Choose an image
 Choisis d'abord ton mot de passe ci-dessous.	Choose your password below first.
 Choisis un point de départ. Tu pourras en créer d'autres depuis le tableau de bord, aussi depuis une image Docker ou un dépôt Git.	Choose a starting point. You can create more from the dashboard, also from a Docker image or a Git repository.
 Clique sur un fichier texte pour l'éditer ici.	Click a text file to edit it here.
+Clonage de 	Cloning 
 Clonage du dépôt Git	Cloning the Git repository
 Cloner tes dépôts privés dans un projet	Clone your private repositories into a project
 Cloné dans /workspace au premier démarrage. Dépôt privé : 	Cloned into /workspace on first start. Private repository: 
@@ -488,6 +503,8 @@ Connexion · DevHub	Sign in · DevHub
 Connexions autorisées	Allowed connections
 Conseil : 	Tip: 
 Construction	Building
+Construction de l'image	Building the image
+Construction de l'image · 	Building the image · 
 Construire	Build
 Conteneur	Container
 Conteneur créé hors de la liste des projets de DevHub	Container created outside DevHub's project list
@@ -570,6 +587,7 @@ Docker Hub limite les téléchargements anonymes (trop de requêtes). Réessaie 
 Docker du serveur	Server's Docker
 Docker refuse ces limites (	Docker refuses these limits (
 Docker refuse ces limites : 	Docker refuses these limits: 
+Dockerfile « 	Dockerfile “
 Domaine du panel	Panel domain
 Domaine enregistré dans la configuration du serveur	Domain saved in the server's configuration
 Domaine et HTTPS	Domain and HTTPS
@@ -905,6 +923,7 @@ Ports à exposer	Ports to expose
 Pour accéder à tes 	To reach your 
 Pour l'avatar et les graphiques du projet.	For the project's avatar and charts.
 Pour les projets sans limites à eux (onglet Paramètres de chaque projet).	For projects without their own limits (Settings tab of each project).
+Pour les services avec 	For services with 
 Pour prouver que c'est bien toi qui as installé ce serveur, tape le code affiché dans ses journaux au démarrage.	To prove you're the one who installed this server, type the code shown in its logs at startup.
 Pour régénérer l'URL d'un projet, va dans son onglet Aperçu.	To regenerate a project's URL, go to its Overview tab.
 Pour un bouton « Se connecter avec GitHub » : crée une OAuth App sur GitHub (Settings → Developer settings) avec l'URL de retour 	For a “Sign in with GitHub” button: create an OAuth App on GitHub (Settings → Developer settings) with the callback URL 
@@ -1192,6 +1211,7 @@ autre DevHub · 	other DevHub ·
 avant la création	before creation
 base de données · 5432	database · 5432
 bash, avec couleurs, éditeurs et raccourcis	bash, with colors, editors and shortcuts
+branche invalide : « 	invalid branch: “
 c'est l'application qui gère l'accès.	the application handles access.
 ce conteneur est celui de DevHub : il ne se pilote pas d'ici	this container is DevHub's: it isn't controlled from here
 ce projet n'expose aucun port web	this project exposes no web port
@@ -1208,6 +1228,7 @@ chemin manquant	missing path
 choisis d'abord ton mot de passe, juste en dessous	choose your password first, just below
 choisis un projet	choose a project
 choisis une image	choose an image
+cible « 	target “
 client, redirect_uri ou code_verifier incorrect	wrong client, redirect_uri or code_verifier
 clique pour l'attacher, puis choisis son dossier	click to attach it, then choose its folder
 clonés dans /workspace à la création	cloned into /workspace on creation
@@ -1220,9 +1241,12 @@ connecte GitHub	connect GitHub
 connecté	connected
 connexion par mot de passe désactivée : utilise ton passkey	password sign-in disabled: use your passkey
 connexion…	connecting…
+construction de l'image impossible :	the image could not be built:
 construction déjà en cours	build already running
 construction en cours : attends qu'elle finisse	build running: wait for it to finish
 construction interrompue	build interrupted
+construite depuis 	built from 
+conteneur de construction	build container
 conteneur impossible à supprimer : 	container can't be removed: 
 conteneur introuvable : 	container not found: 
 copie de 	copy of 
@@ -1237,6 +1261,7 @@ dernières 24 h	last 24 h
 disque plein sur le serveur.	server disk full.
 domaine inconnu	unknown domain
 domaine invalide : 	invalid domain: 
+dossier « 	folder “
 décompression 	unpacking 
 déconnecté — recharge la page	disconnected — reload the page
 défaut	default
@@ -1248,6 +1273,7 @@ démarrage manuel	manual start
 démarrage…	starting…
 démarré	started
 démarré le conteneur	started the container
+dépôt Git invalide : « 	invalid Git repository: “
 dépôt GitHub de DevHub inconnu	DevHub's GitHub repository unknown
 dépôt GitHub de DevHub inconnu (DEVHUB_GITHUB_REPO)	DevHub's GitHub repository unknown (DEVHUB_GITHUB_REPO)
 dépôt GitHub introuvable	GitHub repository not found
@@ -1302,6 +1328,7 @@ jeton fine-grained	fine-grained token
 joints par leur nom sur un réseau privé, rien d'autre des autres projets	reached by their name on a private network, nothing else of other projects
 l'adresse	the address
 l'image de départ, tu pourras tout installer ensuite	the starting image, you can install everything afterwards
+l'image se construit depuis « 	the image is built from “
 la commande de l'image tourne (serveur, bot, app)	the image's command runs (server, bot, app)
 la page se met à jour toute seule, même pendant le redémarrage	the page updates by itself, even during the restart
 la whitelist du jeu décide qui entre.	the game's whitelist decides who gets in.
@@ -1343,6 +1370,8 @@ n'importe quelle image	any image
 n'importe quelle image Docker, téléchargée tout de suite	any Docker image, downloaded right away
 ne démarre pas	doesn't start
 ne répond pas	doesn't respond
+ni « image » ni « build »	neither “image” nor “build”
+nom d'argument de construction invalide	invalid build argument name
 nom de la pile invalide (a-z, 0-9 et tirets, 20 caractères max)	invalid stack name (a-z, 0-9 and hyphens, 20 characters max)
 nom de volume invalide : 	invalid volume name: 
 nom invalide	invalid name
@@ -1407,6 +1436,7 @@ réseau privé : seuls les projets liés la joignent	private network: only linke
 sans limite	no limit
 sans nom de domaine, la connexion se fait toujours par mot de passe	without a domain name, sign-in always uses the password
 sans nom · 	unnamed · 
+service « 	service “
 site web :	website :
 sous-domaine invalide : indique seulement le nom, par ex. « new » pour new.	invalid subdomain: give only the name, e.g. “new” for new.
 supprimé	deleted
@@ -1441,6 +1471,8 @@ volumes : seulement des chemins, ex. /data	volumes: paths only, e.g. /data
 volumes appliqués, mais contenu non recopié : 	volumes applied, but content not copied over: 
 whitelist add Pseudo	whitelist add Name
 « 	“
+« build » illisible	unreadable “build”
+« dockerfile_inline » non pris en charge : mets le Dockerfile dans le dépôt	“dockerfile_inline” not supported: put the Dockerfile in the repository
 · chaque projet reçoit son propre volume pour chacun	· each project gets its own volume for each
 · démarré 	· started 
 À créer	To create

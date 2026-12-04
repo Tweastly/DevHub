@@ -511,19 +511,25 @@ async fn own_image(st: &AppState) -> anyhow::Result<String> {
     info.config.and_then(|c| c.image).context("image de DevHub inconnue")
 }
 
+/// The server's Docker socket, as DevHub's container mounts it: what a short-lived
+/// container (update, image build) mounts in turn.
+pub async fn host_socket(st: &AppState) -> String {
+    let Some(me) = &st.cfg.self_container else { return "/var/run/docker.sock".into() };
+    let info = st.docker.inspect_container(me, None::<InspectContainerOptions>).await.ok();
+    info.and_then(|i| i.mounts)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|m| m.destination.as_deref() == Some("/var/run/docker.sock"))
+        .and_then(|m| m.source)
+        .unwrap_or_else(|| "/var/run/docker.sock".into())
+}
+
 /// A short-lived container of `image` that runs `devhub deploy` on DevHub's container: it
 /// outlives DevHub, which it stops and replaces.
 async fn start_helper(st: &AppState, name: &str, image: &str, settings: Vec<String>) -> anyhow::Result<()> {
     let d = &st.docker;
     let me = st.cfg.self_container.clone().context("DevHub ne tourne pas dans Docker")?;
-    let info = d.inspect_container(&me, None::<InspectContainerOptions>).await?;
-    let socket = info
-        .mounts
-        .unwrap_or_default()
-        .into_iter()
-        .find(|m| m.destination.as_deref() == Some("/var/run/docker.sock"))
-        .and_then(|m| m.source)
-        .unwrap_or_else(|| "/var/run/docker.sock".into());
+    let socket = host_socket(st).await;
     let _ = d.remove_container(name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
     let mut cmd = vec!["devhub".to_string(), "deploy".into(), "--container".into(), me, "--image".into(), image.to_string()];
     // Started by the long docker run command, the container may not carry its address (the
