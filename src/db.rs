@@ -236,6 +236,12 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS followed(container TEXT PRIMARY KEY, project TEXT NOT NULL, created_at INTEGER NOT NULL)")?;
     // Containers created outside DevHub that an administrator hid from the projects list.
     c.execute_batch("CREATE TABLE IF NOT EXISTS hidden_containers(container TEXT PRIMARY KEY)")?;
+    // Networks made from the Réseau page, that the projects chosen join, and the named network
+    // configurations applied to projects (see src/lan.rs).
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS shared_networks(name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS net_presets(name TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    )?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS stacks(
             name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', entry TEXT,
@@ -248,6 +254,8 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
     c.execute_batch("CREATE TABLE IF NOT EXISTS project_logos(name TEXT PRIMARY KEY, data BLOB NOT NULL, type TEXT NOT NULL, ver INTEGER NOT NULL)")?;
+    // Icon chosen for a container of a project (else its role's).
+    c.execute_batch("CREATE TABLE IF NOT EXISTS container_icons(name TEXT PRIMARY KEY, icon TEXT NOT NULL)")?;
     let _ = c.execute("ALTER TABLE images ADD COLUMN volumes TEXT NOT NULL DEFAULT ''", []);
     let _ = c.execute("ALTER TABLE passkeys ADD COLUMN last_used INTEGER", []);
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN passkey_id INTEGER", []);
@@ -555,6 +563,7 @@ pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("DELETE FROM projects WHERE name=?1", [name])?;
     c.execute("DELETE FROM domains WHERE project=?1", [name])?;
     c.execute("DELETE FROM project_logos WHERE name=?1", [name])?;
+    c.execute("DELETE FROM container_icons WHERE name=?1", [name])?;
     c.execute("DELETE FROM followed WHERE project=?1", [name])?;
     Ok(())
 }
@@ -567,6 +576,7 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     tx.execute("UPDATE domains SET project=?2 WHERE project=?1", params![old, new])?;
     tx.execute("UPDATE project_colors SET name=?2 WHERE name=?1", params![old, new])?;
     tx.execute("UPDATE project_logos SET name=?2 WHERE name=?1", params![old, new])?;
+    tx.execute("UPDATE container_icons SET name=?2 WHERE name=?1", params![old, new])?;
     tx.execute("UPDATE metrics SET scope=?2 WHERE scope=?1", params![old, new])?;
     tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
     tx.execute("UPDATE stack_routes SET project=?2 WHERE project=?1", params![old, new])?;
@@ -668,6 +678,82 @@ pub fn set_hidden(c: &Connection, container: &str, hidden: bool) -> anyhow::Resu
     Ok(())
 }
 
+/// A network made from the Réseau page (`docker::lan_network`): the projects chosen join it
+/// and reach each other there by their names. Its members are the projects whose `networks`
+/// hold it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedNet {
+    pub name: String,
+    pub description: String,
+    pub created_at: i64,
+}
+
+pub fn shared_networks(c: &Connection) -> Vec<SharedNet> {
+    let Ok(mut s) = c.prepare("SELECT name, description, created_at FROM shared_networks ORDER BY name") else { return Vec::new() };
+    s.query_map([], |r| Ok(SharedNet { name: r.get(0)?, description: r.get(1)?, created_at: r.get(2)? }))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+pub fn add_shared_network(c: &Connection, n: &SharedNet) -> anyhow::Result<()> {
+    c.execute("INSERT INTO shared_networks(name, description, created_at) VALUES (?1,?2,?3)", params![n.name, n.description, n.created_at])?;
+    Ok(())
+}
+
+pub fn remove_shared_network(c: &Connection, name: &str) -> anyhow::Result<()> {
+    c.execute("DELETE FROM shared_networks WHERE name=?1", [name])?;
+    Ok(())
+}
+
+/// A named network configuration, applied to a project in one go: its access, its automatic
+/// address, the shared networks it joins and the projects it links to. None = left as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetPreset {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub public: Option<bool>,
+    #[serde(default)]
+    pub auto_domain: Option<bool>,
+    #[serde(default)]
+    pub networks: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    /// Linking a database also adds its connection URL to the variables.
+    #[serde(default)]
+    pub link_env: bool,
+    /// Ports opened if missing ("3000", "25565/tcp"); the project's other ports stay.
+    #[serde(default)]
+    pub ports: Vec<String>,
+}
+
+pub fn net_presets(c: &Connection) -> Vec<NetPreset> {
+    let Ok(mut s) = c.prepare("SELECT data FROM net_presets ORDER BY name") else { return Vec::new() };
+    s.query_map([], |r| r.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).filter_map(|d| serde_json::from_str(&d).ok()).collect())
+        .unwrap_or_default()
+}
+
+pub fn net_preset(c: &Connection, name: &str) -> Option<NetPreset> {
+    let d: String = c.query_row("SELECT data FROM net_presets WHERE name=?1", [name], |r| r.get(0)).ok()?;
+    serde_json::from_str(&d).ok()
+}
+
+/// Adds the configuration, or replaces the one of the same name.
+pub fn save_net_preset(c: &Connection, p: &NetPreset) -> anyhow::Result<()> {
+    c.execute(
+        "INSERT INTO net_presets(name, data, created_at) VALUES (?1,?2,?3) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
+        params![p.name, serde_json::to_string(p)?, now()],
+    )?;
+    Ok(())
+}
+
+pub fn remove_net_preset(c: &Connection, name: &str) -> anyhow::Result<()> {
+    c.execute("DELETE FROM net_presets WHERE name=?1", [name])?;
+    Ok(())
+}
+
 /// The containers of a project of several containers, by name.
 pub fn stack_members(c: &Connection, stack: &str) -> Vec<Project> {
     list_projects(c).unwrap_or_default().into_iter().filter(|p| p.stack.as_deref() == Some(stack)).collect()
@@ -754,6 +840,21 @@ pub fn set_color(c: &Connection, name: &str, hue: i64) -> anyhow::Result<()> {
 pub fn logo_versions(c: &Connection) -> std::collections::HashMap<String, i64> {
     let Ok(mut s) = c.prepare("SELECT name, ver FROM project_logos") else { return Default::default() };
     s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+}
+
+/// Icon chosen for each container that has one (`web::stack::CONTAINER_ICONS`).
+pub fn container_icons(c: &Connection) -> std::collections::HashMap<String, String> {
+    let Ok(mut s) = c.prepare("SELECT name, icon FROM container_icons") else { return Default::default() };
+    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+}
+
+/// None: back to the icon of its role.
+pub fn set_container_icon(c: &Connection, name: &str, icon: Option<&str>) -> anyhow::Result<()> {
+    match icon {
+        Some(i) => c.execute("INSERT OR REPLACE INTO container_icons(name, icon) VALUES (?1,?2)", params![name, i])?,
+        None => c.execute("DELETE FROM container_icons WHERE name=?1", [name])?,
+    };
+    Ok(())
 }
 
 pub fn logo(c: &Connection, name: &str) -> Option<(Vec<u8>, String)> {
@@ -971,8 +1072,18 @@ pub fn metrics_insert(c: &Connection, ts: i64, rows: &[(String, f64, i64)]) {
 /// Average CPU per bucket of `span` seconds from `since` (None = no sample), plus the
 /// peak sample (cpu, ts).
 pub fn metrics_series(c: &Connection, scope: &str, since: i64, span: i64, buckets: i64) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
+    series_of(c, "cpu", scope, since, span, buckets)
+}
+
+/// Same for the memory used (Mo).
+pub fn metrics_series_mem(c: &Connection, scope: &str, since: i64, span: i64, buckets: i64) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
+    series_of(c, "mem", scope, since, span, buckets)
+}
+
+/// `col`: "cpu" or "mem" (never from a request).
+fn series_of(c: &Connection, col: &'static str, scope: &str, since: i64, span: i64, buckets: i64) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
     let mut out = vec![None; buckets as usize];
-    if let Ok(mut s) = c.prepare("SELECT (ts - ?2) / ?3 AS b, AVG(cpu) FROM metrics WHERE scope=?1 AND ts >= ?2 GROUP BY b") {
+    if let Ok(mut s) = c.prepare(&format!("SELECT (ts - ?2) / ?3 AS b, AVG({col}) FROM metrics WHERE scope=?1 AND ts >= ?2 GROUP BY b")) {
         if let Ok(rows) = s.query_map(params![scope, since, span.max(1)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) {
             for (b, v) in rows.flatten() {
                 if (0..buckets).contains(&b) {
@@ -983,7 +1094,7 @@ pub fn metrics_series(c: &Connection, scope: &str, since: i64, span: i64, bucket
     }
     let peak = c
         .query_row(
-            "SELECT cpu, ts FROM metrics WHERE scope=?1 AND ts >= ?2 ORDER BY cpu DESC LIMIT 1",
+            &format!("SELECT CAST({col} AS REAL), ts FROM metrics WHERE scope=?1 AND ts >= ?2 ORDER BY {col} DESC LIMIT 1"),
             params![scope, since],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1416,5 +1527,37 @@ mod hidden_tests {
         set_hidden(&c, "solo", true).unwrap();
         set_hidden(&c, "solo", false).unwrap();
         assert_eq!(hidden_containers(&c).into_iter().collect::<Vec<_>>(), vec!["lefournil-dev-db-1".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn container_icon_follows_rename_and_goes_with_delete() {
+        let c = open(":memory:").unwrap();
+        set_container_icon(&c, "shop-worker", Some("clock")).unwrap();
+        set_container_icon(&c, "shop-db", Some("database")).unwrap();
+        set_container_icon(&c, "shop-db", None).unwrap();
+        assert_eq!(container_icons(&c).get("shop-worker").map(String::as_str), Some("clock"));
+        assert!(!container_icons(&c).contains_key("shop-db"));
+        rename_project(&c, "shop-worker", "shop-jobs").unwrap();
+        assert_eq!(container_icons(&c).get("shop-jobs").map(String::as_str), Some("clock"));
+        delete_project(&c, "shop-jobs").unwrap();
+        assert!(container_icons(&c).is_empty());
+    }
+
+    #[test]
+    fn memory_history_like_the_cpu() {
+        let c = open(":memory:").unwrap();
+        metrics_insert(&c, 1000, &[(String::new(), 10.0, 500)]);
+        metrics_insert(&c, 1060, &[(String::new(), 30.0, 700)]);
+        metrics_insert(&c, 4000, &[(String::new(), 20.0, 900)]);
+        let (series, peak) = metrics_series_mem(&c, "", 0, 3600, 2);
+        assert_eq!(series, vec![Some(600.0), Some(900.0)]);
+        assert_eq!(peak, Some((900.0, 4000)));
+        let (_, cpu_peak) = metrics_series(&c, "", 0, 3600, 2);
+        assert_eq!(cpu_peak, Some((30.0, 1060)));
     }
 }

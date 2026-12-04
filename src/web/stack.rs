@@ -22,8 +22,88 @@ pub enum Role {
     Service,
     /// No port: background jobs.
     Worker,
+    /// The roles below are recognised by their image (Traefik, RabbitMQ, Meilisearch…).
+    Proxy,
+    Admin,
+    Auth,
+    Monitoring,
+    Search,
+    Ai,
+    Mail,
+    Queue,
+    Storage,
     Cache,
     Database,
+}
+
+/// Icons a container can be given instead of its role's (« Changer l'icône »): key, label.
+pub const CONTAINER_ICONS: &[(&str, &str)] = &[
+    ("browser", "Front"),
+    ("globe", "Web"),
+    ("server", "API"),
+    ("box", "Service"),
+    ("refresh", "Tâches de fond"),
+    ("clock", "Tâches planifiées"),
+    ("proxy", "Proxy"),
+    ("sliders", "Administration"),
+    ("key", "Authentification"),
+    ("activity", "Supervision"),
+    ("search", "Recherche"),
+    ("sparkles", "IA"),
+    ("mail", "E-mails"),
+    ("queue", "File de messages"),
+    ("bucket", "Stockage de fichiers"),
+    ("memory", "Cache"),
+    ("database", "Base de données"),
+    ("terminal", "Console"),
+    ("network", "Réseau"),
+    ("lock", "Sécurité"),
+    ("cpu", "Calcul"),
+    ("cloud", "Cloud"),
+    ("folder", "Fichiers"),
+    ("git", "Git"),
+    ("nodejs", "Node.js"),
+    ("python", "Python"),
+    ("rust", "Rust"),
+    ("go", "Go"),
+    ("cube", "Jeu"),
+    ("players", "Utilisateurs"),
+];
+
+/// The icon shown for a container: the one chosen for it, else its role's.
+pub fn container_icon(ctx: &Ctx, p: &Project, role: Role) -> &'static str {
+    ctx.icons
+        .get(&p.name)
+        .and_then(|k| CONTAINER_ICONS.iter().find(|(c, _)| c == k))
+        .map(|(c, _)| *c)
+        .unwrap_or(role.icon())
+}
+
+/// The container's icon; with « manage », a button that opens the icons to choose from.
+pub fn icon_picker(ctx: &Ctx, p: &Project, role: Role, class: &str, back: &str) -> Markup {
+    let current = container_icon(ctx, p, role);
+    let chosen = ctx.icons.contains_key(&p.name);
+    let cls = format!("cic {class}");
+    html! {
+        @if ctx.profile.manages(&p.name) {
+            details.pmore.cicon {
+                summary class=(cls) title="Changer l'icône" aria-label={"Changer l'icône de " (p.short_name())} { (icon(current)) }
+                form.pmenu.icon-menu method="post" action={"/projects/" (p.name) "/icon"} {
+                    input type="hidden" name="back" value=(back);
+                    div.icon-grid role="group" aria-label="Icônes" {
+                        @for (k, label) in CONTAINER_ICONS {
+                            button type="submit" name="icon" value=(k) class=(if *k == current { "on" } else { "" }) title=(label) aria-label=(label) aria-pressed=(if *k == current { "true" } else { "false" }) { (icon(k)) }
+                        }
+                    }
+                    button.pmi type="submit" name="icon" value="" disabled[!chosen] {
+                        (icon_c("refresh", "sm")) "Selon le rôle (" (role.label()) ")"
+                    }
+                }
+            }
+        } @else {
+            span class=(cls) title=(role.label()) { (icon(current)) }
+        }
+    }
 }
 
 /// The image's own name: "docker.io/library/postgres:16" → "postgres".
@@ -49,6 +129,22 @@ impl Role {
         if p.is_database() || is(&["postgres", "postgis", "mysql", "mariadb", "mongo", "timescaledb", "clickhouse", "couchdb", "influxdb"]) {
             return Role::Database;
         }
+        let by_image: &[(&[&str], Role)] = &[
+            (&["minio", "seaweedfs", "garage", "localstack"], Role::Storage),
+            (&["rabbitmq", "kafka", "cp-kafka", "redpanda", "nats", "mosquitto", "emqx", "activemq"], Role::Queue),
+            (&["elasticsearch", "opensearch", "meilisearch", "typesense", "solr", "manticore"], Role::Search),
+            (&["mailpit", "mailhog", "mailcatcher", "postfix", "maildev", "stalwart"], Role::Mail),
+            (&["ollama", "open-webui", "localai", "vllm", "text-generation-inference"], Role::Ai),
+            (&["grafana", "prometheus", "loki", "uptime-kuma", "netdata", "jaeger", "alertmanager", "cadvisor", "node-exporter"], Role::Monitoring),
+            (&["keycloak", "authentik", "authelia", "oauth2-proxy", "zitadel", "logto"], Role::Auth),
+            (&["adminer", "pgadmin", "pgadmin4", "phpmyadmin", "mongo-express", "redis-commander", "redisinsight", "portainer", "dozzle"], Role::Admin),
+            (&["traefik", "caddy", "haproxy", "envoy", "nginx-proxy", "nginx-proxy-manager", "varnish"], Role::Proxy),
+        ];
+        for (names, role) in by_image {
+            if names.iter().any(|n| base == *n || base.starts_with(&format!("{n}-"))) {
+                return *role;
+            }
+        }
         if entry == Some(p.name.as_str()) {
             return Role::Entry;
         }
@@ -68,6 +164,15 @@ impl Role {
             Role::Api => "API",
             Role::Service => "Service",
             Role::Worker => "Tâches de fond",
+            Role::Proxy => "Proxy",
+            Role::Admin => "Administration",
+            Role::Auth => "Authentification",
+            Role::Monitoring => "Supervision",
+            Role::Search => "Recherche",
+            Role::Ai => "IA",
+            Role::Mail => "E-mails",
+            Role::Queue => "File de messages",
+            Role::Storage => "Stockage de fichiers",
             Role::Cache => "Cache",
             Role::Database => "Base de données",
         }
@@ -79,6 +184,15 @@ impl Role {
             Role::Api => "server",
             Role::Service => "box",
             Role::Worker => "refresh",
+            Role::Proxy => "proxy",
+            Role::Admin => "sliders",
+            Role::Auth => "key",
+            Role::Monitoring => "activity",
+            Role::Search => "search",
+            Role::Ai => "sparkles",
+            Role::Mail => "mail",
+            Role::Queue => "queue",
+            Role::Storage => "bucket",
             Role::Cache => "memory",
             Role::Database => "database",
         }
@@ -319,7 +433,8 @@ pub fn group(rows: Vec<Row>, stacks: &[db::Stack]) -> Vec<Item> {
 fn sort_members(s: &db::Stack, rows: &mut [Row]) {
     let members: Vec<Project> = rows.iter().map(|r| r.p.clone()).collect();
     let entry = db::stack_entry(s, &members).map(|e| e.name);
-    rows.sort_by_key(|r| (Role::of(&r.p, entry.as_deref()).rank(), r.p.short_name().to_string()));
+    // The entry first, whatever it is (an admin page can be the project's address).
+    rows.sort_by_key(|r| (entry.as_deref() != Some(r.p.name.as_str()), Role::of(&r.p, entry.as_deref()).rank(), r.p.short_name().to_string()));
 }
 
 /// "n/m en ligne" pill class: all, some, none running.
@@ -380,7 +495,7 @@ fn crow(ctx: &Ctx, r: &Row, entry: Option<&str>) -> Markup {
     let state = crate::ops::shown_state(&ctx.st, n, &r.s.state);
     html! {
         div.crow {
-            span.cic title=(role.label()) { (icon(role.icon())) }
+            span.cic title=(role.label()) { (icon(container_icon(ctx, &r.p, role))) }
             span.nm { (r.p.short_name()) " " span { (image_short(&r.p.image)) } }
             span.st {
                 span class={"dot " (state)} data-live={(n) ":dot"} {}
@@ -394,7 +509,7 @@ fn crow(ctx: &Ctx, r: &Row, entry: Option<&str>) -> Markup {
 }
 
 /// Card of a project of several containers on the projects page (maquette 1).
-pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row]) -> Markup {
+pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str) -> Markup {
     let n = &s.name;
     let base = format!("/stacks/{n}");
     let (on, total) = (rows.iter().filter(|r| r.s.state == "running").count(), rows.len());
@@ -416,7 +531,7 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row]) -> Markup {
     let exposed = rows.iter().filter(|r| r.p.first_http().is_some() && r.p.auto_domain).count();
     let addresses = exposed + routes;
     let started = rows.iter().filter(|r| r.s.state == "running").filter_map(|r| r.d.started_at).min();
-    const SHOWN: usize = 5;
+    const SHOWN: usize = 3;
     html! {
         article.card.pcard.lift.ptint.scard style={"--pc:" (ctx.color(n))} {
             (pick(ctx, n))
@@ -448,11 +563,9 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row]) -> Markup {
                     }
                 }
                 @if !rows.is_empty() {
-                    div.cstack {
-                        @for r in rows.iter().take(SHOWN) { (crow(ctx, r, entry_name.as_deref())) }
-                        @if rows.len() > SHOWN {
-                            div.crow.more { "+ " (rows[SHOWN..].iter().map(|r| r.p.short_name()).collect::<Vec<_>>().join(", ")) }
-                        }
+                    // Past three containers, the list scrolls (three rows and a half show).
+                    div class=(if rows.len() > SHOWN { "cstack scroll" } else { "cstack" }) {
+                        @for r in rows { (crow(ctx, r, entry_name.as_deref())) }
                     }
                 } @else {
                     p.stopnote { "Aucun conteneur" }
@@ -472,13 +585,13 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row]) -> Markup {
             div.ft {
                 @if let Some(u) = url.as_ref().filter(|_| entry_running) { a.btn.sm href=(u) target="_blank" rel="noopener" { "Ouvrir le site" } }
                 @if on == 0 && total > 0 && manages {
-                    form.inline method="post" action={(base) "/start"} { input type="hidden" name="back" value="/projects"; button.btn.sm.primary { (icon_c("play", "sm")) "Tout démarrer" } }
+                    form.inline method="post" action={(base) "/start"} { input type="hidden" name="back" value=(back); button.btn.sm.primary { (icon_c("play", "sm")) "Tout démarrer" } }
                 }
                 a.btn.sm.ghost href={(base) "/logs"} { "Journaux" }
                 @if ctx.profile.admin { a.btn.sm.ghost.hide-m href={(base) "/add"} title="Ajouter un conteneur" { (icon_c("plus", "sm")) "Conteneur" } }
                 @if manages && on > 0 {
                     form.inline.end method="post" action={(base) "/restart"} {
-                        input type="hidden" name="back" value="/projects";
+                        input type="hidden" name="back" value=(back);
                         button.icon-btn.sm type="submit" title="Tout redémarrer" aria-label={"Tout redémarrer " (n)} { (icon("refresh")) }
                     }
                 }
@@ -528,7 +641,7 @@ pub fn table_rows(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str, select: bo
             @let role = Role::of(&r.p, entry.as_deref());
             tr.sub {
                 @if select { td.psel-c {} }
-                td { a.cell-p href={"/projects/" (r.p.name)} { span.cic title=(role.label()) { (icon(role.icon())) } span { b.mono { (r.p.short_name()) } span.mono { (image_short(&r.p.image)) } } } }
+                td { a.cell-p href={"/projects/" (r.p.name)} { span.cic title=(role.label()) { (icon(container_icon(&ctx, &r.p, role))) } span { b.mono { (r.p.short_name()) } span.mono { (image_short(&r.p.image)) } } } }
                 td { (state_pill(ctx, &r.p.name, &r.s.state)) }
                 td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
                 td.hide-m { (super::projects::mem_cell(ctx, r)) }
@@ -761,16 +874,16 @@ fn ccard(ctx: &Ctx, v: &View, wires: &[Wire], routes: &[db::Route], r: &Row) -> 
     let cpu_max = r.p.cpus.unwrap_or(ctx.default_cpus()) * 100.0;
     let state = crate::ops::shown_state(&ctx.st, n, &r.s.state);
     html! {
-        article.ccard {
+        article.ccard id={"c-" (r.p.short_name())} {
             div.hd {
-                span.cic.lg title=(role.label()) { (icon(role.icon())) }
+                (icon_picker(ctx, &r.p, role, "lg", &format!("{here}#c-{}", r.p.short_name())))
                 div.t { a href=(cbase) { b { (r.p.short_name()) } } span { (image_short(&r.p.image)) " · " (docker::container_name(n)) } }
                 span class={"pill bare " (state)} data-live={(n) ":state"} { (state_label(&state)) }
             }
             div.bd {
                 div.row.tight {
                     span.role { (role.label()) }
-                    @if role == Role::Entry { span.tag.accent { "entrée du projet" } }
+                    @if v.entry_name() == Some(n.as_str()) { span.tag.accent { "entrée du projet" } }
                     @if let Some(b) = &r.p.build { span.tag.mono title=(b.repo) { "git" @if let Some(g) = b.git_ref.as_deref() { " · " (g) } } }
                 }
                 dl.kv {
@@ -841,7 +954,7 @@ fn ctable(ctx: &Ctx, v: &View, routes: &[db::Route]) -> Markup {
                 @for r in &v.rows {
                     @let role = Role::of(&r.p, v.entry_name());
                     tr {
-                        td { a.cell-p href={"/projects/" (r.p.name)} { span.cic { (icon(role.icon())) } span { b.mono { (r.p.short_name()) } span.mono { (image_short(&r.p.image)) } } } }
+                        td { a.cell-p href={"/projects/" (r.p.name)} { span.cic { (icon(container_icon(&ctx, &r.p, role))) } span { b.mono { (r.p.short_name()) } span.mono { (image_short(&r.p.image)) } } } }
                         td { span.role { (role.label()) } }
                         td { (state_pill(ctx, &r.p.name, &r.s.state)) }
                         td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
@@ -1187,7 +1300,7 @@ async fn picker(st: AppState, jar: CookieJar, name: String, tab: Tab) -> Result<
             @for r in &v.rows {
                 @let role = Role::of(&r.p, v.entry_name());
                 a.list-row href={"/projects/" (r.p.name) "/" (sub)} {
-                    span.cic { (icon(role.icon())) }
+                    span.cic { (icon(container_icon(&ctx, &r.p, role))) }
                     span.t { b.mono { (r.p.short_name()) } " " span.role { (role.label()) } span.mono.dim style="display:block;font-size:12px" { (image_short(&r.p.image)) } }
                     (state_pill(&ctx, &r.p.name, &r.s.state))
                     (icon_c("arrow-right", "sm"))
@@ -1256,7 +1369,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                 @for r in &v.rows {
                     @let role = Role::of(&r.p, v.entry_name());
                     a.list-row href={"/projects/" (r.p.name) "/settings"} {
-                        span.cic { (icon(role.icon())) }
+                        span.cic { (icon(container_icon(&ctx, &r.p, role))) }
                         span.t { b.mono { (r.p.short_name()) } " " span.mono.dim { (r.p.name) } }
                         (icon_c("arrow-right", "sm"))
                     }
@@ -1435,6 +1548,21 @@ mod tests {
         assert_eq!(Role::of(&game, e), Role::Service);
         // A database stays one even when chosen as entry by mistake.
         assert_eq!(Role::of(&db_, Some("shop-db")), Role::Database);
+        // Recognised by their image: their own role and icon, even as the project's entry.
+        let admin_ui = http(proj("shop-adminer", "custom", "adminer:latest"), 8080);
+        assert_eq!(Role::of(&admin_ui, Some("shop-adminer")), Role::Admin);
+        assert_eq!(Role::of(&http(proj("shop-edge", "custom", "traefik:v3"), 80), e), Role::Proxy);
+        assert_eq!(Role::of(&proj("shop-s3", "custom", "minio/minio"), e), Role::Storage);
+        assert_eq!(Role::of(&proj("shop-mq", "custom", "rabbitmq:3-management"), e), Role::Queue);
+        assert_eq!(Role::of(&proj("shop-kc", "custom", "quay.io/keycloak/keycloak:26"), e), Role::Auth);
+        assert_eq!(Role::of(&proj("shop-graf", "custom", "grafana/grafana"), e), Role::Monitoring);
+        assert_eq!(Role::Admin.icon(), "sliders");
+        // Only a name close to it: no guess.
+        assert_eq!(Role::of(&proj("shop-x", "custom", "caddyshack"), e), Role::Worker);
+        // Every role's icon can be chosen again by hand.
+        for r in [Role::Entry, Role::Web, Role::Api, Role::Service, Role::Worker, Role::Proxy, Role::Admin, Role::Auth, Role::Monitoring, Role::Search, Role::Ai, Role::Mail, Role::Queue, Role::Storage, Role::Cache, Role::Database] {
+            assert!(CONTAINER_ICONS.iter().any(|(k, _)| *k == r.icon()), "{r:?}");
+        }
         assert_eq!(image_short("ghcr.io/acme/api:1.2"), "api:1.2");
         assert_eq!(image_short("redis:7"), "redis:7");
     }

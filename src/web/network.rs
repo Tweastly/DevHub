@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::{docker, proxy};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use std::collections::{BTreeMap, HashSet};
 
 /// The project a row belongs to, as the page shows it: a project of several containers
@@ -141,6 +141,8 @@ pub(crate) enum NetKind {
     Project,
     /// A network made outside DevHub (docker compose) that a project took over is still on.
     Outside,
+    /// A shared network made from this page (`lan.rs`): the projects added to it.
+    Shared,
 }
 
 #[derive(Clone, Debug)]
@@ -194,10 +196,14 @@ pub(crate) fn plan_networks(projects: &[Project], stacks: &[db::Stack]) -> (Vec<
     let mut outside: BTreeMap<&str, Vec<Member>> = BTreeMap::new();
     for p in projects {
         for x in &p.networks {
-            outside.entry(&x.network).or_default().push(member(p, x.aliases.clone(), false));
+            let names = if docker::lan_name(&x.network).is_some() { docker::lan_aliases(p) } else { x.aliases.clone() };
+            outside.entry(&x.network).or_default().push(member(p, names, false));
         }
     }
-    nets.extend(outside.into_iter().map(|(n, members)| Net { name: n.to_string(), kind: NetKind::Outside, owner: None, members, subnet: None }));
+    nets.extend(outside.into_iter().map(|(n, members)| {
+        let kind = if docker::lan_name(n).is_some() { NetKind::Shared } else { NetKind::Outside };
+        Net { name: n.to_string(), kind, owner: None, members, subnet: None }
+    }));
     (nets, alone)
 }
 
@@ -325,17 +331,19 @@ pub(crate) fn diagram(ctx: &Ctx, projects: &[Project], focus: Option<&str>) -> M
                                 @let web = p.first_http().is_some();
                                 @let targets = dedup_names(to.get(p.name.as_str()).cloned().unwrap_or_default());
                                 @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
+                                @let lan: Vec<&str> = p.networks.iter().filter_map(|x| docker::lan_name(&x.network)).collect();
                                 div class={"node" @if web && p.public { " sel" } @if focus == Some(p.name.as_str()) { " me" }} tabindex="0"
-                                    data-name=(p.name) data-to=(targets.join(" ")) {
+                                    data-name=(p.name) data-to=(targets.join(" ")) data-lan=[(!lan.is_empty()).then(|| lan.join(" "))] {
                                     b { span class={"dot " (state)} data-live={(p.name) ":dot"} {} (short(&p.name)) }
                                     span {
                                         @if let Some(port) = super::stack::net_port(p) { ":" (port) " · " }
                                         (role.label())
                                     }
-                                    @if web || p.public_ports().next().is_some() {
+                                    @if web || p.public_ports().next().is_some() || !lan.is_empty() {
                                         span.ways {
                                             @if web { @if p.public { span.w.pub { (icon_c("globe", "sm")) "site public" } } @else { span.w { (icon_c("lock", "sm")) "site privé" } } }
                                             @for m in p.public_ports() { span.w.pub { (m.proto().to_uppercase()) " :" (m.host) } }
+                                            @for l in &lan { span.w.lan title="Réseau partagé" { (icon_c("network", "sm")) (l) } }
                                         }
                                     }
                                     @if !targets.is_empty() { span.to { "→ " (targets.iter().map(|t| short(t)).collect::<Vec<_>>().join(", ")) } }
@@ -367,6 +375,9 @@ fn web_split(public: usize, private: usize) -> String {
 pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let admin = ctx.profile.admin;
+    let builder = crate::lan::builds(&ctx.profile);
+    // Deleting a shared network counts the projects this profile doesn't see too.
+    let everyone = if builder && !admin { db::list_projects(&st.db.lock().unwrap()).unwrap_or_default() } else { Vec::new() };
     let (domains, routes) = {
         let c = st.db.lock().unwrap();
         let domains: HashMap<String, Vec<(String, u16)>> = ctx.projects.iter().map(|p| (p.name.clone(), db::domains_of(&c, &p.name))).collect();
@@ -435,6 +446,11 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         })
         .collect();
     let link_from: Vec<&Project> = ctx.projects.iter().filter(|p| ctx.profile.manages(&p.name)).collect();
+    let (shared, presets) = {
+        let c = st.db.lock().unwrap();
+        (db::shared_networks(&c), db::net_presets(&c))
+    };
+    let label = |p: &Project| { let o = owner(p); match o.container { Some(c) => format!("{} / {c}", o.project), None => o.project } };
     let who = |o: &Owner| html! {
         a.cell-p href=(o.href) {
             (ctx.avatar(&o.project, "sm", None))
@@ -485,6 +501,152 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                     span.end.hide-m.dim style="font-size:12px" { "survole un conteneur : en vert ce qu'il joint, en jaune ce qui le joint" }
                 }
                 div.card-b { (diagram(&ctx, &ctx.projects, None)) }
+            }
+        }
+
+        // ---- Shared networks and network configurations, named ----
+        div.split.wide.net-split.net-made style="margin-bottom:20px" {
+            div.card #shared {
+                div.card-h { h3 { "Réseaux partagés" } span.sub { "les projets ajoutés se joignent par leur nom" } }
+                @if shared.is_empty() {
+                    div.card-b.muted { "Aucun. Crée un réseau, puis ajoute-y les projets qui doivent se parler : ils restent isolés des autres." }
+                } @else {
+                    div.net-list {
+                        @for n in &shared {
+                            @let on = crate::lan::members(&ctx.projects, &n.name);
+                            div.net-item {
+                                div.net-h {
+                                    span.ic { (icon_c("network", "sm")) }
+                                    b { (n.name) }
+                                    @if !n.description.is_empty() { span.muted.ndesc { (n.description) } }
+                                    span.mono.dim.end.hide-m { (docker::lan_network(&n.name)) }
+                                    @if admin || (builder && crate::lan::may_delete(&ctx.profile, &crate::lan::members(&everyone, &n.name))) {
+                                        form.inline method="post" action={"/network/shared/" (n.name) "/delete"} data-confirm=(crate::lan::say(format!("Supprimer le réseau {} ?", n.name), format!("Delete the network {}?", n.name))) data-confirm-body="Ses projets le quittent et ne se joignent plus par ce réseau. Leurs autres réseaux ne changent pas." data-tone="danger" data-confirm-ok="Supprimer le réseau" {
+                                            button.icon-btn.sm.bare type="submit" title="Supprimer" aria-label={"Supprimer le réseau " (n.name)} { (icon_c("trash", "sm")) }
+                                        }
+                                    }
+                                }
+                                div.lk-list {
+                                    @if on.is_empty() { p.muted style="margin:0;font-size:13px" { "Aucun projet pour l'instant." } }
+                                    @for m in &on {
+                                        @let p = ctx.projects.iter().find(|p| &p.name == m);
+                                        div.lk-row {
+                                            (state_dot(m))
+                                            span.mono { b { (p.map(|p| label(p)).unwrap_or_else(|| m.clone())) } }
+                                            span.mono.dim.end.hide-m { @if let Some(p) = p { (docker::lan_aliases(p).join(" · ")) } }
+                                            @if ctx.profile.manages(m) {
+                                                form.inline method="post" action={"/network/shared/" (n.name) "/leave"} data-confirm=(crate::lan::say(format!("Retirer {m} du réseau {} ?", n.name), format!("Remove {m} from the network {}?", n.name))) data-confirm-body="Il ne joindra plus les autres projets de ce réseau, ni eux lui." data-tone="neutral" data-confirm-ok="Retirer" {
+                                                    input type="hidden" name="project" value=(m);
+                                                    button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (m)} { (icon_c("x", "sm")) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                @let add: Vec<&&Project> = link_from.iter().filter(|p| !on.contains(&p.name)).collect();
+                                @if !add.is_empty() {
+                                    form.row.tight.net-join method="post" action={"/network/shared/" (n.name) "/join"} {
+                                        select.sel name="project" aria-label={"Projet à ajouter au réseau " (n.name)} required {
+                                            option value="" { "Ajouter un projet…" }
+                                            @for p in &add { option value=(p.name) { (label(p)) } }
+                                        }
+                                        button.btn.sm { "Ajouter" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if builder {
+                    form.card-f.net-add method="post" action="/network/shared" {
+                        div.row {
+                            input.mono-input name="name" required maxlength="30" pattern="[a-z][a-z0-9-]*" placeholder="nom-du-reseau" aria-label="Nom du réseau" value=[q.get("name").filter(|_| q.contains_key("shared"))];
+                            input name="description" maxlength="120" placeholder="À quoi il sert (facultatif)" aria-label="Description";
+                            button.btn.sm { (icon_c("plus", "sm")) "Créer le réseau" }
+                        }
+                        p.help { "Minuscules, chiffres et tirets. Sur ce réseau, chaque projet répond à son nom." }
+                    }
+                }
+            }
+
+            div.card #presets {
+                div.card-h { h3 { "Configurations réseau" } span.sub { "des réglages nommés, appliqués à un projet en une fois" } }
+                @if presets.is_empty() {
+                    div.card-b.muted { "Aucune. Crée une configuration (par exemple « Site public » ou « Interne seulement ») pour régler un projet en un clic." }
+                } @else {
+                    div.net-list {
+                        @for pr in &presets {
+                            div.net-item {
+                                div.net-h {
+                                    span.ic { (icon_c("sliders", "sm")) }
+                                    b { (pr.name) }
+                                    @if !pr.description.is_empty() { span.muted.ndesc { (pr.description) } }
+                                    @if builder {
+                                        form.inline.end method="post" action="/network/preset/delete" data-confirm=(crate::lan::say(format!("Supprimer la configuration « {} » ?", pr.name), format!("Delete the configuration \"{}\"?", pr.name))) data-confirm-body="Les projets à qui elle a été appliquée gardent leurs réglages." data-tone="neutral" data-confirm-ok="Supprimer" {
+                                            input type="hidden" name="name" value=(pr.name);
+                                            button.icon-btn.sm.bare type="submit" title="Supprimer" aria-label={"Supprimer " (pr.name)} { (icon_c("trash", "sm")) }
+                                        }
+                                    }
+                                }
+                                div.row.tight.pchips {
+                                    @match pr.public { Some(true) => span.pill.public { (icon_c("globe", "sm")) "Public" }, Some(false) => span.pill.private { (icon_c("lock", "sm")) "Privé" }, None => {} }
+                                    @match pr.auto_domain { Some(true) => span.tag { "adresse automatique" }, Some(false) => span.tag { "sans adresse automatique" }, None => {} }
+                                    @for s in &pr.ports { span.tag.mono { (icon_c("plug", "sm")) " " (s) } }
+                                    @for n in &pr.networks { span.tag { (icon_c("network", "sm")) " " (n) } }
+                                    @for l in &pr.links { span.tag { "→ " (l) } }
+                                    @if pr.public.is_none() && pr.auto_domain.is_none() && pr.ports.is_empty() && pr.networks.is_empty() && pr.links.is_empty() { span.muted { "ne change rien" } }
+                                }
+                                @if !link_from.is_empty() {
+                                    form.row.tight.net-join method="post" action="/network/preset/apply" data-confirm=(crate::lan::say(format!("Appliquer « {} » ?", pr.name), format!("Apply \"{}\"?", pr.name))) data-confirm-body="Les réglages du projet choisi changent tout de suite. Une liaison avec une base peut recréer son conteneur (ses fichiers sont gardés)." data-tone="warn" data-confirm-ok="Appliquer" {
+                                        input type="hidden" name="name" value=(pr.name);
+                                        select.sel name="project" aria-label={"Projet auquel appliquer " (pr.name)} required {
+                                            option value="" { "Appliquer à…" }
+                                            @for p in &link_from { option value=(p.name) { (label(p)) } }
+                                        }
+                                        button.btn.sm { "Appliquer" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if builder {
+                    details.card-f.net-add.pnew open[q.contains_key("preset")] {
+                        summary { (icon_c("plus", "sm")) "Nouvelle configuration" }
+                        form.pform method="post" action="/network/preset" {
+                            div.pgrid {
+                                label.field { span.lbl { "Nom" } input name="name" required maxlength="40" placeholder="Site public" value=[q.get("name").filter(|_| q.contains_key("preset"))]; }
+                                label.field { span.lbl { "Description" } input name="description" maxlength="120" placeholder="facultatif"; }
+                                label.field { span.lbl { "Accès au site" }
+                                    select.sel name="public" { option value="" { "Ne pas changer" } option value="1" { "Public" } option value="0" { "Privé" } }
+                                }
+                                label.field { span.lbl { "Adresse automatique" }
+                                    select.sel name="auto" { option value="" { "Ne pas changer" } option value="1" { "Activée" } option value="0" { "Désactivée" } }
+                                }
+                                label.field.pports { span.lbl { "Ports à ouvrir" }
+                                    input.mono-input name="ports" maxlength="200" placeholder="3000, 25565/tcp, 19132/udp" value=[q.get("ports").filter(|_| q.contains_key("preset"))];
+                                    span.help { "Ajoutés s'ils manquent, les autres ports du projet restent. Un nombre seul = un site web, /tcp ou /udp = un port public." }
+                                }
+                            }
+                            @if !shared.is_empty() {
+                                div.field { span.lbl { "Rejoindre les réseaux partagés" }
+                                    div.checks-grid { @for n in &shared { label.row.tight { input type="checkbox" name="networks" value=(n.name); span.mono { (n.name) } } } }
+                                }
+                            }
+                            @if !ctx.projects.is_empty() {
+                                div.field { span.lbl { "Lier aux projets" }
+                                    div.checks-grid {
+                                        @for o in ctx.projects.iter().filter(|o| o.is_database()).chain(ctx.projects.iter().filter(|o| !o.is_database())) {
+                                            label.row.tight { input type="checkbox" name="links" value=(o.name); span.mono { (o.name) } @if o.is_database() { span.dim.hide-m { " · " (o.template) } } }
+                                        }
+                                    }
+                                    label.row.tight style="font-size:12.5px;margin-top:8px" { input type="checkbox" name="env" value="1" checked; span { "Ajouter l'URL de connexion des bases aux variables" } }
+                                }
+                            }
+                            div.row { button.btn.primary.sm { "Enregistrer la configuration" } span.help { "Un nom déjà pris remplace la configuration de ce nom." } }
+                        }
+                    }
+                }
             }
         }
 
@@ -626,13 +788,14 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                         @for n in &nets {
                             div.net-item {
                                 div.net-h {
-                                    span.ic { (icon_c(match n.kind { NetKind::Stack => "layers", NetKind::Project => "link", NetKind::Outside => "network" }, "sm")) }
-                                    @match &n.owner {
-                                        Some(o) => { a.link href=(o.href) { b { (o.project) } } },
-                                        None => { b.mono { (n.name) } },
+                                    span.ic { (icon_c(match n.kind { NetKind::Stack => "layers", NetKind::Project => "link", NetKind::Outside | NetKind::Shared => "network" }, "sm")) }
+                                    @match (&n.owner, docker::lan_name(&n.name)) {
+                                        (Some(o), _) => { a.link href=(o.href) { b { (o.project) } } },
+                                        (None, Some(l)) => { a.link href="#shared" { b { (l) } } },
+                                        (None, None) => { b.mono { (n.name) } },
                                     }
-                                    span.tag { @match n.kind { NetKind::Stack => "projet", NetKind::Project => "liaisons", NetKind::Outside => "hors DevHub" } }
-                                    span.mono.dim.end.hide-m { @if n.owner.is_some() { (n.name) } @if let Some(s) = &n.subnet { " · " (s) } }
+                                    span.tag { @match n.kind { NetKind::Stack => "projet", NetKind::Project => "liaisons", NetKind::Outside => "hors DevHub", NetKind::Shared => "partagé" } }
+                                    span.mono.dim.end.hide-m { @if n.owner.is_some() || n.kind == NetKind::Shared { (n.name) } @if let Some(s) = &n.subnet { " · " (s) } }
                                 }
                                 div.lk-list {
                                     @for m in &n.members {
@@ -764,6 +927,140 @@ pub async fn link(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axu
 }
 
 const HERE_PATH: &str = "/network";
+
+type Fields = axum::Form<Vec<(String, String)>>;
+
+fn one<'a>(f: &'a [(String, String)], k: &str) -> &'a str {
+    f.iter().find(|(a, _)| a == k).map(|(_, v)| v.trim()).unwrap_or("")
+}
+
+fn many(f: &[(String, String)], k: &str) -> Vec<String> {
+    f.iter().filter(|(a, v)| a == k && !v.trim().is_empty()).map(|(_, v)| v.trim().to_string()).collect()
+}
+
+/// Back to the page, at `anchor`, with a message.
+fn back(anchor: &str, r: Result<String, String>, keep: &[(&str, &str)]) -> axum::response::Redirect {
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    match &r {
+        Ok(m) => q.append_pair("ok", m),
+        Err(e) => q.append_pair("err", e),
+    };
+    if r.is_err() {
+        for (k, v) in keep {
+            q.append_pair(k, v);
+        }
+    }
+    axum::response::Redirect::to(&format!("{HERE_PATH}?{}#{anchor}", q.finish()))
+}
+
+type Done = Result<axum::response::Redirect, Response>;
+
+/// Who may create networks and configurations: `lan::builds`.
+fn require_builder(st: &AppState, jar: &CookieJar) -> Result<db::Profile, Response> {
+    match crate::auth::current_profile(st, jar) {
+        None => Err(axum::response::Redirect::to("/login").into_response()),
+        Some(p) if crate::lan::builds(&p) => Ok(p),
+        Some(_) => Err(crate::auth::forbidden(st, jar)),
+    }
+}
+
+/// "Créer le réseau": administrators and profiles that manage projects.
+pub async fn shared_create(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
+    let who = require_builder(&st, &jar)?;
+    let name = one(&f, "name").to_ascii_lowercase();
+    let r = crate::lan::create(&st, &name, one(&f, "description"), &who.actor()).await.map(|_| crate::lan::say(format!("Réseau {name} créé."), format!("Network {name} created.")));
+    Ok(back("shared", r, &[("shared", "1"), ("name", &name)]))
+}
+
+/// "Supprimer": an administrator, or a profile that manages every project on the network.
+pub async fn shared_delete(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Done {
+    let who = require_builder(&st, &jar)?;
+    let on = crate::lan::members(&db::list_projects(&st.db.lock().unwrap()).unwrap_or_default(), &name);
+    if !crate::lan::may_delete(&who, &on) {
+        return Ok(back("shared", Err(crate::lan::say(format!("Le réseau {name} porte des projets que tu ne gères pas : un admin peut le supprimer."), format!("The network {name} holds projects you don't manage: an administrator can delete it."))), &[]));
+    }
+    let r = crate::lan::delete(&st, &name, &who.actor()).await.map(|_| crate::lan::say(format!("Réseau {name} supprimé."), format!("Network {name} deleted.")));
+    Ok(back("shared", r, &[]))
+}
+
+/// "Ajouter" a project to a shared network: "manage" on the project.
+pub async fn shared_join(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, axum::Form(f): Fields) -> Done {
+    let project = one(&f, "project").to_string();
+    let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
+    let r = crate::lan::join(&st, &name, &project, &who.actor()).await.map(|_| crate::lan::say(format!("{project} a rejoint le réseau {name}."), format!("{project} joined the network {name}.")));
+    Ok(back("shared", r, &[]))
+}
+
+pub async fn shared_leave(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, axum::Form(f): Fields) -> Done {
+    let project = one(&f, "project").to_string();
+    let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
+    let r = crate::lan::leave(&st, &name, &project, &who.actor()).await.map(|_| crate::lan::say(format!("{project} a quitté le réseau {name}."), format!("{project} left the network {name}.")));
+    Ok(back("shared", r, &[]))
+}
+
+/// "Enregistrer la configuration": administrators and profiles that manage projects. The
+/// same name replaces it. Its links name only projects the profile sees.
+pub async fn preset_save(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
+    let who = require_builder(&st, &jar)?;
+    let tri = |k: &str| match one(&f, k) { "1" => Some(true), "0" => Some(false), _ => None };
+    let typed_ports = one(&f, "ports").to_string();
+    let keep = |name: &str| -> Vec<(&'static str, String)> { vec![("preset", "1".into()), ("name", name.to_string()), ("ports", typed_ports.clone())] };
+    let ports = match crate::lan::port_specs(&typed_ports) {
+        Ok(v) => v,
+        Err(e) => {
+            let k = keep(one(&f, "name"));
+            return Ok(back("presets", Err(e), &k.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>()));
+        }
+    };
+    let preset = db::NetPreset {
+        name: one(&f, "name").to_string(),
+        description: one(&f, "description").to_string(),
+        public: tri("public"),
+        auto_domain: tri("auto"),
+        networks: many(&f, "networks"),
+        links: many(&f, "links"),
+        link_env: one(&f, "env") == "1",
+        ports,
+    };
+    let unseen = preset.links.iter().find(|t| !who.sees(t)).map(|t| crate::lan::say(format!("projet introuvable : {t}"), format!("project not found: {t}")));
+    let r = crate::lan::valid_preset_name(&preset.name).and_then(|_| unseen.map_or(Ok(()), Err)).and_then(|_| {
+        let c = st.db.lock().unwrap();
+        db::save_net_preset(&c, &preset).map_err(|e| format!("{e:#}"))?;
+        db::audit(&c, &who.actor(), "network.preset-save", &preset.name);
+        Ok(crate::lan::say(format!("Configuration « {} » enregistrée.", preset.name), format!("Configuration \"{}\" saved.", preset.name)))
+    });
+    let k = keep(&preset.name);
+    Ok(back("presets", r, &k.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>()))
+}
+
+pub async fn preset_delete(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
+    let who = require_builder(&st, &jar)?;
+    let name = one(&f, "name").to_string();
+    let c = st.db.lock().unwrap();
+    let r = db::remove_net_preset(&c, &name).map_err(|e| format!("{e:#}")).map(|_| {
+        db::audit(&c, &who.actor(), "network.preset-delete", &name);
+        crate::lan::say(format!("Configuration « {name} » supprimée."), format!("Configuration \"{name}\" deleted."))
+    });
+    Ok(back("presets", r, &[]))
+}
+
+/// "Appliquer" a configuration to a project: "manage" on the project.
+pub async fn preset_apply(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
+    let project = one(&f, "project").to_string();
+    let who = crate::auth::require_project(&st, &jar, &project, crate::auth::Need::Manage)?;
+    let Some(preset) = db::net_preset(&st.db.lock().unwrap(), one(&f, "name")) else {
+        return Ok(back("presets", Err("configuration introuvable".into()), &[]));
+    };
+    // Linking reaches the target's ports: only projects this profile sees.
+    if let Some(t) = preset.links.iter().find(|t| !who.sees(t)) {
+        return Ok(back("presets", Err(crate::lan::say(format!("projet introuvable : {t}"), format!("project not found: {t}"))), &[]));
+    }
+    let r = crate::lan::apply(&st, &preset, &project, &who.actor()).await.map(|n| match n {
+        0 => crate::lan::say(format!("{project} avait déjà ces réglages."), format!("{project} already had these settings.")),
+        _ => crate::lan::say(format!("« {} » appliquée à {project}.", preset.name), format!("\"{}\" applied to {project}.", preset.name)),
+    });
+    Ok(back("presets", r, &[]))
+}
 
 #[cfg(test)]
 mod tests {
@@ -966,5 +1263,95 @@ mod tests {
         assert!(html.contains(r#"data-name="shop-front" data-to="shop-api""#), "{html}");
         assert!(html.contains("site public") && html.contains("site privé"));
         assert!(html.contains(r#"class="node sel me""#), "the page's own container stands out");
+    }
+
+    #[tokio::test]
+    async fn named_configurations_saved_and_applied() {
+        let st = state(":memory:");
+        let jar = signed_in(&st, 1);
+        {
+            let c = st.db.lock().unwrap();
+            let mut site = row("site");
+            site.ports = vec![web(3000, 20000)];
+            db::save_project(&c, &site).unwrap();
+            db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: "les sites".into(), created_at: 1 }).unwrap();
+        }
+        let form = |v: &[(&str, &str)]| axum::Form(v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
+        let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
+        // A name is required.
+        let r = preset_save(State(st.clone()), jar.clone(), form(&[("name", ""), ("public", "1")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("err="));
+        let r = preset_save(State(st.clone()), jar.clone(), form(&[("name", "Site public"), ("public", "1"), ("auto", ""), ("networks", "front")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("ok="));
+        let saved = db::net_preset(&st.db.lock().unwrap(), "Site public").unwrap();
+        assert_eq!((saved.public, saved.auto_domain, saved.networks.clone()), (Some(true), None, vec!["front".to_string()]));
+        // Shown with what it sets, and offered for the projects.
+        let html = page(State(st.clone()), jar.clone(), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(html.contains("Site public") && html.contains(r#"action="/network/preset/apply""#) && html.contains(r#"action="/network/shared/front/join""#));
+        assert!(html.contains("les sites"), "the network's description");
+        // Applied: the project is public and on the shared network (its container doesn't exist yet).
+        let r = preset_apply(State(st.clone()), jar.clone(), form(&[("name", "Site public"), ("project", "site")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("ok="), "applied");
+        let p = db::get_project(&st.db.lock().unwrap(), "site").unwrap().unwrap();
+        assert!(p.public);
+        assert_eq!(p.networks.iter().map(|x| x.network.as_str()).collect::<Vec<_>>(), vec![docker::lan_network("front").as_str()]);
+        let html = page(State(st.clone()), jar.clone(), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(html.contains(r#"action="/network/shared/front/leave""#), "listed as a member");
+    }
+
+    #[tokio::test]
+    async fn made_by_who_manages_projects() {
+        let st = state(":memory:");
+        let (maker, viewer) = {
+            let c = st.db.lock().unwrap();
+            for n in ["site", "api", "pg"] {
+                db::save_project(&c, &row(n)).unwrap();
+            }
+            let maker = db::save_profile(&c, &db::Profile { id: 0, name: "Dev".into(), projects: vec!["site".into(), "api".into()], can_manage: true, ..Default::default() }).unwrap();
+            let viewer = db::save_profile(&c, &db::Profile { id: 0, name: "Lecteur".into(), projects: vec!["site".into()], ..Default::default() }).unwrap();
+            (maker, viewer)
+        };
+        let form = |v: &[(&str, &str)]| axum::Form(v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
+        let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
+        let jar = signed_in(&st, maker);
+        // A profile that manages projects: the forms are there, and it makes a configuration with ports.
+        let html = page(State(st.clone()), jar.clone(), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(html.contains(r#"action="/network/shared""#) && html.contains(r#"action="/network/preset""#) && html.contains(r#"name="ports""#));
+        let r = preset_save(State(st.clone()), jar.clone(), form(&[("name", "Jeu"), ("ports", "25565/tcp 8080")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("ok="));
+        assert_eq!(db::net_preset(&st.db.lock().unwrap(), "Jeu").unwrap().ports, vec!["25565/tcp".to_string(), "8080".to_string()]);
+        let r = preset_save(State(st.clone()), jar.clone(), form(&[("name", "Faux"), ("ports", "80/xyz")])).await.map_err(|_| "denied").unwrap();
+        let back = to(r);
+        assert!(back.contains("err=") && back.contains("ports=80%2Fxyz"), "the typed ports are kept: {back}");
+        // A link to a project it doesn't see is refused.
+        let r = preset_save(State(st.clone()), jar.clone(), form(&[("name", "Base"), ("links", "pg")])).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("err=projet+introuvable"));
+        assert!(db::net_preset(&st.db.lock().unwrap(), "Base").is_none());
+        // Shown with its ports.
+        let html = page(State(st.clone()), jar.clone(), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(html.contains("25565/tcp"));
+        // It creates a network; deletes it while only its projects are on it, not once another is.
+        for (net, members) in [("mine", vec!["site", "api"]), ("ours", vec!["site", "pg"])] {
+            // Allowed (the Docker network itself isn't made in tests: the row is added below).
+            assert!(shared_create(State(st.clone()), jar.clone(), form(&[("name", net)])).await.is_ok(), "{net}");
+            let _ = db::add_shared_network(&st.db.lock().unwrap(), &db::SharedNet { name: net.into(), description: String::new(), created_at: 1 });
+            for m in members {
+                let mut p = db::get_project(&st.db.lock().unwrap(), m).unwrap().unwrap();
+                p.networks.push(db::ExtraNet { network: docker::lan_network(net), aliases: vec![m.into()] });
+                db::save_project(&st.db.lock().unwrap(), &p).unwrap();
+            }
+        }
+        let html = page(State(st.clone()), jar.clone(), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(html.contains(r#"action="/network/shared/mine/delete""#) && !html.contains(r#"action="/network/shared/ours/delete""#));
+        let r = shared_delete(State(st.clone()), jar.clone(), Path("ours".into())).await.map_err(|_| "denied").unwrap();
+        assert!(to(r).contains("err="));
+        assert_eq!(db::shared_networks(&st.db.lock().unwrap()).len(), 2, "kept");
+        // A profile that only sees projects makes nothing.
+        let read = signed_in(&st, viewer);
+        let html = page(State(st.clone()), read.clone(), Query(HashMap::new())).await.map_err(|_| "denied").unwrap().into_string();
+        assert!(!html.contains(r#"action="/network/shared""#) && !html.contains(r#"action="/network/preset""#) && !html.contains("/delete"));
+        assert!(shared_create(State(st.clone()), read.clone(), form(&[("name", "x")])).await.is_err());
+        assert!(preset_save(State(st.clone()), read.clone(), form(&[("name", "x")])).await.is_err());
+        assert!(preset_delete(State(st.clone()), read, form(&[("name", "Jeu")])).await.is_err());
     }
 }

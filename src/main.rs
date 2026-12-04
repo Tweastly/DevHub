@@ -12,6 +12,7 @@ mod github;
 mod host;
 mod i18n;
 mod imagebuild;
+mod lan;
 mod install;
 mod live;
 mod mcp;
@@ -345,6 +346,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/network", get(web::network::page))
         .route("/network/domain", post(web::network::add_domain))
         .route("/network/link", post(web::network::link))
+        .route("/network/shared", post(web::network::shared_create))
+        .route("/network/shared/{name}/delete", post(web::network::shared_delete))
+        .route("/network/shared/{name}/join", post(web::network::shared_join))
+        .route("/network/shared/{name}/leave", post(web::network::shared_leave))
+        .route("/network/preset", post(web::network::preset_save))
+        .route("/network/preset/delete", post(web::network::preset_delete))
+        .route("/network/preset/apply", post(web::network::preset_apply))
         .route("/volumes/sizes", get(web::volumes::sizes))
         .route("/volumes/prune", post(web::volumes::prune))
         .route("/volumes/{volume}/delete", post(web::volumes::delete))
@@ -733,6 +741,7 @@ async fn project_action(
         "rename" => ops::Change::Rename(field("name").trim().to_ascii_lowercase()),
         "describe" => ops::Change::Describe(field("description").to_string()),
         "color" => ops::Change::Color(field("hue").trim().parse().map_err(|_| fail("couleur invalide".into()).into_response())?),
+        "icon" => ops::Change::Icon(Some(field("icon").trim()).filter(|i| !i.is_empty()).map(String::from)),
         "autostart" => ops::Change::Autostart(field("on") == "1"),
         "auto-domain" => ops::Change::AutoDomain(field("on") == "1"),
         // Mounting the server's Docker gives the project the whole server: the owner only.
@@ -832,6 +841,7 @@ async fn project_action(
                 "rename" => format!("Projet renommé en {}.", renamed.as_deref().unwrap_or("")),
                 "describe" => "Description enregistrée.".into(),
                 "color" => "Couleur enregistrée.".into(),
+                "icon" => "Icône enregistrée.".into(),
                 "autostart" if field("on") == "1" => "Démarrage automatique activé.".into(),
                 "autostart" => "Démarrage automatique désactivé.".into(),
                 "auto-domain" if field("on") == "1" => "Adresse automatique réactivée.".into(),

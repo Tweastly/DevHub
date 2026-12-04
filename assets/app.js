@@ -777,6 +777,28 @@
         const t = tot.dataset, al = $('.alert', tot);
         const over = (t.capMem !== undefined && +t.mem + mem > +t.capMem) || (t.capCpus !== undefined && +t.cpus + cpu > +t.capCpus + 1e-9);
         if (al) { al.classList.toggle('warn', over); al.classList.toggle('info', !over); }
+        // Over the ceiling: offer to raise it just enough (stacks::raised), within the server.
+        const needMem = +t.mem + mem, needCpu = +t.cpus + cpu;
+        const upMem = t.capMem !== undefined && needMem > +t.capMem;
+        const upCpu = t.capCpus !== undefined && needCpu > +t.capCpus + 1e-9;
+        const newCpu = Math.ceil(needCpu * 10 - 1e-6) / 10;
+        const shortMem = upMem && t.hostMem !== undefined && needMem > +t.hostMem;
+        const shortCpu = upCpu && t.hostCpus !== undefined && newCpu > +t.hostCpus + 1e-9;
+        const room = !shortMem && !shortCpu;
+        $$('[data-short=mem]', sa).forEach(e => { e.hidden = !shortMem; });
+        $$('[data-short=cpus]', sa).forEach(e => { e.hidden = !shortCpu; });
+        $$('[data-short=and]', sa).forEach(e => { e.hidden = !(shortMem && shortCpu); });
+        set('need-mem', needMem);
+        set('need-cpus', newCpu);
+        $$('[data-need=mem]', sa).forEach(e => { e.hidden = !upMem; });
+        $$('[data-need=cpus]', sa).forEach(e => { e.hidden = !upCpu; });
+        $$('[data-need=and]', sa).forEach(e => { e.hidden = !(upMem && upCpu); });
+        $$('[data-when=over]', sa).forEach(e => { e.hidden = !over; });
+        $$('[data-when=room]', sa).forEach(e => { e.hidden = !room; });
+        $$('[data-when=no-room]', sa).forEach(e => { e.hidden = room; });
+        const add = $('[data-add]', sa), raise = $('[data-raise]', sa);
+        if (add) add.hidden = over;
+        if (raise) { raise.hidden = !over; raise.disabled = !room; }
       };
       sa.addEventListener('input', e => {
         if (e.target.name === 'short') shortTouched.v = true;
@@ -919,10 +941,13 @@
       const nodes = $$('.node[data-name]', f);
       const show = n => {
         const me = n.dataset.name, to = (n.dataset.to || '').split(' ').filter(Boolean);
+        // On a shared network together: each reaches the other.
+        const lans = (n.dataset.lan || '').split(' ').filter(Boolean);
+        const peer = x => x !== n && (x.dataset.lan || '').split(' ').some(l => lans.includes(l));
         f.classList.add('tracing');
         nodes.forEach(x => {
           x.classList.toggle('lit', x === n);
-          x.classList.toggle('out', to.includes(x.dataset.name));
+          x.classList.toggle('out', to.includes(x.dataset.name) || peer(x));
           x.classList.toggle('in', (x.dataset.to || '').split(' ').includes(me));
         });
       };

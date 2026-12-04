@@ -1953,6 +1953,39 @@ Un projet ne se lie pas à lui-même.	A project can't be linked to itself.
 joint	reaches
 Ses variables restent telles quelles.	Its variables stay as they are.
 Ouvrir 	Open 
+ conteneurs en ligne sur 	 containers online out of 
+À voir : 	Check: 
+Aucun projet pour l'instant.	No project yet.
+Aucun projet ici.	No project here.
+ Go vers 	 GB at 
+ % utilisés	 % used
+>Autres	Other
+>données	data
+>Libre	Free
+Changer l'icône de 	Change the icon of 
+Changer l'icône	Change the icon
+>Icônes	Icons
+Selon le rôle (	By role (
+Icône enregistrée.	Icon saved.
+icône inconnue	unknown icon
+>Administration	Admin
+>Authentification	Authentication
+>Supervision	Monitoring
+>Recherche	Search
+>IA	AI
+>E-mails	Emails
+File de messages	Message queue
+Stockage de fichiers	File storage
+Tâches planifiées	Scheduled jobs
+>Calcul	Compute
+>Jeu	Game
+>Utilisateurs	Users
+ Go libres · pic à 	 GB free · peak of 
+Hors ligne	Offline
+redémarre	restarting
+en pause	paused
+en échec	failed
+pas de conteneur	no container
 Ports directs	Direct ports
 site public	public site
 site privé	private site
@@ -1968,3 +2001,57 @@ Cette image n'a pas de shell.	This image has no shell.
 Liste incomplète : ce dossier est trop gros pour être lu en entier sans shell dans l'image.	Incomplete list: this folder is too big to be read in full without a shell in the image.
 Ouvrir les fichiers	Open the files
  Ses fichiers restent accessibles dans l'onglet Fichiers, et ses messages dans les journaux.	 Its files are still available in the Files tab, and its output in the logs.
+Activée	On
+Désactivée	Off
+Ajouter l'URL de connexion des bases aux variables	Add the databases' connection URL to the variables
+Ajouter un projet…	Add a project…
+Appliquer à…	Apply to…
+Aucun projet pour l'instant.	No project yet.
+Aucun. Crée un réseau, puis ajoute-y les projets qui doivent se parler : ils restent isolés des autres.	None. Create a network, then add the projects that need to talk to each other: they stay isolated from the others.
+Aucune. Crée une configuration (par exemple « Site public » ou « Interne seulement ») pour régler un projet en un clic.	None. Create a configuration (for example "Public site" or "Internal only") to set up a project in one click.
+Configurations réseau	Network configurations
+Créer le réseau	Create the network
+Donne un nom à la configuration (40 caractères au plus).	Give the configuration a name (40 characters at most).
+Enregistrer la configuration	Save the configuration
+Il ne joindra plus les autres projets de ce réseau, ni eux lui.	It will no longer reach the other projects of this network, nor they it.
+Les projets à qui elle a été appliquée gardent leurs réglages.	Projects it was applied to keep their settings.
+Les réglages du projet choisi changent tout de suite. Une liaison avec une base peut recréer son conteneur (ses fichiers sont gardés).	The chosen project's settings change right away. A link to a database may recreate its container (its files are kept).
+Lier aux projets	Link to projects
+Minuscules, chiffres et tirets. Sur ce réseau, chaque projet répond à son nom.	Lowercase, digits and dashes. On this network, each project answers to its name.
+Ne pas changer	Don't change
+Nom de réseau invalide : minuscules, chiffres et tirets (30 au plus), en commençant par une lettre.	Invalid network name: lowercase, digits and dashes (30 at most), starting with a letter.
+Nom du réseau	Network name
+Nouvelle configuration	New configuration
+Projet auquel appliquer 	Project to apply to:
+Projet à ajouter au réseau 	Project to add to the network
+Rejoindre les réseaux partagés	Join the shared networks
+Réseaux partagés	Shared networks
+Réseau partagé	Shared network
+Ses projets le quittent et ne se joignent plus par ce réseau. Leurs autres réseaux ne changent pas.	Its projects leave it and no longer reach each other through it. Their other networks don't change.
+Un nom déjà pris remplace la configuration de ce nom.	A name already taken replaces the configuration of that name.
+adresse automatique	automatic address
+sans adresse automatique	no automatic address
+configuration introuvable	configuration not found
+des réglages nommés, appliqués à un projet en une fois	named settings, applied to a project in one go
+les projets ajoutés se joignent par leur nom	the projects added reach each other by name
+ne change rien	changes nothing
+>partagé	shared
+À quoi il sert (facultatif)	What it's for (optional)
+facultatif	optional
+Description	Description
+Site public	Public site
+Supprimer le réseau	Delete the network
+Ajoutés s'ils manquent, les autres ports du projet restent. Un nombre seul = un site web, /tcp ou /udp = un port public.	Added if missing, the project's other ports stay. A number alone = a website, /tcp or /udp = a public port.
+Ports à ouvrir	Ports to open
+Relever le plafond et ajouter	Raise the ceiling and add
+C'est plus que le plafond du projet. 	That's more than the project's ceiling. 
+ le passe à 	 raises it to 
+ Mo de RAM	 MB of RAM
+, juste ce qu'il faut. Ou baisse la limite du conteneur.	, just what it needs. Or lower the container's limit.
+ : même en relevant le plafond, ce ne serait pas assez. Baisse la limite du conteneur.	: even with a higher ceiling, it wouldn't be enough. Lower the container's limit.
+Le serveur n'a que 	The server only has 
+le serveur n'a que 	the server only has 
+ Mo de RAM : il en faudrait 	 MB of RAM: the project would need 
+ vCPU : il en faudrait 	 vCPU: the project would need 
+ au projet. Baisse la limite d'un conteneur.	. Lower a container's limit.
+ Plafond du projet relevé à 	 Project ceiling raised to 
