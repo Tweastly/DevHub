@@ -1105,6 +1105,13 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                         }
                     }
                 }
+                @if ctx.profile.admin && x.p.stack.is_none() { div.card #containers {
+                    div.card-h { h3 { "Plusieurs conteneurs" } span.sub { "front, API, tâches de fond, cache, base" } }
+                    div.card-b.row style="justify-content:space-between" {
+                        p.muted style="margin:0;max-width:560px" { "Ajoute un conteneur à côté de " b { (n) } " : ils partagent un réseau privé et se joignent par leur nom. " (n) " garde son adresse." }
+                        a.btn href={(base) "/add-container"} { (icon("plus")) "Ajouter un conteneur" }
+                    }
+                } }
                 @if ctx.profile.admin { div.card.danger #danger {
                     div.card-h { (icon("alert")) h3 { "Zone dangereuse" } }
                     div.card-b {

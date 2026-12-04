@@ -736,6 +736,82 @@
       });
       upd();
     }
+    // Add a container to a project: the role fills the starting values, the summary follows.
+    const sa = $('#stack-add');
+    if (sa && !sa.dataset.ready) {
+      sa.dataset.ready = 1;
+      const f = sa.elements;
+      const val = n => { const e = $(`input[name=${n}]:checked`, sa); return e ? e.value : ''; };
+      const set = (k, v) => $$(`[data-v="${k}"]`, sa).forEach(e => { e.textContent = v; });
+      const shortTouched = { v: false }, pathTouched = { v: false };
+      const dbKey = t => ({ postgres: 'DATABASE_URL', mariadb: 'DATABASE_URL', redis: 'REDIS_URL' })[t];
+      const upd = () => {
+        const short = f.short.value.trim() || '…';
+        const src = val('source');
+        const tpl = f.template.value;
+        const isDb = src === 'template' && !!dbKey(tpl);
+        f.port.disabled = isDb;
+        const pdb = $('[data-port-db]', sa); if (pdb) pdb.hidden = !isDb;
+        if (!pathTouched.v && f.path) f.path.value = '/' + (f.short.value.trim() || '');
+        set('short', short);
+        set('port', f.port.value || '…');
+        set('path', f.path ? f.path.value : '');
+        set('repo', f.repo.value.replace(/^https:\/\/(www\.)?(github\.com\/)?/, '').replace(/\.git$/, '') || '…');
+        set('branch', f.branch.value || 'main');
+        set('image', f.image.value || '…');
+        set('template', f.template.selectedOptions[0] ? f.template.selectedOptions[0].textContent.split(' · ')[0] : '');
+        set('givevar', isDb ? dbKey(tpl) : short.toUpperCase().replace(/-/g, '_') + '_URL');
+        const vars = $$('input[name=recv]:checked', sa).map(c => c.dataset.key);
+        set('vars', vars.join(', '));
+        const give = $$('input[name=give]:checked', sa).map(c => c.closest('label').querySelector('b').textContent);
+        set('give', give.join(', '));
+        $$('[data-when=vars]', sa).forEach(e => { e.hidden = !vars.length; });
+        $$('[data-when=give]', sa).forEach(e => { e.hidden = !give.length; });
+        const tot = $('#sadd-total');
+        const mem = parseInt(f.memory_mb.value, 10) || +tot.dataset.defMem;
+        const cpu = parseFloat(f.cpus.value.replace(',', '.')) || +tot.dataset.defCpus;
+        set('mem', mem);
+        set('cpus', cpu);
+        set('total-mem', +tot.dataset.mem + mem);
+        set('total-cpus', Math.round((+tot.dataset.cpus + cpu) * 10) / 10);
+        const t = tot.dataset, al = $('.alert', tot);
+        const over = (t.capMem !== undefined && +t.mem + mem > +t.capMem) || (t.capCpus !== undefined && +t.cpus + cpu > +t.capCpus + 1e-9);
+        if (al) { al.classList.toggle('warn', over); al.classList.toggle('info', !over); }
+      };
+      sa.addEventListener('input', e => {
+        if (e.target.name === 'short') shortTouched.v = true;
+        if (e.target.name === 'path') pathTouched.v = true;
+        upd();
+      });
+      sa.addEventListener('change', e => {
+        const r = e.target;
+        if (r.name === 'role') {
+          const d = r.dataset;
+          $(`input[name=source][value=${d.source}]`, sa).checked = true;
+          f.template.value = d.template;
+          f.port.value = d.port;
+          $(`input[name=access][value=${d.access}]`, sa).checked = true;
+          if (!shortTouched.v) {
+            const taken = $$('input[name=give], input[name=recv]', sa).map(c => c.closest('label').querySelector('b').textContent);
+            let s = d.short, i = 1;
+            while (taken.includes(s)) s = d.short + (++i);
+            f.short.value = s;
+          }
+          $$('input[name=recv]', sa).forEach(c => { c.checked = !!d.receive; });
+          // Lowered to what the project's ceiling leaves, if the role's (or the default) is over.
+          const t = $('#sadd-total').dataset;
+          const fit = (own, def, room) => { const w = own === '' ? +def : +own; return room !== undefined && w > +room ? room : own; };
+          f.memory_mb.value = fit(d.mem, t.defMem, t.fitMem);
+          f.cpus.value = fit(d.cpus, t.defCpus, t.fitCpus);
+        }
+        // A database or a cache from a template: no address, only the project's containers.
+        if ((r.name === 'template' || r.name === 'source') && val('source') === 'template' && dbKey(f.template.value)) {
+          $('input[name=access][value=internal]', sa).checked = true;
+        }
+        upd();
+      });
+      upd();
+    }
     // App console: send a line, show it and the answer in the output above; ↑/↓ history.
     $$('form[data-console]').forEach(f => {
       if (f.dataset.ready) return;
