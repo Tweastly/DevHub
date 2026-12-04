@@ -1388,6 +1388,48 @@ button.upd-set:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 .phero-acts .btn svg { width: 14px; height: 14px; }
 .phero-acts .btn.primary svg { width: 13px; height: 13px; }
+/* Project or container. A project: avatar, header tinted with its colour, « Projet », its
+   containers under the header. A container of a project of several: « projet / conteneur ▾ »
+   above a neutral header, its role's icon and « Conteneur · rôle ». */
+.kind { display: inline-flex; align-items: center; gap: 6px; font: 600 10.5px/1.2 var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--text-2); }
+.kind svg { width: 12px; height: 12px; }
+.kind.proj { color: color-mix(in srgb, var(--pc) 70%, var(--text)); }
+.phero.proj { background: color-mix(in srgb, var(--pc) 7%, var(--card)); border-color: color-mix(in srgb, var(--pc) 30%, var(--border)); }
+.cic.xl { width: 56px; height: 56px; border-radius: 12px; color: var(--text); }
+.cic.xl svg { width: 24px; height: 24px; }
+.csw { position: relative; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.csw-proj { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px 0 4px; border-radius: 9px; color: var(--text); font-weight: 600; font-size: 15px; min-width: 0; overflow-wrap: anywhere; }
+.csw-proj:hover { background: var(--hover); color: var(--text); }
+.csw-slash { color: var(--faint); font-size: 18px; }
+.csw-pick > summary.cpick { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px 0 6px; border-radius: 9px; border: 1px solid var(--border-2); background: var(--card); color: var(--text); font: 600 15px var(--sans); cursor: pointer; }
+.cpick > svg { color: var(--text-2); }
+.cpick .cic, .cmenu .cic, .cchip .cic { width: 26px; height: 26px; border-radius: 7px; }
+.cpick .cic svg, .cmenu .cic svg, .cchip .cic svg { width: 14px; height: 14px; }
+.pmenu.cmenu { left: 0; right: auto; width: 300px; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto; }
+.cmenu .pmi { min-height: 44px; padding: 0 10px 0 6px; }
+.cmenu .pmi small { margin-left: auto; font-size: 11.5px; color: var(--text-2); }
+.cmenu .pmi.on { background: var(--sel); font-weight: 600; }
+.cmenu .pmi.up, .cmenu .pmi.up svg { color: var(--accent); }
+.cmenu .pmi.up { padding-left: 12px; }
+.cmenu-sep { height: 1px; background: var(--line); margin: 4px 2px; flex: none; }
+.csw-pos { font: 12.5px var(--mono); color: var(--text-2); }
+.csw-step { margin-left: auto; display: flex; gap: 6px; }
+.csw-step a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border-2); background: var(--card); color: var(--text-body); font-size: 13px; }
+.csw-step a:hover { color: var(--text); background: var(--card-2); }
+.cjump { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cjump-l { font: 600 10.5px var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--text-2); margin-right: 4px; }
+.cchip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px 0 6px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); color: var(--text-body); font-size: 13.5px; white-space: nowrap; }
+.cchip:hover { color: var(--text); border-color: var(--border-2); background: var(--card-2); }
+@media (max-width: 900px) {
+  .cic.xl { width: 48px; height: 48px; }
+  .csw .csw-pick.pmore { position: static; }
+  .csw .pmenu.cmenu { top: 50px; left: 0; right: 0; width: auto; max-width: none; }
+  .csw-step { margin-left: 0; width: 100%; }
+  .csw-step a { flex: 1; }
+  .csw-step a.next { justify-content: flex-end; }
+  .cjump { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .cchip { flex: none; }
+}
 .upd-slot { display: contents; }
 /* Rail: the profile row opens the settings above it; the rail stays unfolded meanwhile. */
 .rme-menu { display: flex; flex-direction: column-reverse; }

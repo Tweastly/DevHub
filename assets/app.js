@@ -411,6 +411,12 @@
   document.addEventListener('click', e => { $$('.spark-w').forEach(w => { if (!w.contains(e.target)) w.hideTip?.(); }); });
 
   function widgets() {
+    // Tabs of a page: the open one in view when they scroll (phone).
+    $$('.ptabs:not([data-ready])').forEach(n => {
+      n.dataset.ready = 1;
+      const on = $(':scope > .on', n);
+      if (on && n.scrollWidth > n.clientWidth) n.scrollLeft = on.offsetLeft - n.offsetLeft - (n.clientWidth - on.offsetWidth) / 2;
+    });
     // "Dossiers gardés" (Paramètres): switches and new rows build the hidden volumes
     // field; the bar shows once something changed.
     $$('[data-kept]:not([data-ready])').forEach(f => {

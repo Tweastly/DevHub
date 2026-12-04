@@ -430,15 +430,109 @@ pub fn group(rows: Vec<Row>, stacks: &[db::Stack]) -> Vec<Item> {
     items
 }
 
+/// Order of a project's containers: the entry first, whatever it is (an admin page can be the
+/// project's address), then by role and name.
+fn member_key(p: &Project, entry: Option<&str>) -> (bool, u8, String) {
+    (entry != Some(p.name.as_str()), Role::of(p, entry).rank(), p.short_name().to_string())
+}
+
 fn sort_members(s: &db::Stack, rows: &mut [Row]) {
     let members: Vec<Project> = rows.iter().map(|r| r.p.clone()).collect();
     let entry = db::stack_entry(s, &members).map(|e| e.name);
-    // The entry first, whatever it is (an admin page can be the project's address).
-    rows.sort_by_key(|r| (entry.as_deref() != Some(r.p.name.as_str()), Role::of(&r.p, entry.as_deref()).rank(), r.p.short_name().to_string()));
+    rows.sort_by_key(|r| member_key(&r.p, entry.as_deref()));
+}
+
+/// The containers of a project that this profile sees, in the order of its pages, and its entry.
+pub fn members_of(ctx: &Ctx, s: &db::Stack) -> (Vec<Project>, Option<String>) {
+    let mut members: Vec<Project> = ctx.projects.iter().filter(|p| p.stack.as_deref() == Some(s.name.as_str())).cloned().collect();
+    let entry = db::stack_entry(s, &members).map(|e| e.name);
+    members.sort_by_key(|p| member_key(p, entry.as_deref()));
+    (members, entry)
+}
+
+/// Where a container sits in its project, for the switcher: « 2 sur 5 » / « 2 of 5 ».
+fn position(i: usize, total: usize) -> String {
+    if crate::i18n::en() { format!("{i} of {total}") } else { format!("{i} sur {total}") }
+}
+
+/// Title of a container's page, in a project of several: « projet / conteneur ▾ ». The project's
+/// name leads back to it; the container's opens the list of the project's containers (icon,
+/// role, live state); the arrows go to the previous and next one. `sub` is the section shown
+/// (« /logs »…): every link keeps it.
+pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str) -> Markup {
+    let (members, entry) = members_of(ctx, s);
+    let n = &s.name;
+    let role_of = |p: &Project| Role::of(p, entry.as_deref());
+    let at = members.iter().position(|p| p.name == current.name);
+    let prev = at.and_then(|i| i.checked_sub(1)).and_then(|i| members.get(i));
+    let next = at.and_then(|i| members.get(i + 1));
+    html! {
+        div.csw {
+            a.csw-proj href={"/stacks/" (n) (sub)} title="Retour au projet" {
+                (ctx.avatar(n, "sm", None))
+                span { (n) }
+            }
+            span.csw-slash aria-hidden="true" { "/" }
+            details.pmore.csw-pick {
+                summary.cpick aria-label="Changer de conteneur" title="Changer de conteneur" {
+                    span.cic { (icon(container_icon(ctx, current, role_of(current)))) }
+                    span.cpick-n { (current.short_name()) }
+                    (icon_c("chevron-down", "sm"))
+                }
+                div.pmenu.cmenu role="menu" aria-label="Conteneurs du projet" {
+                    a.pmi.up role="menuitem" href={"/stacks/" (n) (sub)} { (icon_c("grid", "sm")) "Tout le projet" }
+                    div.cmenu-sep {}
+                    @for p in &members {
+                        @let on = p.name == current.name;
+                        @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
+                        a class={"pmi" @if on { " on" }} role="menuitem" href={"/projects/" (p.name) (sub)} aria-current=[on.then_some("page")] title=(p.name) {
+                            span.cic { (icon(container_icon(ctx, p, role_of(p)))) }
+                            span.cmenu-n { (p.short_name()) }
+                            small { (role_of(p).label()) }
+                            span class={"dot " (state)} data-live={(p.name) ":dot"} {}
+                        }
+                    }
+                    @if ctx.profile.admin {
+                        div.cmenu-sep {}
+                        a.pmi.up role="menuitem" href={"/stacks/" (n) "/add"} { (icon_c("plus", "sm")) "Ajouter un conteneur" }
+                    }
+                }
+            }
+            @if let Some(i) = at { span.csw-pos { (position(i + 1, members.len())) } }
+            nav.csw-step aria-label="Conteneur précédent ou suivant" {
+                @if let Some(p) = prev {
+                    a.prev href={"/projects/" (p.name) (sub)} title={"Conteneur précédent : " (p.short_name())} { (icon_c("chevron-left", "sm")) span { (p.short_name()) } }
+                }
+                @if let Some(p) = next {
+                    a.next href={"/projects/" (p.name) (sub)} title={"Conteneur suivant : " (p.short_name())} { span { (p.short_name()) } (icon_c("chevron-right", "sm")) }
+                }
+            }
+        }
+    }
+}
+
+/// Under the project's header: its containers, one click away, in the section shown.
+pub fn container_links(ctx: &Ctx, s: &db::Stack, sub: &str) -> Markup {
+    let (members, entry) = members_of(ctx, s);
+    html! {
+        @if !members.is_empty() {
+            nav.cjump aria-label="Conteneurs du projet" {
+                span.cjump-l { "Conteneurs" }
+                @for p in &members {
+                    @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
+                    a.cchip href={"/projects/" (p.name) (sub)} title=(p.name) {
+                        span.cic { (icon(container_icon(ctx, p, Role::of(p, entry.as_deref())))) }
+                        (p.short_name())
+                        span class={"dot " (state)} data-live={(p.name) ":dot"} {}
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// "n/m en ligne" pill class: all, some, none running.
-fn online_class(on: usize, total: usize) -> &'static str {
+pub fn online_class(on: usize, total: usize) -> &'static str {
     if total > 0 && on == total {
         "running"
     } else if on > 0 {
@@ -771,10 +865,11 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
     let head = html! {
         div.phero-wrap {
             a.back href="/projects" { "← Tous les projets" }
-            section.phero {
+            section.phero.proj {
                 div.phero-top {
                     (ctx.avatar(n, "phero-av", None))
                     div.phero-t {
+                        span.kind.proj { (icon_c("box", "sm")) "Projet" }
                         div.phero-name {
                             h1 { (n) }
                             span class={"pill " (online_class(on, total))} { (on) "/" (total) " en ligne" }
@@ -825,6 +920,8 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
                     }
                 }
             }
+            // On the overview, the containers' cards say it already.
+            @if tab != Tab::Overview { (container_links(ctx, &v.stack, tab.path())) }
         }
     };
     let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into())), (n.clone(), Some(base.clone()))];
