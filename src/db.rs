@@ -86,6 +86,10 @@ pub struct Project {
     /// Taken over from a container of this docker compose project: `docker compose up` there
     /// would make the old container again, next to this one.
     pub taken_from: Option<String>,
+    /// The name shown everywhere (« Le Fournil »), free text; empty = its identifier `name`
+    /// (projects made before names were free). `name` stays the identifier: Docker names,
+    /// subdomains, links, MCP.
+    pub title: String,
 }
 
 /// A network made outside DevHub (a compose project's) and the names the container has on it.
@@ -102,6 +106,8 @@ pub struct ExtraNet {
 #[derive(Clone, Debug, Default)]
 pub struct Stack {
     pub name: String,
+    /// The name shown (free text); empty = `name`, its identifier.
+    pub title: String,
     pub description: String,
     /// The container served on the project's own address. None = the first one with a web port.
     pub entry: Option<String>,
@@ -109,6 +115,13 @@ pub struct Stack {
     pub memory_mb: Option<i64>,
     pub cpus: Option<f64>,
     pub created_at: i64,
+}
+
+impl Stack {
+    /// The name shown: its own, else its identifier.
+    pub fn label(&self) -> &str {
+        if self.title.trim().is_empty() { &self.name } else { &self.title }
+    }
 }
 
 /// A Docker volume mounted at `path` in a project's container.
@@ -119,6 +132,14 @@ pub struct VolumeMount {
 }
 
 impl Project {
+    /// The name shown: its own (« Le Fournil »), else its identifier.
+    pub fn label(&self) -> &str {
+        if self.title.trim().is_empty() { &self.name } else { &self.title }
+    }
+    /// The name shown inside its project: its own, else its short name ("api").
+    pub fn short_label(&self) -> &str {
+        if self.title.trim().is_empty() { self.short_name() } else { &self.title }
+    }
     /// Its name inside its project (and on the project's network): its alias ("api"), else its
     /// name without the project's ("boutique-api" → "api"), else its name.
     pub fn short_name(&self) -> &str {
@@ -250,6 +271,10 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
             stack TEXT NOT NULL, path TEXT NOT NULL, project TEXT NOT NULL, port INTEGER NOT NULL,
             strip INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(stack, path))",
     )?;
+    // Free names (« Le Fournil ») shown instead of the identifiers, which stay as they were.
+    for t in ["projects", "stacks", "shared_networks"] {
+        let _ = c.execute(&format!("ALTER TABLE {t} ADD COLUMN title TEXT NOT NULL DEFAULT ''"), []);
+    }
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
@@ -498,10 +523,11 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         stack: r.get(25)?,
         networks: serde_json::from_str(&r.get::<_, String>(26)?).unwrap_or_default(),
         taken_from: r.get(27)?,
+        title: r.get(28)?,
     })
 }
 
-const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from";
+const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from, title";
 
 pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
     let mut s = c.prepare(&format!("SELECT {COLS} FROM projects ORDER BY name"))?;
@@ -521,8 +547,8 @@ pub fn project_by_token(c: &Connection, token: &str) -> anyhow::Result<Option<Pr
 
 pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+        "INSERT OR REPLACE INTO projects(name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from, title)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
         params![
             p.name,
             p.template,
@@ -551,7 +577,8 @@ pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
             p.build.as_ref().map(serde_json::to_string).transpose()?,
             p.stack,
             serde_json::to_string(&p.networks)?,
-            p.taken_from
+            p.taken_from,
+            p.title
         ],
     )?;
     Ok(())
@@ -608,10 +635,10 @@ pub fn retarget_links(c: &Connection, old: &str, new: Option<&str>) -> Vec<Strin
 // ---------- Projects of several containers ----------
 
 fn row_to_stack(r: &rusqlite::Row) -> rusqlite::Result<Stack> {
-    Ok(Stack { name: r.get(0)?, description: r.get(1)?, entry: r.get(2)?, memory_mb: r.get(3)?, cpus: r.get(4)?, created_at: r.get(5)? })
+    Ok(Stack { name: r.get(0)?, description: r.get(1)?, entry: r.get(2)?, memory_mb: r.get(3)?, cpus: r.get(4)?, created_at: r.get(5)?, title: r.get(6)? })
 }
 
-const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at";
+const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at, title";
 
 pub fn list_stacks(c: &Connection) -> Vec<Stack> {
     let Ok(mut s) = c.prepare(&format!("SELECT {STACK_COLS} FROM stacks ORDER BY name")) else { return Vec::new() };
@@ -624,8 +651,8 @@ pub fn get_stack(c: &Connection, name: &str) -> Option<Stack> {
 
 pub fn save_stack(c: &Connection, s: &Stack) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at],
+        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at, title) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at, s.title],
     )?;
     Ok(())
 }
@@ -686,17 +713,25 @@ pub struct SharedNet {
     pub name: String,
     pub description: String,
     pub created_at: i64,
+    /// The name shown (free text); empty = `name`, the identifier in `devhub-lan-<name>`.
+    pub title: String,
+}
+
+impl SharedNet {
+    pub fn label(&self) -> &str {
+        if self.title.trim().is_empty() { &self.name } else { &self.title }
+    }
 }
 
 pub fn shared_networks(c: &Connection) -> Vec<SharedNet> {
-    let Ok(mut s) = c.prepare("SELECT name, description, created_at FROM shared_networks ORDER BY name") else { return Vec::new() };
-    s.query_map([], |r| Ok(SharedNet { name: r.get(0)?, description: r.get(1)?, created_at: r.get(2)? }))
+    let Ok(mut s) = c.prepare("SELECT name, description, created_at, title FROM shared_networks ORDER BY name") else { return Vec::new() };
+    s.query_map([], |r| Ok(SharedNet { name: r.get(0)?, description: r.get(1)?, created_at: r.get(2)?, title: r.get(3)? }))
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
 }
 
 pub fn add_shared_network(c: &Connection, n: &SharedNet) -> anyhow::Result<()> {
-    c.execute("INSERT INTO shared_networks(name, description, created_at) VALUES (?1,?2,?3)", params![n.name, n.description, n.created_at])?;
+    c.execute("INSERT INTO shared_networks(name, description, created_at, title) VALUES (?1,?2,?3,?4)", params![n.name, n.description, n.created_at, n.title])?;
     Ok(())
 }
 

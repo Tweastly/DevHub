@@ -21,7 +21,7 @@ pub(crate) struct Owner {
 
 fn owner(p: &Project) -> Owner {
     match &p.stack {
-        Some(s) => Owner { project: s.clone(), container: Some(p.short_name().to_string()), href: format!("/stacks/{s}/network") },
+        Some(s) => Owner { project: s.clone(), container: Some(p.short_label().to_string()), href: format!("/stacks/{s}/network") },
         None => Owner { project: p.name.clone(), container: None, href: format!("/projects/{}/network", p.name) },
     }
 }
@@ -324,7 +324,7 @@ pub(crate) fn diagram(ctx: &Ctx, projects: &[Project], focus: Option<&str>) -> M
             div.zones {
                 @for z in &zones {
                     div class={"zone" @if z.nodes.len() > 1 { " multi" }} {
-                        span.zl { a href=(z.owner.href) { (z.owner.project) } @if z.nodes.len() > 1 || focus.is_some() { span.dim { " · " (z.network) } } }
+                        span.zl { a href=(z.owner.href) { (ctx.label(&z.owner.project)) } @if z.nodes.len() > 1 || focus.is_some() { span.dim { " · " (z.network) } } }
                         div.nodes {
                             @for p in &z.nodes {
                                 @let role = super::stack::Role::of(p, entry(p).as_deref());
@@ -334,7 +334,7 @@ pub(crate) fn diagram(ctx: &Ctx, projects: &[Project], focus: Option<&str>) -> M
                                 @let lan: Vec<&str> = p.networks.iter().filter_map(|x| docker::lan_name(&x.network)).collect();
                                 div class={"node" @if web && p.public { " sel" } @if focus == Some(p.name.as_str()) { " me" }} tabindex="0"
                                     data-name=(p.name) data-to=(targets.join(" ")) data-lan=[(!lan.is_empty()).then(|| lan.join(" "))] {
-                                    b { span class={"dot " (state)} data-live={(p.name) ":dot"} {} (short(&p.name)) }
+                                    b { span class={"dot " (state)} data-live={(p.name) ":dot"} {} @if p.title.trim().is_empty() { (short(&p.name)) } @else { (p.title) } }
                                     span {
                                         @if let Some(port) = super::stack::net_port(p) { ":" (port) " · " }
                                         (role.label())
@@ -442,7 +442,8 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         .filter(|p| ctx.profile.manages(&p.name))
         .flat_map(|p| {
             let o = owner(p);
-            p.http_ports().map(move |m| (format!("{}:{}", p.name, m.container), format!("{}{} :{}", o.project, o.container.as_ref().map(|c| format!(" / {c}")).unwrap_or_default(), m.container)))
+            let shown = ctx.label(&o.project).to_string();
+            p.http_ports().map(move |m| (format!("{}:{}", p.name, m.container), format!("{}{} :{}", shown, o.container.as_ref().map(|c| format!(" / {c}")).unwrap_or_default(), m.container)))
         })
         .collect();
     let link_from: Vec<&Project> = ctx.projects.iter().filter(|p| ctx.profile.manages(&p.name)).collect();
@@ -450,11 +451,11 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         let c = st.db.lock().unwrap();
         (db::shared_networks(&c), db::net_presets(&c))
     };
-    let label = |p: &Project| { let o = owner(p); match o.container { Some(c) => format!("{} / {c}", o.project), None => o.project } };
+    let label = |p: &Project| { let o = owner(p); match o.container { Some(c) => format!("{} / {c}", ctx.label(&o.project)), None => ctx.label(&o.project).to_string() } };
     let who = |o: &Owner| html! {
         a.cell-p href=(o.href) {
             (ctx.avatar(&o.project, "sm", None))
-            span { b { (o.project) } @if let Some(c) = &o.container { span.mono { (c) } } }
+            span { b { (ctx.label(&o.project)) } @if let Some(c) = &o.container { span.mono { (c) } } }
         }
     };
     let state_dot = |name: &str| {
@@ -517,12 +518,12 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                             div.net-item {
                                 div.net-h {
                                     span.ic { (icon_c("network", "sm")) }
-                                    b { (n.name) }
+                                    b { (n.label()) }
                                     @if !n.description.is_empty() { span.muted.ndesc { (n.description) } }
                                     span.mono.dim.end.hide-m { (docker::lan_network(&n.name)) }
                                     @if admin || (builder && crate::lan::may_delete(&ctx.profile, &crate::lan::members(&everyone, &n.name))) {
-                                        form.inline method="post" action={"/network/shared/" (n.name) "/delete"} data-confirm=(crate::lan::say(format!("Supprimer le réseau {} ?", n.name), format!("Delete the network {}?", n.name))) data-confirm-body="Ses projets le quittent et ne se joignent plus par ce réseau. Leurs autres réseaux ne changent pas." data-tone="danger" data-confirm-ok="Supprimer le réseau" {
-                                            button.icon-btn.sm.bare type="submit" title="Supprimer" aria-label={"Supprimer le réseau " (n.name)} { (icon_c("trash", "sm")) }
+                                        form.inline method="post" action={"/network/shared/" (n.name) "/delete"} data-confirm=(crate::lan::say(format!("Supprimer le réseau {} ?", n.label()), format!("Delete the network {}?", n.label()))) data-confirm-body="Ses projets le quittent et ne se joignent plus par ce réseau. Leurs autres réseaux ne changent pas." data-tone="danger" data-confirm-ok="Supprimer le réseau" {
+                                            button.icon-btn.sm.bare type="submit" title="Supprimer" aria-label={"Supprimer le réseau " (n.label())} { (icon_c("trash", "sm")) }
                                         }
                                     }
                                 }
@@ -532,12 +533,12 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                         @let p = ctx.projects.iter().find(|p| &p.name == m);
                                         div.lk-row {
                                             (state_dot(m))
-                                            span.mono { b { (p.map(|p| label(p)).unwrap_or_else(|| m.clone())) } }
+                                            span { b { (p.map(|p| label(p)).unwrap_or_else(|| m.clone())) } }
                                             span.mono.dim.end.hide-m { @if let Some(p) = p { (docker::lan_aliases(p).join(" · ")) } }
                                             @if ctx.profile.manages(m) {
-                                                form.inline method="post" action={"/network/shared/" (n.name) "/leave"} data-confirm=(crate::lan::say(format!("Retirer {m} du réseau {} ?", n.name), format!("Remove {m} from the network {}?", n.name))) data-confirm-body="Il ne joindra plus les autres projets de ce réseau, ni eux lui." data-tone="neutral" data-confirm-ok="Retirer" {
+                                                form.inline method="post" action={"/network/shared/" (n.name) "/leave"} data-confirm=(crate::lan::say(format!("Retirer {} du réseau {} ?", ctx.label(m), n.label()), format!("Remove {} from the network {}?", ctx.label(m), n.label()))) data-confirm-body="Il ne joindra plus les autres projets de ce réseau, ni eux lui." data-tone="neutral" data-confirm-ok="Retirer" {
                                                     input type="hidden" name="project" value=(m);
-                                                    button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (m)} { (icon_c("x", "sm")) }
+                                                    button.icon-btn.sm.bare type="submit" title="Retirer" aria-label={"Retirer " (ctx.label(m))} { (icon_c("x", "sm")) }
                                                 }
                                             }
                                         }
@@ -560,11 +561,11 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 @if builder {
                     form.card-f.net-add method="post" action="/network/shared" {
                         div.row {
-                            input.mono-input name="name" required maxlength="30" pattern="[a-z][a-z0-9-]*" placeholder="nom-du-reseau" aria-label="Nom du réseau" value=[q.get("name").filter(|_| q.contains_key("shared"))];
+                            input name="name" required maxlength="60" placeholder="Base commune" aria-label="Nom du réseau" data-ident="30" value=[q.get("name").filter(|_| q.contains_key("shared"))];
                             input name="description" maxlength="120" placeholder="À quoi il sert (facultatif)" aria-label="Description";
                             button.btn.sm { (icon_c("plus", "sm")) "Créer le réseau" }
                         }
-                        p.help { "Minuscules, chiffres et tirets. Sur ce réseau, chaque projet répond à son nom." }
+                        p.help { "Majuscules, espaces et accents permis · identifiant : " code data-ident-out { "base-commune" } ". Sur ce réseau, chaque projet répond à son identifiant." }
                     }
                 }
             }
@@ -630,14 +631,14 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                             }
                             @if !shared.is_empty() {
                                 div.field { span.lbl { "Rejoindre les réseaux partagés" }
-                                    div.checks-grid { @for n in &shared { label.row.tight { input type="checkbox" name="networks" value=(n.name); span.mono { (n.name) } } } }
+                                    div.checks-grid { @for n in &shared { label.row.tight { input type="checkbox" name="networks" value=(n.name); span { (n.label()) } } } }
                                 }
                             }
                             @if !ctx.projects.is_empty() {
                                 div.field { span.lbl { "Lier aux projets" }
                                     div.checks-grid {
                                         @for o in ctx.projects.iter().filter(|o| o.is_database()).chain(ctx.projects.iter().filter(|o| !o.is_database())) {
-                                            label.row.tight { input type="checkbox" name="links" value=(o.name); span.mono { (o.name) } @if o.is_database() { span.dim.hide-m { " · " (o.template) } } }
+                                            label.row.tight { input type="checkbox" name="links" value=(o.name); (name_and_id(o.label(), &o.name)) @if o.is_database() { span.dim.hide-m { " · " (o.template) } } }
                                         }
                                     }
                                     label.row.tight style="font-size:12.5px;margin-top:8px" { input type="checkbox" name="env" value="1" checked; span { "Ajouter l'URL de connexion des bases aux variables" } }
@@ -699,7 +700,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                 }
                                 td.mono.hide-m { (w.to) }
                                 td { (toggle(&w.project, w.public)) }
-                                td.num.net-act.hide-m { a.icon-btn.sm.bare href=(w.owner.href) title="Réglages réseau" aria-label={"Réglages réseau de " (w.owner.project)} { (icon_c("pencil", "sm")) } }
+                                td.num.net-act.hide-m { a.icon-btn.sm.bare href=(w.owner.href) title="Réglages réseau" aria-label={"Réglages réseau de " (ctx.label(&w.owner.project))} { (icon_c("pencil", "sm")) } }
                             }
                         }
                     }
@@ -790,8 +791,8 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                 div.net-h {
                                     span.ic { (icon_c(match n.kind { NetKind::Stack => "layers", NetKind::Project => "link", NetKind::Outside | NetKind::Shared => "network" }, "sm")) }
                                     @match (&n.owner, docker::lan_name(&n.name)) {
-                                        (Some(o), _) => { a.link href=(o.href) { b { (o.project) } } },
-                                        (None, Some(l)) => { a.link href="#shared" { b { (l) } } },
+                                        (Some(o), _) => { a.link href=(o.href) { b { (ctx.label(&o.project)) } } },
+                                        (None, Some(l)) => { a.link href="#shared" { b { (shared.iter().find(|s| s.name == l).map(|s| s.label()).unwrap_or(l)) } } },
                                         (None, None) => { b.mono { (n.name) } },
                                     }
                                     span.tag { @match n.kind { NetKind::Stack => "projet", NetKind::Project => "liaisons", NetKind::Outside => "hors DevHub", NetKind::Shared => "partagé" } }
@@ -806,7 +807,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                             }
                                             span.mono { b { (m.names.first().cloned().unwrap_or_default()) } @for x in m.names.iter().skip(1) { span.dim { " · " (x) } } }
                                             span.muted {
-                                                @if m.joins { (if crate::i18n::en() { "reaches " } else { "joint " }) (n.owner.as_ref().map(|o| o.project.as_str()).unwrap_or("")) }
+                                                @if m.joins { (if crate::i18n::en() { "reaches " } else { "joint " }) (n.owner.as_ref().map(|o| ctx.label(&o.project)).unwrap_or("")) }
                                                 @else if m.project.is_none() { a.link href={"/containers/" (m.container)} { "hors DevHub" } }
                                             }
                                             span.mono.dim.end { @match &m.ip { Some(ip) => (ip), None => "arrêté" } }
@@ -831,7 +832,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                             @for l in &links {
                                 div.lk-row {
                                     span.ic { (icon_c("link", "sm")) }
-                                    a.mono href=(owner(l.from).href) { (l.from.name) }
+                                    a href=(owner(l.from).href) { (l.from.label()) }
                                     span.muted { "→" }
                                     a.mono href={"/projects/" (l.to) "/network"} { (l.to) }
                                     span.mono.dim.end { @if let Some(a) = &l.address { (a) } @if let Some(v) = l.var { " · " (v) } }
@@ -850,7 +851,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                     form.card-f.net-add method="post" action="/network/link" {
                         div.row {
                             select.sel name="from" aria-label="Projet qui joint" required {
-                                @for p in &link_from { option value=(p.name) { (p.name) } }
+                                @for p in &link_from { option value=(p.name) { (p.label()) } }
                             }
                             span.muted { "joint" }
                             select.sel name="target" aria-label="Projet à lier" required {
@@ -967,8 +968,8 @@ fn require_builder(st: &AppState, jar: &CookieJar) -> Result<db::Profile, Respon
 /// "Créer le réseau": administrators and profiles that manage projects.
 pub async fn shared_create(State(st): State<AppState>, jar: CookieJar, axum::Form(f): Fields) -> Done {
     let who = require_builder(&st, &jar)?;
-    let name = one(&f, "name").to_ascii_lowercase();
-    let r = crate::lan::create(&st, &name, one(&f, "description"), &who.actor()).await.map(|_| crate::lan::say(format!("Réseau {name} créé."), format!("Network {name} created.")));
+    let name = one(&f, "name").to_string();
+    let r = crate::lan::create(&st, &name, one(&f, "description"), &who.actor()).await.map(|n| crate::lan::say(format!("Réseau {} créé.", n.label()), format!("Network {} created.", n.label())));
     Ok(back("shared", r, &[("shared", "1"), ("name", &name)]))
 }
 
@@ -1274,7 +1275,7 @@ mod tests {
             let mut site = row("site");
             site.ports = vec![web(3000, 20000)];
             db::save_project(&c, &site).unwrap();
-            db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: "les sites".into(), created_at: 1 }).unwrap();
+            db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: "les sites".into(), created_at: 1, title: String::new() }).unwrap();
         }
         let form = |v: &[(&str, &str)]| axum::Form(v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
         let to = |r: axum::response::Redirect| r.into_response().headers()[axum::http::header::LOCATION].to_str().unwrap().to_string();
@@ -1334,7 +1335,7 @@ mod tests {
         for (net, members) in [("mine", vec!["site", "api"]), ("ours", vec!["site", "pg"])] {
             // Allowed (the Docker network itself isn't made in tests: the row is added below).
             assert!(shared_create(State(st.clone()), jar.clone(), form(&[("name", net)])).await.is_ok(), "{net}");
-            let _ = db::add_shared_network(&st.db.lock().unwrap(), &db::SharedNet { name: net.into(), description: String::new(), created_at: 1 });
+            let _ = db::add_shared_network(&st.db.lock().unwrap(), &db::SharedNet { name: net.into(), description: String::new(), created_at: 1, title: String::new() });
             for m in members {
                 let mut p = db::get_project(&st.db.lock().unwrap(), m).unwrap().unwrap();
                 p.networks.push(db::ExtraNet { network: docker::lan_network(net), aliases: vec![m.into()] });

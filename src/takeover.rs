@@ -359,15 +359,22 @@ pub async fn start(st: &AppState, items: Vec<(docker::Other, String, HashMap<Str
     if items.is_empty() {
         return Err("aucun conteneur à reprendre".into());
     }
+    // A new project's name is free text (« Ma pile »): its identifier is made from it.
+    let mut stack_title = String::new();
+    let into = match into {
+        Into::New(input) => {
+            let c = st.db.lock().unwrap();
+            let (id, title) = ops::ident_for(&input, "projet", 32, |id| {
+                ops::valid_name(id).is_err() || db::name_in_use(&c, id).is_some() || items.iter().any(|(_, n, _)| n == id)
+            })?;
+            stack_title = ops::title_for(&id, &title);
+            Into::New(id)
+        }
+        other => other,
+    };
     let stack = match &into {
         Into::Own => None,
-        Into::New(s) => {
-            ops::valid_name(s)?;
-            if db::name_in_use(&st.db.lock().unwrap(), s).is_some() || items.iter().any(|(_, n, _)| n == s) {
-                return Err(format!("le projet {s} existe déjà"));
-            }
-            Some(s.clone())
-        }
+        Into::New(s) => Some(s.clone()),
         Into::Stack(s) => {
             if db::get_stack(&st.db.lock().unwrap(), s).is_none() {
                 return Err(format!("projet introuvable : {s}"));
@@ -381,12 +388,15 @@ pub async fn start(st: &AppState, items: Vec<(docker::Other, String, HashMap<Str
         if !o.attachable() {
             return Err(format!("{} appartient à DevHub ou à un autre DevHub", o.name));
         }
-        let name = name.trim().to_ascii_lowercase();
-        ops::valid_name(&name)?;
-        ops::name_free(st, &name, None)?;
-        if jobs.iter().any(|j| j.project.name == name) {
-            return Err(format!("deux conteneurs ne peuvent pas s'appeler {name}"));
-        }
+        // Free text too (« Base clients »): an identifier free among the projects and the
+        // other containers taken over with it.
+        let (name, title) = {
+            let c = st.db.lock().unwrap();
+            ops::ident_for(&name, "conteneur", 32, |id| {
+                ops::valid_name(id).is_err() || db::name_in_use(&c, id).is_some() || jobs.iter().any(|j| j.project.name == id) || stack.as_deref() == Some(id)
+            })?
+        };
+        let title = ops::title_for(&name, &title);
         let plan = plan(&seen(st, &o).await?);
         if let Some(b) = plan.blockers.first() {
             return Err(format!("{} ne peut pas être repris : {b}", o.name));
@@ -437,6 +447,7 @@ pub async fn start(st: &AppState, items: Vec<(docker::Other, String, HashMap<Str
             alias: plan.compose.as_ref().map(|c| c.1.clone()).filter(|s| !s.is_empty() && *s != name),
             command: plan.command.clone(),
             entrypoint: plan.entrypoint.clone(),
+            title,
             build: None,
             stack: stack.clone(),
             networks: plan.networks.clone(),
@@ -461,7 +472,7 @@ pub async fn start(st: &AppState, items: Vec<(docker::Other, String, HashMap<Str
     {
         let c = st.db.lock().unwrap();
         if let Into::New(s) = &into {
-            let stack = db::Stack { name: s.clone(), created_at: db::now(), ..Default::default() };
+            let stack = db::Stack { name: s.clone(), title: stack_title.clone(), created_at: db::now(), ..Default::default() };
             db::save_stack(&c, &stack).map_err(|e| format!("{e:#}"))?;
             db::audit(&c, actor, "stack.create", &format!("{s} ({})", names.join(", ")));
         }

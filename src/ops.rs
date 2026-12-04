@@ -100,6 +100,8 @@ pub struct NewProject {
     pub build: Option<crate::imagebuild::BuildSpec>,
     /// Added to this project of several containers (see `db::Stack`).
     pub stack: Option<String>,
+    /// The name shown (« Le Fournil »); empty = `name`.
+    pub title: String,
 }
 
 pub enum Change {
@@ -115,6 +117,8 @@ pub enum Change {
     Volumes(String),
     /// New name: new container and subdomain, same data.
     Rename(String),
+    /// The name shown (« Le Fournil »): nothing else changes.
+    Title(String),
     Describe(String),
     /// Hue (0–359) of the project's colour (avatar, charts).
     Color(i64),
@@ -152,6 +156,7 @@ impl Change {
             Change::Env(_) => "env",
             Change::Volumes(_) => "volumes",
             Change::Rename(_) => "rename",
+            Change::Title(_) => "title",
             Change::Describe(_) => "describe",
             Change::Color(_) => "color",
             Change::Icon(_) => "icon",
@@ -349,6 +354,90 @@ pub fn valid_name(name: &str) -> R<()> {
     Ok(())
 }
 
+/// "Le Fournil été" → "le-fournil-ete": a-z, 0-9 and single dashes, accents dropped, `max`
+/// characters at most, never starting or ending with a dash.
+pub fn slug(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in s.chars().flat_map(char::to_lowercase) {
+        let folded = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => "a",
+            'ç' | 'ć' | 'č' => "c",
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => "e",
+            'ì' | 'í' | 'î' | 'ï' | 'ī' => "i",
+            'ñ' | 'ń' | 'ň' => "n",
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => "o",
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' => "u",
+            'ý' | 'ÿ' => "y",
+            'ß' => "ss",
+            'æ' => "ae",
+            'œ' => "oe",
+            'š' | 'ś' => "s",
+            'ž' | 'ź' | 'ż' => "z",
+            'ł' => "l",
+            'ř' => "r",
+            'ď' => "d",
+            'ť' => "t",
+            c if c.is_ascii_lowercase() || c.is_ascii_digit() => {
+                out.push(c);
+                continue;
+            }
+            _ => "-",
+        };
+        for f in folded.chars() {
+            if !(f == '-' && (out.is_empty() || out.ends_with('-'))) {
+                out.push(f);
+            }
+        }
+    }
+    let out: String = out.chars().take(max).collect();
+    out.trim_matches('-').to_string()
+}
+
+/// A free name (« Le Fournil ») and the identifier made from it: its slug, else `fallback`
+/// (a name of emoji or of another alphabet), with "-2", "-3"… while `taken` says it is used.
+/// The identifier fits in `max` characters. The name itself is trimmed, 60 characters at most.
+pub fn ident_for(input: &str, fallback: &str, max: usize, taken: impl Fn(&str) -> bool) -> R<(String, String)> {
+    let title: String = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return Err("choisis un nom".into());
+    }
+    if title.chars().count() > 60 {
+        return Err("nom trop long (60 caractères max)".into());
+    }
+    // Already an identifier ("my--app"): kept as it is.
+    let plain = title.len() <= max && !title.starts_with('-') && !title.ends_with('-') && title.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let mut base = if plain { title.clone() } else { slug(&title, max) };
+    if base.is_empty() {
+        base = slug(fallback, max);
+    }
+    for n in 1..1000 {
+        let id = if n == 1 {
+            base.clone()
+        } else {
+            let suffix = format!("-{n}");
+            let head: String = base.chars().take(max.saturating_sub(suffix.len())).collect();
+            format!("{}{suffix}", head.trim_end_matches('-'))
+        };
+        if !taken(&id) {
+            return Ok((id, title));
+        }
+    }
+    Err("aucun identifiant libre pour ce nom".into())
+}
+
+/// The identifier of a new project (or project of several containers) named `input`: free
+/// among the projects and their containers, not a reserved word.
+pub fn project_ident(st: &AppState, input: &str) -> R<(String, String)> {
+    let c = st.db.lock().unwrap();
+    ident_for(input, "projet", 32, |id| valid_name(id).is_err() || db::name_in_use(&c, id).is_some())
+}
+
+/// The name to keep for a project named `title` with identifier `id`: nothing when the
+/// name is the identifier itself (it is shown anyway).
+pub fn title_for(id: &str, title: &str) -> String {
+    if title == id { String::new() } else { title.to_string() }
+}
+
 /// Is `name` free for a new container (or one renamed)? Containers and projects of several
 /// containers share the addresses `<name>.<domain>`. `stack`: the project the container is
 /// in, whose name it may share (a project made from a container keeps that container's name).
@@ -529,6 +618,7 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
         stack: np.stack.clone(),
         networks: Vec::new(),
         taken_from: None,
+        title: np.title.trim().to_string(),
     };
     {
         let c = st.db.lock().unwrap();
@@ -749,6 +839,12 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                 let _ = docker::stop(d, &new).await;
             }
         }
+        Change::Title(text) => {
+            let (_, title) = ident_for(&text, "", 32, |_| false)?;
+            p.title = title_for(&p.name, &title);
+            db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
+            return Ok(());
+        }
         Change::Describe(text) => {
             p.description = text.trim().chars().take(140).collect();
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
@@ -955,7 +1051,7 @@ pub fn subdomain_host(st: &AppState, input: &str) -> R<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_volumes;
+    use super::*;
 
     #[test]
     fn bare_paths_get_their_own_volume() {
@@ -977,5 +1073,53 @@ mod tests {
         for bad in ["data", "/workspace", "/proc/x", "/a/../b", "/a, /a", "x y:/data"] {
             assert!(parse_volumes(bad, "db", &["/workspace"]).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn identifiers_from_free_names() {
+        assert_eq!(slug("Le Fournil", 32), "le-fournil");
+        assert_eq!(slug("  Crème brûlée & Cœur ", 32), "creme-brulee-coeur");
+        assert_eq!(slug("Straße 2024!", 32), "strasse-2024");
+        assert_eq!(slug("日本", 32), "");
+        assert_eq!(slug(&"Très long nom ".repeat(5), 20).len(), 20);
+        assert!(!slug("abc def ghi jkl", 8).ends_with('-'));
+        let free = |_: &str| false;
+        assert_eq!(ident_for("Le  Fournil ", "projet", 32, free).unwrap(), ("le-fournil".into(), "Le Fournil".into()));
+        // Already an identifier: kept as it is.
+        assert_eq!(ident_for("my--app", "projet", 32, free).unwrap().0, "my--app");
+        // Nothing usable in the name: the fallback.
+        assert_eq!(ident_for("🍞🥐", "projet", 32, free).unwrap(), ("projet".into(), "🍞🥐".into()));
+        // Taken: a number after it, still within the length.
+        let taken = ["le-fournil", "le-fournil-2"];
+        assert_eq!(ident_for("Le Fournil", "projet", 32, |id| taken.contains(&id)).unwrap().0, "le-fournil-3");
+        let long = "x".repeat(32);
+        assert_eq!(ident_for(&long, "projet", 32, |id| id == long).unwrap().0, format!("{}-2", "x".repeat(30)));
+        assert!(ident_for("   ", "projet", 32, free).is_err());
+        assert!(ident_for(&"a".repeat(61), "projet", 32, free).is_err());
+        assert_eq!(title_for("blog", "blog"), "");
+        assert_eq!(title_for("le-fournil", "Le Fournil"), "Le Fournil");
+    }
+
+    #[test]
+    fn a_new_project_gets_a_free_identifier() {
+        let st = crate::compose::tests::state(":memory:");
+        assert_eq!(project_ident(&st, "Le Fournil").unwrap(), ("le-fournil".into(), "Le Fournil".into()));
+        {
+            let c = st.db.lock().unwrap();
+            let p = db::Project { name: "le-fournil".into(), title: "Le Fournil".into(), mcp_token: "t1".into(), ..crate::compose::tests::blank() };
+            db::save_project(&c, &p).unwrap();
+            db::save_stack(&c, &db::Stack { name: "boutique".into(), title: "La Boutique".into(), ..Default::default() }).unwrap();
+        }
+        // Projects and projects of several containers share the identifiers; reserved words too.
+        assert_eq!(project_ident(&st, "le fournil").unwrap().0, "le-fournil-2");
+        assert_eq!(project_ident(&st, "Boutique").unwrap().0, "boutique-2");
+        assert_eq!(project_ident(&st, "New").unwrap().0, "new-2");
+        // Stored and read back; an old project (no name of its own) shows its identifier.
+        let c = st.db.lock().unwrap();
+        let p = db::get_project(&c, "le-fournil").unwrap().unwrap();
+        assert_eq!((p.label(), p.name.as_str()), ("Le Fournil", "le-fournil"));
+        assert_eq!(db::get_stack(&c, "boutique").unwrap().label(), "La Boutique");
+        let old = db::Project { name: "blog".into(), ..p.clone() };
+        assert_eq!(db::Project { title: String::new(), ..old }.label(), "blog");
     }
 }

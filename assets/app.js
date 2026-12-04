@@ -756,19 +756,29 @@
         dl.replaceChildren(...list.map(r => { const o = new Option(r.name + (r.private ? ' · privé' : ''), r.url); return o; }));
       }).catch(() => {});
     });
+    // A free name (« Le Fournil ») and the identifier DevHub will make from it.
+    $$('input[data-ident]:not([data-ready])').forEach(inp => {
+      inp.dataset.ready = 1;
+      const out = $('[data-ident-out]', inp.closest('.field, label, form'));
+      if (!out) return;
+      const empty = out.textContent;
+      const upd = () => { out.textContent = slug(inp.value, +inp.dataset.ident || 32) || empty; };
+      inp.addEventListener('input', upd);
+      upd();
+    });
     // New project: live summary.
     const np = $('#new-project');
     if (np && !np.dataset.ready) {
       np.dataset.ready = 1;
       const upd = () => {
         const name = np.name.value.trim() || 'mon-projet';
+        const id = slug(name, 32) || 'projet';
         const tile = $('input[name=template]:checked', np);
         $$('[data-recap=name]').forEach(e => e.textContent = name);
-        $$('[data-recap=host]').forEach(e => e.textContent = name + e.dataset.suffix);
+        $$('[data-recap=host]').forEach(e => e.textContent = id + e.dataset.suffix);
         if (np.web_port) $$('[data-recap=ipaddr]').forEach(e => e.textContent = e.dataset.ip + ':' + (np.web_port.value || '…'));
         $$('[data-recap=initials]').forEach(e => e.textContent = initials(name));
         $$('[data-recap=model]').forEach(e => e.textContent = tile ? tile.dataset.label : '');
-        const n = $('[data-recap=count]', np); if (n) n.textContent = np.name.value.length + '/32';
         const custom = tile && tile.value === 'custom';
         np.image.disabled = !custom;
         const t = tile ? tile.value : '';
@@ -824,13 +834,13 @@
       const shortTouched = { v: false }, pathTouched = { v: false };
       const dbKey = t => ({ postgres: 'DATABASE_URL', mariadb: 'DATABASE_URL', redis: 'REDIS_URL' })[t];
       const upd = () => {
-        const short = f.short.value.trim() || '…';
+        const short = slug(f.short.value, 31) || '…';
         const src = val('source');
         const tpl = f.template.value;
         const isDb = src === 'template' && !!dbKey(tpl);
         f.port.disabled = isDb;
         const pdb = $('[data-port-db]', sa); if (pdb) pdb.hidden = !isDb;
-        if (!pathTouched.v && f.path) f.path.value = '/' + (f.short.value.trim() || '');
+        if (!pathTouched.v && f.path) f.path.value = '/' + slug(f.short.value, 31);
         set('short', short);
         set('port', f.port.value || '…');
         set('path', f.path ? f.path.value : '');
@@ -1049,6 +1059,12 @@
         $$(`[data-target="${b.dataset.target}"]`).forEach(x => x.classList.toggle('on', x === b));
       });
     });
+  }
+  // "Le Fournil été" → "le-fournil-ete", as DevHub makes identifiers (ops::slug).
+  function slug(s, max) {
+    const m = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l' };
+    const t = s.toLowerCase().replace(/[ßæœøł]/g, c => m[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return t.replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, max).replace(/^-+|-+$/g, '');
   }
   function initials(n) {
     const p = n.split(/[-_ .]+/).filter(Boolean);

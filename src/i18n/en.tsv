@@ -948,7 +948,7 @@ HTTPS sur 	HTTPS on
 Historique	History
 Hors DevHub	Outside DevHub
 Hôte	Host
-Identifiant	ID
+Identifiant	Identifier
 Identité	Identity
 Il faut que le domaine soit chez Cloudflare, et un jeton 	The domain must be on Cloudflare, with a token 
 Il se change dans Mon profil. 	It can be changed in My profile. 
@@ -2069,3 +2069,26 @@ Toujours en cours… essai 	Still in progress… attempt
 Nouvel essai automatique	Retrying automatically
 Reconnexion à DevHub…	Reconnecting to DevHub…
 DevHub redémarre…	DevHub is restarting…
+Majuscules, espaces et accents permis · 	Capitals, spaces and accents allowed · 
+Majuscules, espaces et accents permis. Identifiant : 	Capitals, spaces and accents allowed. Identifier: 
+Majuscules, espaces et accents permis · identifiant : 	Capitals, spaces and accents allowed · identifier: 
+Majuscules, espaces et accents permis.	Capitals, spaces and accents allowed.
+Majuscules et espaces permis. Les autres le joignent sous 	Capitals and spaces allowed. The others reach it as 
+identifiant : 	identifier: 
+adresse : 	address: 
+ (unique, fait à partir du nom)	 (unique, made from the name)
+ · elle sert son conteneur d'entrée (le front).	 · it serves its entry container (the front).
+. Sur ce réseau, chaque projet répond à son identifiant.	. On this network, each project answers to its identifier.
+ · ses conteneurs s'appellent 	 · its containers are called 
+Affiché partout. Identifiant : 	Shown everywhere. Identifier: 
+ (adresse, conteneurs, MCP), il ne change pas.	 (address, containers, MCP), it doesn't change.
+Affiché partout. Majuscules, espaces et accents permis.	Shown everywhere. Capitals, spaces and accents allowed.
+Pour Docker, l'adresse et le MCP. 	For Docker, the address and the MCP. 
+Changer l'identifiant de 	Change the identifier of 
+Le conteneur est recréé sous le nouvel identifiant (quelques secondes d'interruption). Les fichiers, volumes et domaines personnalisés sont gardés ; l'adresse automatique change.	The container is recreated under the new identifier (a few seconds of downtime). Files, volumes and custom domains are kept; the automatic address changes.
+Nom enregistré.	Name saved.
+Identifiant changé : 	Identifier changed: 
+Nom et description enregistrés.	Name and description saved.
+choisis un nom	choose a name
+nom trop long (60 caractères max)	name too long (60 characters max)
+aucun identifiant libre pour ce nom	no free identifier for this name

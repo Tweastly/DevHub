@@ -120,7 +120,7 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
                             span.kind.proj { (icon_c("box", "sm")) "Projet" }
                         }
                         div.phero-name {
-                            h1 { @if stack.is_some() { (x.p.short_name()) } @else { (n) } }
+                            h1 { @if stack.is_some() { (x.p.short_label()) } @else { (x.p.label()) } }
                             (state_pill(ctx, n, &x.s.state))
                             @if x.p.first_http().is_some() {
                                 @if x.p.public { span.pill.public { (icon_c("globe", "sm")) "Public" } } @else { span.pill.private { (icon_c("lock", "sm")) "Privé" } }
@@ -130,7 +130,7 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
                         }
                         @if !x.p.description.is_empty() { p.phero-desc { (x.p.description) } }
                         div.phero-meta {
-                            @if stack.is_some() && x.p.short_name() != n.as_str() { span { (n) } span { "·" } }
+                            @if (stack.is_some() && x.p.short_label() != n.as_str()) || (stack.is_none() && x.p.label() != n.as_str()) { span.mono title="Identifiant" { (n) } span { "·" } }
                             @if let Some(u) = main_url(ctx, x) { a.link href=(u) target="_blank" rel="noopener" { (u.split("://").nth(1).unwrap_or(&u)) " ↗" } span { "·" } }
                             span { (x.p.image) }
                             @if let Some(t) = started { span { "· démarré " (ago(t)) } }
@@ -190,13 +190,13 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
     };
     let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into()))];
     if let Some(s) = &stack {
-        crumbs.push((s.name.clone(), Some(format!("/stacks/{}", s.name))));
+        crumbs.push((s.label().to_string(), Some(format!("/stacks/{}", s.name))));
     }
-    crumbs.push((n.clone(), Some(base.clone())));
+    crumbs.push((if stack.is_some() { x.p.short_label() } else { x.p.label() }.to_string(), Some(base.clone())));
     if let Some(t) = title_crumb {
         crumbs.push((t.into(), None));
     }
-    render(ctx, Shell { title: n, nav: Nav::Project(n), crumbs, actions: html! {} }, html! { div.ptint style={"--pc:" (ctx.color(n))} data-project=(n) { (head) div #pbody class=[ro.then_some("ro")] { (body) } } })
+    render(ctx, Shell { title: x.p.label(), nav: Nav::Project(n), crumbs, actions: html! {} }, html! { div.ptint style={"--pc:" (ctx.color(n))} data-project=(n) { (head) div #pbody class=[ro.then_some("ro")] { (body) } } })
 }
 
 fn rebuild_form(base: &str, here: &str, n: &str, class: &str, label: Markup) -> Markup {
@@ -253,17 +253,26 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
                         }
                     }
                 }
-                form.gen-row method="post" action={(base) "/rename"} data-confirm={"Renommer " (n) " ?"} data-confirm-body="Le conteneur est recréé sous le nouveau nom (quelques secondes d'interruption). Les fichiers, volumes et domaines personnalisés sont gardés ; l'adresse automatique change." data-tone="warn" data-confirm-ok="Renommer" {
+                form.gen-row method="post" action={(base) "/title"} {
+                    (back_field(&format!("{here}#general")))
+                    div.gen-l { b { "Nom" } p.help { "Affiché partout. Majuscules, espaces et accents permis." } }
+                    div.gen-r.row {
+                        input name="title" value=(x.p.label()) required maxlength="60" autocomplete="off" placeholder="Le Fournil" style="flex:1;min-width:0";
+                        button.btn.sm { "Enregistrer" }
+                    }
+                }
+                form.gen-row method="post" action={(base) "/rename"} data-confirm={"Changer l'identifiant de " (x.p.label()) " ?"} data-confirm-body="Le conteneur est recréé sous le nouvel identifiant (quelques secondes d'interruption). Les fichiers, volumes et domaines personnalisés sont gardés ; l'adresse automatique change." data-tone="warn" data-confirm-ok="Changer" {
                     (back_field(&format!("{here}#general")))
                     div.gen-l {
-                        b { "Nom" }
+                        b { "Identifiant" }
                         p.help {
+                            "Pour Docker, l'adresse et le MCP. "
                             @if let Some(a) = apps { "Adresse : " span.mono #gen-host { (n) } "." (a) } @else { "Minuscules, chiffres et tirets." }
                         }
                     }
                     div.gen-r.row {
                         input.mono-input name="name" value=(n) required maxlength="32" pattern="[a-z0-9\\-]+" autocomplete="off" spellcheck="false" style="flex:1;min-width:0";
-                        button.btn.sm { "Renommer" }
+                        button.btn.sm { "Changer" }
                     }
                 }
                 form.gen-row method="post" action={(base) "/describe"} {
@@ -1153,7 +1162,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                 @if ctx.profile.admin && x.p.stack.is_none() { div.card #containers {
                     div.card-h { h3 { "Plusieurs conteneurs" } span.sub { "front, API, tâches de fond, cache, base" } }
                     div.card-b.row style="justify-content:space-between" {
-                        p.muted style="margin:0;max-width:560px" { "Ajoute un conteneur à côté de " b { (n) } " : ils partagent un réseau privé et se joignent par leur nom. " (n) " garde son adresse." }
+                        p.muted style="margin:0;max-width:560px" { "Ajoute un conteneur à côté de " b { (x.p.label()) } " : ils partagent un réseau privé et se joignent par leur nom. " (x.p.label()) " garde son adresse." }
                         a.btn href={(base) "/add-container"} { (icon("plus")) "Ajouter un conteneur" }
                     }
                 } }

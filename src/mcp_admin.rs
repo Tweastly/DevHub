@@ -84,7 +84,8 @@ fn tools() -> Value {
         json!({ "name": "create_project",
                 "description": "Crée un projet (conteneur isolé). template : un modèle de list_templates, ou \"custom\" avec image. Le modèle \"site\" génère une page web servie sur 8000. Le modèle \"minecraft\" crée un serveur Minecraft Java (Paper) joignable en TCP sur 25565 ; règle TYPE, VERSION, MOTD… avec set_env et la RAM avec set_resources. Le modèle \"pocketmine\" crée un serveur Minecraft Bedrock (PocketMine-MP) joignable en UDP sur 19132 ; ses réglages sont dans /workspace/server.properties et ses plugins (.phar) dans /workspace/plugins (redémarrer après).",
                 "inputSchema": { "type": "object", "properties": {
-                    "name": { "type": "string", "description": "a-z, 0-9, -, 32 max ; avec project, le nom court du conteneur (api, worker…)" },
+                    "name": { "type": "string", "description": "Identifiant : a-z, 0-9, -, 32 max ; avec project, le nom court du conteneur (api, worker…)" },
+                    "title": { "type": "string", "description": "Nom affiché dans DevHub, libre (majuscules, espaces, accents ; 60 max). Optionnel : sinon l'identifiant" },
                     "project": { "type": "string", "description": "Projet de plusieurs conteneurs où ajouter ce conteneur (optionnel) : il s'appelle alors <projet>-<name>, rejoint le réseau du projet et les autres conteneurs le joignent par name" },
                     "template": { "type": "string" },
                     "image": { "type": "string", "description": "Image Docker si template = custom" },
@@ -113,10 +114,11 @@ fn tools() -> Value {
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "memory_mb": { "type": ["integer", "null"] }, "cpus": { "type": ["number", "null"] }
                 }, "required": ["project"] } }),
-        json!({ "name": "update_project", "description": "Change les réglages généraux d'un projet ; seuls les champs donnés changent. name : renomme (conteneur recréé, données, volumes et domaines personnalisés gardés, l'adresse automatique change). description : une phrase (140 max). color : teinte 0-359 de l'avatar et des graphiques. autostart : relancé au démarrage du serveur. pinned : épinglé dans la barre latérale. mode : \"service\" (commande de l'image) ou \"dev\" (conteneur qui lance /workspace/start.sh), recrée le conteneur.",
+        json!({ "name": "update_project", "description": "Change les réglages généraux d'un projet ; seuls les champs donnés changent. title : nom affiché (libre). name : change l'identifiant (conteneur recréé, données, volumes et domaines personnalisés gardés, l'adresse automatique change). description : une phrase (140 max). color : teinte 0-359 de l'avatar et des graphiques. autostart : relancé au démarrage du serveur. pinned : épinglé dans la barre latérale. mode : \"service\" (commande de l'image) ou \"dev\" (conteneur qui lance /workspace/start.sh), recrée le conteneur.",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p,
-                    "name": { "type": "string", "description": "Nouveau nom : a-z, 0-9, -, 32 max" },
+                    "name": { "type": "string", "description": "Nouvel identifiant : a-z, 0-9, -, 32 max (adresse et conteneur changent)" },
+                    "title": { "type": "string", "description": "Nom affiché, libre (majuscules, espaces, accents ; 60 max) : rien d'autre ne change" },
                     "description": { "type": "string" },
                     "color": { "type": "integer", "minimum": 0, "maximum": 359 },
                     "autostart": { "type": "boolean" },
@@ -277,7 +279,7 @@ async fn project_json(st: &AppState, p: &db::Project, with_env: bool) -> Value {
         })
         .collect();
     let mut v = json!({
-        "name": p.name, "state": crate::ops::shown_state(st, &p.name, &s.state), "build": crate::ops::build_text(st, &p.name), "template": p.template, "image": p.image, "git_url": p.git_url,
+        "name": p.name, "title": p.label(), "state": crate::ops::shown_state(st, &p.name, &s.state), "build": crate::ops::build_text(st, &p.name), "template": p.template, "image": p.image, "git_url": p.git_url,
         "public": p.public, "ports": ports, "description": p.description, "autostart": p.autostart, "pinned": p.pinned,
         "mode": if p.is_game() { "jeu" } else if p.service { "service" } else { "dev" },
         "color": db::colors(&st.db.lock().unwrap(), std::slice::from_ref(&p.name)).get(&p.name).copied(),
@@ -317,7 +319,7 @@ fn stack_summary(st: &AppState, s: &db::Stack, members: &[db::Project], states: 
         .iter()
         .zip(states)
         .map(|(m, state)| {
-            let mut c = json!({ "name": m.name, "short_name": m.short_name(), "image": m.image, "state": state });
+            let mut c = json!({ "name": m.name, "short_name": m.short_name(), "title": m.short_label(), "image": m.image, "state": state });
             if detail {
                 c["template"] = json!(m.template);
                 c["ports"] = json!(m.ports.iter().map(|x| if x.is_public() { format!("{}/{}", x.container, x.proto()) } else { x.container.to_string() }).collect::<Vec<_>>());
@@ -328,7 +330,7 @@ fn stack_summary(st: &AppState, s: &db::Stack, members: &[db::Project], states: 
         })
         .collect();
     let mut v = json!({
-        "name": s.name, "description": s.description, "url": url,
+        "name": s.name, "title": s.label(), "description": s.description, "url": url,
         "entry": entry.as_ref().map(|e| e.short_name().to_string()),
         "containers": containers,
     });
@@ -481,6 +483,7 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     env: Default::default(),
                     build: None,
                     stack: into.clone(),
+                    title: a["title"].as_str().unwrap_or("").trim().chars().take(60).collect(),
                 };
                 let p = ops::create(st, np, actor).await?;
                 let addr = match (p.first_http(), p.public_ports().next()) {
@@ -541,6 +544,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                 // Each field is its own change; the rename goes last so the others apply
                 // to the project under its current name.
                 let mut done = Vec::new();
+                if let Some(t) = a["title"].as_str() {
+                    ops::apply(st, &project, Change::Title(t.to_string()), actor).await?;
+                    done.push("nom affiché");
+                }
                 if let Some(d) = a["description"].as_str() {
                     ops::apply(st, &project, Change::Describe(d.to_string()), actor).await?;
                     done.push("description");

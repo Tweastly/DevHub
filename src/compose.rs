@@ -45,6 +45,8 @@ pub struct Plan {
     pub env_files: Vec<String>,
     /// What is left out, one line each.
     pub warnings: Vec<String>,
+    /// The new project's name as typed (« La Boutique »); empty = `stack`.
+    pub title: String,
 }
 
 /// Keys DevHub applies, or that don't change how the service runs here.
@@ -270,13 +272,13 @@ fn build_spec(service: &str, v: &Value, repo: Option<&(String, Option<String>)>,
 /// A new project named `stack`, one container per service. `repo`: the Git repository the
 /// file comes from ("https://…#branche"), for `build:` with a relative folder; empty when none.
 /// `files`: the content of the `env_file`s, by their path in the file (pasted on the page).
-pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, String>) -> R<Plan> {
-    let stack = slug(stack);
-    if stack.is_empty() || stack.len() > 20 {
-        return Err("nom du projet invalide (a-z, 0-9 et tirets, 20 caractères max)".into());
-    }
-    ops::valid_name(&stack)?;
-    plan(yaml, stack, false, repo, files)
+/// `stack` is the name typed (« La Boutique »): the identifier is made from it, free among the
+/// projects (`taken`), 20 characters at most as its containers' names start with it.
+pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, String>, taken: impl Fn(&str) -> bool) -> R<Plan> {
+    let (id, title) = ops::ident_for(stack, "projet", 20, |id| ops::valid_name(id).is_err() || taken(id))?;
+    let mut p = plan(yaml, id, false, repo, files)?;
+    p.title = ops::title_for(&p.stack, &title);
+    Ok(p)
 }
 
 /// The services of the file as new containers of the existing project `stack`.
@@ -292,7 +294,7 @@ fn plan(yaml: &str, stack: String, into: bool, repo: &str, files: &BTreeMap<Stri
         return Err("le fichier doit avoir entre 1 et 12 services".into());
     }
     let repo = Some(repo.trim()).filter(|r| !r.is_empty()).map(imagebuild::parse_repo).transpose()?;
-    let mut plan = Plan { stack: stack.clone(), into, services: Vec::new(), volumes: Vec::new(), env_files: Vec::new(), warnings: Vec::new() };
+    let mut plan = Plan { stack: stack.clone(), into, services: Vec::new(), volumes: Vec::new(), env_files: Vec::new(), warnings: Vec::new(), title: String::new() };
     let named: Vec<String> = doc.get("volumes").and_then(Value::as_mapping).map(|m| m.keys().filter_map(scalar).collect()).unwrap_or_default();
     for (k, v) in services {
         let service = scalar(k).unwrap_or_default();
@@ -484,7 +486,7 @@ pub async fn import(st: &AppState, plan: &Plan, actor: &str) -> R<Vec<String>> {
 /// The project the import makes: named like the stack, nothing else set (its entry is the
 /// first web container, see `db::stack_entry`).
 pub fn new_stack(plan: &Plan) -> db::Stack {
-    db::Stack { name: plan.stack.clone(), created_at: db::now(), ..Default::default() }
+    db::Stack { name: plan.stack.clone(), title: plan.title.clone(), created_at: db::now(), ..Default::default() }
 }
 
 /// Each service as a container of the project: its service name is its short name (and its
@@ -582,7 +584,7 @@ volumes:
 
     #[test]
     fn services_become_projects() {
-        let p = super::parse(FILE, "Shop", "", &none()).unwrap();
+        let p = super::parse(FILE, "Shop", "", &none(), |_| false).unwrap();
         assert_eq!(p.stack, "shop");
         let names: Vec<_> = p.services.iter().map(|s| s.project.as_str()).collect();
         assert_eq!(names, ["shop-web", "shop-db", "shop-cache"]);
@@ -600,7 +602,7 @@ volumes:
 
     #[test]
     fn the_file_becomes_one_project() {
-        let p = super::parse(FILE, "Shop", "", &none()).unwrap();
+        let p = super::parse(FILE, "Shop", "", &none(), |_| false).unwrap();
         assert!(!p.into);
         let s = super::new_stack(&p);
         assert_eq!((s.name.as_str(), s.entry.as_deref(), s.memory_mb, s.cpus), ("shop", None, None, None));
@@ -622,15 +624,22 @@ volumes:
             .collect();
         assert_eq!(short, ["web", "db", "cache"]);
         // The names a page of DevHub takes can't be a project's.
-        assert!(super::parse(FILE, "new", "", &none()).err().unwrap().contains("réservé"));
-        assert!(super::parse(FILE, "a-name-longer-than-20", "", &none()).is_err());
+        // Its identifier is made free instead: never the page's name.
+        assert_eq!(super::parse(FILE, "new", "", &none(), |_| false).unwrap().stack, "new-2");
+        // 20 characters at most (its containers' names start with it).
+        let long = super::parse(FILE, "a-name-longer-than-20", "", &none(), |_| false).unwrap();
+        assert!(long.stack.len() <= 20 && long.services.iter().all(|s| crate::ops::valid_name(&s.project).is_ok()));
+        // A free name (« La Boutique ») keeps its look; the identifier is made from it.
+        let named = super::parse(FILE, "La Boutique été", "", &none(), |id| id == "la-boutique-ete").unwrap();
+        assert_eq!((named.stack.as_str(), named.title.as_str()), ("la-boutique-ete-2", "La Boutique été"));
+        assert_eq!(super::new_stack(&named).title, "La Boutique été");
     }
 
     #[test]
     fn names_must_be_free() {
         use crate::db;
         let c = db::open(":memory:").unwrap();
-        let p = super::parse(FILE, "shop", "", &none()).unwrap();
+        let p = super::parse(FILE, "shop", "", &none(), |_| false).unwrap();
         assert!(super::check_names(&c, &p).is_ok());
         // A project of that name, of one container or several.
         db::save_project(&c, &row("shop")).unwrap();
@@ -677,7 +686,7 @@ volumes:
         use crate::db;
         let st = state(":memory:");
         let bad = "services:\n  a:\n    image: not valid\n";
-        let plan = super::parse(bad, "rb", "", &none()).unwrap();
+        let plan = super::parse(bad, "rb", "", &none(), |_| false).unwrap();
         let err = super::import(&st, &plan, "test").await.unwrap_err();
         assert!(err.starts_with("service a : image invalide"), "{err}");
         assert!(db::get_stack(&st.db.lock().unwrap(), "rb").is_none(), "no project left behind");
@@ -687,7 +696,7 @@ volumes:
         assert!(super::import(&st, &plan, "test").await.is_err());
         assert!(db::get_stack(&st.db.lock().unwrap(), "kept").is_some());
         // Made: one project, its containers in it (their image downloads in the background).
-        let plan = super::parse("services:\n  web:\n    image: nginx\n    ports: [\"80\"]\n  db:\n    image: postgres:17\n", "ok", "", &none()).unwrap();
+        let plan = super::parse("services:\n  web:\n    image: nginx\n    ports: [\"80\"]\n  db:\n    image: postgres:17\n", "ok", "", &none(), |_| false).unwrap();
         let made = super::import(&st, &plan, "test").await.unwrap();
         assert_eq!(made, ["ok-web", "ok-db"]);
         let c = st.db.lock().unwrap();
@@ -705,13 +714,13 @@ volumes:
 
     #[test]
     fn refuses_what_it_cant_run() {
-        assert!(super::parse("services:\n  app:\n    build: .\n", "x", "", &none()).err().unwrap().contains("dépôt Git"));
-        assert!(super::parse("services:\n  app:\n    build: ../other\n", "x", "https://example.com/a.git", &none()).err().unwrap().contains("hors du dépôt"));
-        assert!(super::parse("services:\n  app:\n    build:\n      dockerfile_inline: FROM alpine\n", "x", "https://example.com/a.git", &none()).is_err());
-        assert!(super::parse("services:\n  app:\n    build: .\n", "x", "git@example.com:a.git", &none()).is_err());
-        assert!(super::parse("services:\n  app:\n    restart: always\n", "x", "", &none()).err().unwrap().contains("ni « image »"));
-        assert!(super::parse("version: '3'\n", "x", "", &none()).is_err());
-        assert!(super::parse(FILE, "", "", &none()).is_err());
+        assert!(super::parse("services:\n  app:\n    build: .\n", "x", "", &none(), |_| false).err().unwrap().contains("dépôt Git"));
+        assert!(super::parse("services:\n  app:\n    build: ../other\n", "x", "https://example.com/a.git", &none(), |_| false).err().unwrap().contains("hors du dépôt"));
+        assert!(super::parse("services:\n  app:\n    build:\n      dockerfile_inline: FROM alpine\n", "x", "https://example.com/a.git", &none(), |_| false).is_err());
+        assert!(super::parse("services:\n  app:\n    build: .\n", "x", "git@example.com:a.git", &none(), |_| false).is_err());
+        assert!(super::parse("services:\n  app:\n    restart: always\n", "x", "", &none(), |_| false).err().unwrap().contains("ni « image »"));
+        assert!(super::parse("version: '3'\n", "x", "", &none(), |_| false).is_err());
+        assert!(super::parse(FILE, "", "", &none(), |_| false).is_err());
     }
 
     const BUILT: &str = r#"
@@ -735,7 +744,7 @@ services:
 
     #[test]
     fn services_are_built_from_git() {
-        let p = super::parse(BUILT, "app", "https://example.com/mono.git#main", &none()).unwrap();
+        let p = super::parse(BUILT, "app", "https://example.com/mono.git#main", &none(), |_| false).unwrap();
         let api = &p.services[0];
         assert_eq!(api.image, "devhub-build/app-api:latest", "the built image wins over image:");
         let b = api.build.as_ref().unwrap();
@@ -752,7 +761,7 @@ services:
         // A Git URL as context doesn't need the form's repository.
         let worker = p.services[2].build.as_ref().unwrap();
         assert_eq!((worker.repo.as_str(), worker.git_ref.as_deref(), worker.context.as_str()), ("https://example.com/worker.git", Some("v2"), "src"));
-        let alone = super::parse("services:\n  w:\n    build:\n      context: https://example.com/w.git\n", "x", "", &none()).unwrap();
+        let alone = super::parse("services:\n  w:\n    build:\n      context: https://example.com/w.git\n", "x", "", &none(), |_| false).unwrap();
         assert_eq!(alone.services[0].build.as_ref().unwrap().context, "");
     }
 
@@ -763,12 +772,12 @@ services:
 
     #[test]
     fn depends_on_and_unknown_keys_are_reported() {
-        let p = super::parse(FILE, "shop", "", &none()).unwrap();
+        let p = super::parse(FILE, "shop", "", &none(), |_| false).unwrap();
         let w = p.warnings.iter().find(|w| w.starts_with("web : « depends_on »")).expect("depends_on is reported");
         assert!(w.contains("db, cache"), "{w}");
         // Long form, and a key DevHub doesn't apply.
         let f = "services:\n  app:\n    image: nginx\n    depends_on:\n      db:\n        condition: service_healthy\n    healthcheck:\n      test: [CMD, true]\n    restart: always\n  db:\n    image: postgres\n";
-        let p = super::parse(f, "x", "", &none()).unwrap();
+        let p = super::parse(f, "x", "", &none(), |_| false).unwrap();
         assert!(p.warnings.iter().any(|w| w.contains("depends_on") && w.contains(" db ")), "{:?}", p.warnings);
         assert!(p.warnings.iter().any(|w| w == "app : « healthcheck » non pris en charge, ignoré"));
         assert!(!p.warnings.iter().any(|w| w.contains("restart")), "restart is DevHub's own (autostart)");
@@ -778,7 +787,7 @@ services:
     #[test]
     fn entrypoint_is_kept() {
         let f = "services:\n  a:\n    image: alpine\n    entrypoint: /bin/sh -c\n    command: [\"echo hi\"]\n  b:\n    image: alpine\n    entrypoint: [\"tini\", \"--\"]\n  c:\n    image: alpine\n    entrypoint: \"\"\n  d:\n    image: alpine\n";
-        let p = super::parse(f, "x", "", &none()).unwrap();
+        let p = super::parse(f, "x", "", &none(), |_| false).unwrap();
         assert_eq!(p.services[0].entrypoint, ["/bin/sh", "-c"]);
         assert_eq!(p.services[0].command, ["echo hi"]);
         assert_eq!(p.services[1].entrypoint, ["tini", "--"]);
@@ -791,7 +800,7 @@ services:
     fn env_file_is_read_from_the_page() {
         let f = "services:\n  web:\n    image: nginx\n    env_file: .env\n    environment:\n      MODE: prod\n  worker:\n    image: nginx\n    env_file:\n      - .env\n      - path: ./worker.env\n        required: false\n";
         // Nothing pasted yet: the files are asked for, the required one is reported.
-        let p = super::parse(f, "x", "", &none()).unwrap();
+        let p = super::parse(f, "x", "", &none(), |_| false).unwrap();
         assert_eq!(p.env_files, [".env", "./worker.env"]);
         assert_eq!(p.services[1].env_files, [".env", "./worker.env"]);
         assert!(p.warnings.iter().any(|w| w.starts_with("web : colle le contenu de .env")));
@@ -802,7 +811,7 @@ services:
             (".env".to_string(), "# base\nMODE=dev\nexport TOKEN=\"a b\" \nURL=http://x # comment\nHOME\n".to_string()),
             ("./worker.env".to_string(), "TOKEN='c#d'\n".to_string()),
         ]);
-        let p = super::parse(f, "x", "", &files).unwrap();
+        let p = super::parse(f, "x", "", &files, |_| false).unwrap();
         let web = &p.services[0].env;
         assert_eq!(web["MODE"], "prod");
         assert_eq!(web["TOKEN"], "a b");
@@ -827,13 +836,13 @@ services:
 
     #[test]
     fn warnings_in_english() {
-        let p = super::parse(FILE, "shop", "", &none()).unwrap();
+        let p = super::parse(FILE, "shop", "", &none(), |_| false).unwrap();
         let w = p.warnings.iter().find(|w| w.contains("depends_on")).unwrap();
         assert_eq!(crate::i18n::dict().plain(w), "web : “depends_on” ignored, it starts at the same time as db, cache: it must wait for them to answer on its own (or be restarted)");
     }
 
     /// A container row, every field empty: tests set what they need.
-    fn blank() -> crate::db::Project {
+    pub(crate) fn blank() -> crate::db::Project {
         crate::db::Project {
             name: String::new(),
             template: "custom".into(),
@@ -863,6 +872,7 @@ services:
             stack: None,
             networks: vec![],
             taken_from: None,
+            title: String::new(),
         }
     }
 
@@ -923,7 +933,7 @@ services:
         docker.create_volume(opts).await.unwrap();
         // "b" can't be created (its image name is invalid) once "a" is.
         let f = "services:\n  a:\n    image: alpine\n    volumes: [fresh:/x, old:/y]\n  b:\n    image: not valid\n";
-        let plan = super::parse(f, "rbk", "", &none()).unwrap();
+        let plan = super::parse(f, "rbk", "", &none(), |_| false).unwrap();
         let err = super::import(&st, &plan, "test").await.unwrap_err();
         assert!(err.contains("service b") && err.contains("conteneurs supprimés : rbk-a"), "{err}");
         assert!(crate::db::list_projects(&st.db.lock().unwrap()).unwrap().is_empty());

@@ -593,7 +593,8 @@ async fn create_project(State(st): State<AppState>, jar: CookieJar, Form(f): For
     };
     let ports = ops::parse_ports(f.ports.as_deref().unwrap_or("")).map_err(back)?;
     let web_port = opt_num::<u16>(f.web_port.as_deref().unwrap_or("")).map_err(back)?;
-    let np = ops::NewProject { name: f.name.clone(), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None, stack: None };
+    let (id, title) = ops::project_ident(&st, &f.name).map_err(back)?;
+    let np = ops::NewProject { name: id.clone(), title: ops::title_for(&id, &title), template: f.template.clone(), image: f.image.clone(), git_url: f.git_url.clone(), ports, service: f.service.is_some(), volumes: f.volumes.clone().unwrap_or_default(), web_port, links: f.rest.keys().filter_map(|k| k.strip_prefix("link:").map(String::from)).collect(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None, stack: None };
     let p = ops::create(&st, np, &who.actor()).await.map_err(back)?;
     Ok(Redirect::to(&format!("/projects/{}", p.name)).into_response())
 }
@@ -741,6 +742,7 @@ async fn project_action(
         "pin" => ops::Change::Pin(true),
         "rename" => ops::Change::Rename(field("name").trim().to_ascii_lowercase()),
         "describe" => ops::Change::Describe(field("description").to_string()),
+        "title" => ops::Change::Title(field("title").to_string()),
         "color" => ops::Change::Color(field("hue").trim().parse().map_err(|_| fail("couleur invalide".into()).into_response())?),
         "icon" => ops::Change::Icon(Some(field("icon").trim()).filter(|i| !i.is_empty()).map(String::from)),
         "autostart" => ops::Change::Autostart(field("on") == "1"),
@@ -839,7 +841,8 @@ async fn project_action(
                 "domain-remove" => "Sous-domaine retiré.".into(),
                 "launch" => "Mode de lancement changé, conteneur recréé.".into(),
                 "rotate-token" => "Nouvelle URL MCP générée.".into(),
-                "rename" => format!("Projet renommé en {}.", renamed.as_deref().unwrap_or("")),
+                "rename" => format!("Identifiant changé : {}.", renamed.as_deref().unwrap_or("")),
+                "title" => "Nom enregistré.".into(),
                 "describe" => "Description enregistrée.".into(),
                 "color" => "Couleur enregistrée.".into(),
                 "icon" => "Icône enregistrée.".into(),

@@ -87,7 +87,7 @@ pub fn icon_picker(ctx: &Ctx, p: &Project, role: Role, class: &str, back: &str) 
     html! {
         @if ctx.profile.manages(&p.name) {
             details.pmore.cicon {
-                summary class=(cls) title="Changer l'icône" aria-label={"Changer l'icône de " (p.short_name())} { (icon(current)) }
+                summary class=(cls) title="Changer l'icône" aria-label={"Changer l'icône de " (p.short_label())} { (icon(current)) }
                 form.pmenu.icon-menu method="post" action={"/projects/" (p.name) "/icon"} {
                     input type="hidden" name="back" value=(back);
                     div.icon-grid role="group" aria-label="Icônes" {
@@ -366,6 +366,13 @@ impl Item {
             Item::Stack(s, _) => &s.name,
         }
     }
+    /// The name shown.
+    pub fn label(&self) -> &str {
+        match self {
+            Item::Solo(r) => r.p.label(),
+            Item::Stack(s, _) => s.label(),
+        }
+    }
     pub fn rows(&self) -> &[Row] {
         match self {
             Item::Solo(r) => std::slice::from_ref(r),
@@ -385,10 +392,10 @@ impl Item {
     }
     /// Search: the project's name or description, or one of its containers' name or image.
     pub fn matches(&self, term: &str) -> bool {
-        let hit = |r: &Row| r.p.name.contains(term) || r.p.image.to_lowercase().contains(term);
+        let hit = |r: &Row| r.p.name.contains(term) || r.p.title.to_lowercase().contains(term) || r.p.image.to_lowercase().contains(term);
         match self {
             Item::Solo(r) => hit(r),
-            Item::Stack(s, rows) => s.name.contains(term) || s.description.to_lowercase().contains(term) || rows.iter().any(hit),
+            Item::Stack(s, rows) => s.name.contains(term) || s.title.to_lowercase().contains(term) || s.description.to_lowercase().contains(term) || rows.iter().any(hit),
         }
     }
     /// Its entry container (a project of one container: itself).
@@ -470,13 +477,13 @@ pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str
         div.csw {
             a.csw-proj href={"/stacks/" (n) (sub)} title="Retour au projet" {
                 (ctx.avatar(n, "sm", None))
-                span { (n) }
+                span { (s.label()) }
             }
             span.csw-slash aria-hidden="true" { "/" }
             details.pmore.csw-pick {
                 summary.cpick aria-label="Changer de conteneur" title="Changer de conteneur" {
                     span.cic { (icon(container_icon(ctx, current, role_of(current)))) }
-                    span.cpick-n { (current.short_name()) }
+                    span.cpick-n { (current.short_label()) }
                     (icon_c("chevron-down", "sm"))
                 }
                 div.pmenu.cmenu role="menu" aria-label="Conteneurs du projet" {
@@ -487,7 +494,7 @@ pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str
                         @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
                         a class={"pmi" @if on { " on" }} role="menuitem" href={"/projects/" (p.name) (sub)} aria-current=[on.then_some("page")] title=(p.name) {
                             span.cic { (icon(container_icon(ctx, p, role_of(p)))) }
-                            span.cmenu-n { (p.short_name()) }
+                            span.cmenu-n { (p.short_label()) }
                             small { (role_of(p).label()) }
                             span class={"dot " (state)} data-live={(p.name) ":dot"} {}
                         }
@@ -501,10 +508,10 @@ pub fn container_switcher(ctx: &Ctx, s: &db::Stack, current: &Project, sub: &str
             @if let Some(i) = at { span.csw-pos { (position(i + 1, members.len())) } }
             nav.csw-step aria-label="Conteneur précédent ou suivant" {
                 @if let Some(p) = prev {
-                    a.prev href={"/projects/" (p.name) (sub)} title={"Conteneur précédent : " (p.short_name())} { (icon_c("chevron-left", "sm")) span { (p.short_name()) } }
+                    a.prev href={"/projects/" (p.name) (sub)} title={"Conteneur précédent : " (p.short_label())} { (icon_c("chevron-left", "sm")) span { (p.short_label()) } }
                 }
                 @if let Some(p) = next {
-                    a.next href={"/projects/" (p.name) (sub)} title={"Conteneur suivant : " (p.short_name())} { span { (p.short_name()) } (icon_c("chevron-right", "sm")) }
+                    a.next href={"/projects/" (p.name) (sub)} title={"Conteneur suivant : " (p.short_label())} { span { (p.short_label()) } (icon_c("chevron-right", "sm")) }
                 }
             }
         }
@@ -522,7 +529,7 @@ pub fn container_links(ctx: &Ctx, s: &db::Stack, sub: &str) -> Markup {
                     @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
                     a.cchip href={"/projects/" (p.name) (sub)} title=(p.name) {
                         span.cic { (icon(container_icon(ctx, p, Role::of(p, entry.as_deref())))) }
-                        (p.short_name())
+                        (p.short_label())
                         span class={"dot " (state)} data-live={(p.name) ":dot"} {}
                     }
                 }
@@ -590,7 +597,7 @@ fn crow(ctx: &Ctx, r: &Row, entry: Option<&str>) -> Markup {
     html! {
         div.crow {
             span.cic title=(role.label()) { (icon(container_icon(ctx, &r.p, role))) }
-            span.nm { (r.p.short_name()) " " span { (image_short(&r.p.image)) } }
+            span.nm { (r.p.short_label()) " " span { (image_short(&r.p.image)) } }
             span.st {
                 span class={"dot " (state)} data-live={(n) ":dot"} {}
                 @if r.s.state == "running" { "en ligne" }
@@ -629,13 +636,13 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str) -> Markup {
     html! {
         article.card.pcard.lift.ptint.scard style={"--pc:" (ctx.color(n))} {
             (pick(ctx, n))
-            a.ptop href=(base) aria-label={"Aperçu de " (n)} {
+            a.ptop href=(base) aria-label={"Aperçu de " (s.label())} {
                 div.hd {
                     (ctx.avatar(n, "", None))
                     div.t {
-                        span.nm { (n) }
+                        span.nm { (s.label()) }
                         @if let Some(u) = url.as_ref().filter(|_| entry_running) { span.paddr.web { (host_of(u)) } }
-                        @else { span.paddr { (n_containers(total)) } }
+                        @else { span.paddr { @if s.label() != n.as_str() { (n) " · " } (n_containers(total)) } }
                     }
                     @if on == total && total > 0 {
                         span.agg title={(on) "/" (total) " en ligne"} { span.segbar { @for _ in 0..total.min(8) { i {} } } (on) "/" (total) }
@@ -710,7 +717,7 @@ pub fn table_rows(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str, select: bo
     html! {
         tr.srow {
             @if select { td.psel-c { (pick(ctx, n)) } }
-            td { a.cell-p href=(base) { (ctx.avatar(n, "", None)) span { b { (n) } span.mono { (n_containers(total)) } } } }
+            td { a.cell-p href=(base) { (ctx.avatar(n, "", None)) span { b { (s.label()) } span.mono { (n_containers(total)) } } } }
             td { span class={"pill " (online_class(on, total))} { (on) "/" (total) " en ligne" } }
             td.num.mono { span data-live=(live_key(n, "cpu")) { @if on > 0 { (format!("{cpu:.1} %")) } @else { "—" } } }
             td.hide-m {
@@ -735,7 +742,7 @@ pub fn table_rows(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str, select: bo
             @let role = Role::of(&r.p, entry.as_deref());
             tr.sub {
                 @if select { td.psel-c {} }
-                td { a.cell-p href={"/projects/" (r.p.name)} { span.cic title=(role.label()) { (icon(container_icon(&ctx, &r.p, role))) } span { b.mono { (r.p.short_name()) } span.mono { (image_short(&r.p.image)) } } } }
+                td { a.cell-p href={"/projects/" (r.p.name)} { span.cic title=(role.label()) { (icon(container_icon(&ctx, &r.p, role))) } span { b { (r.p.short_label()) } span.mono { (image_short(&r.p.image)) } } } }
                 td { (state_pill(ctx, &r.p.name, &r.s.state)) }
                 td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
                 td.hide-m { (super::projects::mem_cell(ctx, r)) }
@@ -871,7 +878,7 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
                     div.phero-t {
                         span.kind.proj { (icon_c("box", "sm")) "Projet" }
                         div.phero-name {
-                            h1 { (n) }
+                            h1 { (v.stack.label()) }
                             span class={"pill " (online_class(on, total))} { (on) "/" (total) " en ligne" }
                             @if let Some(e) = v.entry.as_ref().filter(|e| e.first_http().is_some()) {
                                 @if e.public { span.pill.public { (icon_c("globe", "sm")) "Public" } } @else { span.pill.private { (icon_c("lock", "sm")) "Privé" } }
@@ -880,6 +887,7 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
                         }
                         @if !v.stack.description.is_empty() { p.phero-desc { (v.stack.description) } }
                         div.phero-meta {
+                            @if v.stack.label() != n.as_str() { span.mono title="Identifiant" { (n) } span { "·" } }
                             @if let Some(u) = &v.url { a.link href=(u) target="_blank" rel="noopener" { (host_of(u)) " ↗" } span { "·" } }
                             span { (n_containers(total)) }
                             span { "·" }
@@ -924,11 +932,11 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
             @if tab != Tab::Overview { (container_links(ctx, &v.stack, tab.path())) }
         }
     };
-    let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into())), (n.clone(), Some(base.clone()))];
+    let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into())), (v.stack.label().to_string(), Some(base.clone()))];
     if tab != Tab::Overview {
         crumbs.push((tab.label().into(), None));
     }
-    render(ctx, Shell { title: n, nav: Nav::Project(n), crumbs, actions: html! {} }, html! {
+    render(ctx, Shell { title: v.stack.label(), nav: Nav::Project(n), crumbs, actions: html! {} }, html! {
         div.ptint.spage style={"--pc:" (ctx.color(n))} data-project={"stacks/" (n)} { (head) div #pbody class=[(!manage).then_some("ro")] { (body) } }
     })
 }
@@ -974,7 +982,7 @@ fn ccard(ctx: &Ctx, v: &View, wires: &[Wire], routes: &[db::Route], r: &Row) -> 
         article.ccard id={"c-" (r.p.short_name())} {
             div.hd {
                 (icon_picker(ctx, &r.p, role, "lg", &format!("{here}#c-{}", r.p.short_name())))
-                div.t { a href=(cbase) { b { (r.p.short_name()) } } span { (image_short(&r.p.image)) " · " (docker::container_name(n)) } }
+                div.t { a href=(cbase) { b { (r.p.short_label()) } } span { (image_short(&r.p.image)) " · " (docker::container_name(n)) } }
                 span class={"pill bare " (state)} data-live={(n) ":state"} { (state_label(&state)) }
             }
             div.bd {
@@ -1019,14 +1027,14 @@ fn ccard(ctx: &Ctx, v: &View, wires: &[Wire], routes: &[db::Route], r: &Row) -> 
                 @else if manages { a.btn.sm.ghost href={(cbase) "/settings#env"} { "Variables" } }
                 @if manages {
                     @if running {
-                        form.inline.end method="post" action={(cbase) "/restart"} { (back_field(&here)) button.icon-btn.sm type="submit" title="Redémarrer" aria-label={"Redémarrer " (r.p.short_name())} { (icon("refresh")) } }
+                        form.inline.end method="post" action={(cbase) "/restart"} { (back_field(&here)) button.icon-btn.sm type="submit" title="Redémarrer" aria-label={"Redémarrer " (r.p.short_label())} { (icon("refresh")) } }
                     } @else if r.s.state == "absent" {
                         span.end { (build_button(ctx, n, &here, "sm")) }
                     } @else {
                         form.inline.end method="post" action={(cbase) "/start"} { (back_field(&here)) button.btn.sm.primary { (icon_c("play", "sm")) "Démarrer" } }
                     }
                 }
-                a.icon-btn.sm.bare class=[(!manages).then_some("end")] href=(cbase) title="Ouvrir la page du conteneur" aria-label={"Page du conteneur " (r.p.short_name())} { (icon("arrow-right")) }
+                a.icon-btn.sm.bare class=[(!manages).then_some("end")] href=(cbase) title="Ouvrir la page du conteneur" aria-label={"Page du conteneur " (r.p.short_label())} { (icon("arrow-right")) }
             }
         }
     }
@@ -1051,7 +1059,7 @@ fn ctable(ctx: &Ctx, v: &View, routes: &[db::Route]) -> Markup {
                 @for r in &v.rows {
                     @let role = Role::of(&r.p, v.entry_name());
                     tr {
-                        td { a.cell-p href={"/projects/" (r.p.name)} { span.cic { (icon(container_icon(&ctx, &r.p, role))) } span { b.mono { (r.p.short_name()) } span.mono { (image_short(&r.p.image)) } } } }
+                        td { a.cell-p href={"/projects/" (r.p.name)} { span.cic { (icon(container_icon(&ctx, &r.p, role))) } span { b { (r.p.short_label()) } span.mono { (image_short(&r.p.image)) } } } }
                         td { span.role { (role.label()) } }
                         td { (state_pill(ctx, &r.p.name, &r.s.state)) }
                         td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
@@ -1097,7 +1105,7 @@ fn resources_card(ctx: &Ctx, v: &View, manage: bool, back: &str) -> Markup {
                     div.bar.thick.segs {
                         @for (i, r) in v.rows.iter().enumerate() {
                             @let w = limit(&r.p) as f64 / mem_scale * 100.0;
-                            i style={"width:" (format!("{w:.1}")) "%;background:hsl(" (hue) " " (62 - (i as i64 * 8) % 32) "% " (56 - (i as i64 * 10) % 30 + 5) "%)"} title={(r.p.short_name()) " · " (limit(&r.p)) " Mo"} {}
+                            i style={"width:" (format!("{w:.1}")) "%;background:hsl(" (hue) " " (62 - (i as i64 * 8) % 32) "% " (56 - (i as i64 * 10) % 30 + 5) "%)"} title={(r.p.short_label()) " · " (limit(&r.p)) " Mo"} {}
                         }
                     }
                 }
@@ -1110,7 +1118,7 @@ fn resources_card(ctx: &Ctx, v: &View, manage: bool, back: &str) -> Markup {
                     (bar(pct(used as f64, mem as f64), Some(live_key(n, "membar")), ""))
                 }
                 p.help {
-                    @for (i, r) in v.rows.iter().enumerate() { @if i > 0 { " · " } (r.p.short_name()) " " (limit(&r.p)) " Mo" }
+                    @for (i, r) in v.rows.iter().enumerate() { @if i > 0 { " · " } (r.p.short_label()) " " (limit(&r.p)) " Mo" }
                     ". Chaque limite se change dans les Paramètres du conteneur, sans dépasser le plafond du projet."
                 }
                 @if manage { (caps_form(v, back)) }
@@ -1265,7 +1273,7 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                                 @let public = r.p.first_http().is_some() && (v.entry_name() == Some(r.p.name.as_str()) || r.p.auto_domain || routes.iter().any(|x| x.project == r.p.name));
                                 @let reach: Vec<&str> = wires.iter().filter(|w| w.from == r.p.name).map(|w| w.to.as_str()).collect();
                                 div class={"node" @if public { " sel" }} tabindex="0" data-name=(r.p.name) data-to=(reach.join(" ")) {
-                                    b { span class={"dot " (r.s.state)} data-live={(r.p.name) ":dot"} {} (r.p.short_name()) }
+                                    b { span class={"dot " (r.s.state)} data-live={(r.p.name) ":dot"} {} (r.p.short_label()) }
                                     span { @if let Some(p) = net_port(&r.p) { ":" (p) " · " } (role.label()) @if public { " · public" } }
                                     @let to = dedup(wires.iter().filter(|w| w.from == r.p.name).map(|w| v.short_of(&w.to)));
                                     @if !to.is_empty() { span.to { "→ " (to.join(", ")) } }
@@ -1435,7 +1443,12 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                 div.card-h { h3 { "Général" } span.sub { "ce que la liste des projets affiche" } }
                 form.card-b method="post" action={(base) "/describe"} {
                     (back_field(&here))
-                    label.field { span.lbl { "Description" } input name="description" maxlength="140" value=(v.stack.description) placeholder="Boutique en ligne : front, API, cache et base"; }
+                    label.field {
+                        span.lbl { "Nom" }
+                        input name="title" required maxlength="60" value=(v.stack.label()) placeholder="La Boutique";
+                        p.help { "Affiché partout. Identifiant : " code { (n) } " (adresse, conteneurs, MCP), il ne change pas." }
+                    }
+                    label.field style="margin-top:12px" { span.lbl { "Description" } input name="description" maxlength="140" value=(v.stack.description) placeholder="Boutique en ligne : front, API, cache et base"; }
                     button.btn style="margin-top:12px" { "Enregistrer" }
                 }
             }
@@ -1545,15 +1558,13 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, axum::extract:
                 div.card-b {
                     label.field {
                         span.lbl { "Nom du projet" }
-                        @if st.cfg.ip_mode {
-                            input.mono-input name="name" required maxlength="32" pattern="[a-z0-9-]{1,32}" placeholder="boutique" value=(name) autocomplete="off" style="max-width:560px";
-                        } @else {
-                            div.ig style="max-width:560px" {
-                                input.mono-input name="name" required maxlength="32" pattern="[a-z0-9-]{1,32}" placeholder="boutique" value=(name) autocomplete="off";
-                                span.suf { "." (proxy::base_host(&st)) }
-                            }
+                        input name="name" required maxlength="60" placeholder="La Boutique" value=(name) autocomplete="off" data-ident="32" style="max-width:560px";
+                        p.help {
+                            "Majuscules, espaces et accents permis · "
+                            @if st.cfg.ip_mode { "identifiant : " code data-ident-out { "boutique" } }
+                            @else { "adresse : " code { span data-ident-out { "boutique" } "." (proxy::base_host(&st)) } }
+                            " · elle sert son conteneur d'entrée (le front)."
                         }
-                        p.help { "a-z, 0-9 et tirets · l'adresse du projet sert son conteneur d'entrée (le front)." }
                     }
                 }
                 div.card-h { h3 { "Conteneurs" } span.sub { "ceux qui ne sont dans aucun projet" } }
@@ -1561,7 +1572,7 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, axum::extract:
                     label.list-row {
                         input type="checkbox" name="names" value=(p.name) checked[chosen.contains(&p.name)];
                         (ctx.avatar(&p.name, "sm", p.is_game().then_some("cube")))
-                        span.t { b { (p.name) } " " span.mono.dim { (image_short(&p.image)) } }
+                        span.t { b { (p.label()) } " " span.mono.dim { (image_short(&p.image)) } }
                         @let role = Role::of(p, None);
                         span.role { (role.label()) }
                     }
@@ -1610,6 +1621,7 @@ mod tests {
             stack: Some("shop".into()),
             networks: vec![],
             taken_from: None,
+            title: String::new(),
         }
     }
     fn http(mut p: Project, port: u16) -> Project {

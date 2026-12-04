@@ -92,9 +92,16 @@ pub fn raise_caps(st: &AppState, stack: &str, container: &str, memory_mb: Option
 /// Makes a project of several containers from existing containers (projects of one container,
 /// a stack imported from a docker-compose.yml before projects held several). Nothing is
 /// recreated: each container joins the project's network live, under its short name.
-pub async fn regroup(st: &AppState, name: &str, members: &[String], actor: &str) -> R<db::Stack> {
-    let name = name.trim();
-    ops::valid_name(name)?;
+/// `input` is its free name (« La Boutique »): its identifier is made from it, free among the
+/// projects (one of the chosen containers may give it its own).
+pub async fn regroup(st: &AppState, input: &str, members: &[String], actor: &str) -> R<db::Stack> {
+    let (name, title) = {
+        let c = st.db.lock().unwrap();
+        ops::ident_for(input, "projet", 32, |id| {
+            ops::valid_name(id).is_err() || db::get_stack(&c, id).is_some() || (db::get_project(&c, id).ok().flatten().is_some() && !members.iter().any(|m| m == id))
+        })?
+    };
+    let name = name.as_str();
     if members.is_empty() {
         return Err("choisis au moins un conteneur".into());
     }
@@ -125,6 +132,11 @@ pub async fn regroup(st: &AppState, name: &str, members: &[String], actor: &str)
         memory_mb: None,
         cpus: None,
         created_at: db::now(),
+        // A container giving the project its name gives it its own name too.
+        title: Some(ops::title_for(name, &title))
+            .filter(|t| !t.is_empty())
+            .or_else(|| chosen.iter().find(|p| p.name == name).map(|p| p.title.clone()))
+            .unwrap_or_default(),
     };
     let names: Vec<String> = chosen.iter().map(|p| p.name.clone()).collect();
     {
@@ -304,6 +316,14 @@ pub fn set_caps(st: &AppState, name: &str, memory_mb: Option<i64>, cpus: Option<
     Ok(())
 }
 
+/// The name shown (« La Boutique »): its identifier stays.
+pub fn set_title(st: &AppState, name: &str, text: &str) -> R<()> {
+    let (mut s, _) = load(st, name)?;
+    let (_, title) = ops::ident_for(text, "", 32, |_| false)?;
+    s.title = ops::title_for(&s.name, &title);
+    db::save_stack(&st.db.lock().unwrap(), &s).map_err(internal)
+}
+
 pub fn describe(st: &AppState, name: &str, text: &str) -> R<()> {
     let (mut s, _) = load(st, name)?;
     s.description = text.trim().chars().take(140).collect();
@@ -426,6 +446,7 @@ mod tests {
             stack: None,
             networks: Vec::new(),
             taken_from: None,
+            title: String::new(),
         }
     }
 
@@ -561,6 +582,8 @@ pub enum Access {
 pub struct NewContainer {
     /// Its name in the project (and on its network): the container is `<projet>-<court>`.
     pub short: String,
+    /// The name shown, as typed (« Interface admin »); None = `short`.
+    pub title: Option<String>,
     pub source: Source,
     /// The app's web port (None: no web port, a worker).
     pub port: Option<u16>,
@@ -573,6 +596,14 @@ pub struct NewContainer {
     /// Its limits (None = the server-wide defaults).
     pub memory_mb: Option<i64>,
     pub cpus: Option<f64>,
+}
+
+/// The short name made from a free one (« Interface admin » → « interface-admin »), and that
+/// free name to keep when it isn't the short name itself.
+pub fn short_ident(input: &str) -> R<(String, Option<String>)> {
+    let (short, title) = ops::ident_for(input, "app", 31, |_| false)?;
+    valid_short(&short)?;
+    Ok((short.clone(), Some(ops::title_for(&short, &title)).filter(|t| !t.is_empty())))
 }
 
 /// A short name: a-z, 0-9 and dashes, starting with a letter, not ending with a dash.
@@ -714,6 +745,7 @@ pub fn plan(stack: &db::Stack, members: &[db::Project], nc: &NewContainer) -> R<
         env: received_env(&sources),
         build,
         stack: Some(s.clone()),
+        title: nc.title.clone().unwrap_or_default(),
         ..Default::default()
     };
     let extras = ops::Extras { memory_mb: nc.memory_mb, cpus: nc.cpus, no_domain: nc.access != Access::Subdomain };
@@ -808,6 +840,7 @@ mod add_tests {
             stack: Some("shop".into()),
             networks: vec![],
             taken_from: None,
+            title: String::new(),
         }
     }
 
@@ -818,9 +851,18 @@ mod add_tests {
         (db::Stack { name: "shop".into(), ..Default::default() }, members)
     }
 
+    #[test]
+    fn short_names_from_free_names() {
+        assert_eq!(super::short_ident("Interface admin").unwrap(), ("interface-admin".into(), Some("Interface admin".into())));
+        assert_eq!(super::short_ident("api").unwrap(), ("api".into(), None));
+        assert!(super::short_ident("2FA").is_err(), "starts with a letter");
+        assert!(super::short_ident("  ").is_err());
+    }
+
     fn admin() -> NewContainer {
         NewContainer {
             short: "admin".into(),
+            title: None,
             source: Source::Git { repo: "https://example.com/shop-admin.git".into(), branch: Some("main".into()) },
             port: Some(4000),
             access: Access::Subdomain,

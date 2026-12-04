@@ -118,7 +118,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
             @for p in &ctx.projects {
                 @let full = format!("{}/mcp/{}", st.cfg.origin, p.mcp_token);
                 div.list-row {
-                    span.mono style="flex:1" { (p.name) }
+                    span style="flex:1" { (name_and_id(p.label(), &p.name)) }
                     span.mono.dim.hide-m style="font-size:12px" { (short(&p.mcp_token)) }
                     span.mono.dim style="font-size:12px" { @if let Some(t) = p.mcp_last_used { (ago(t)) } @else { "jamais utilisée" } }
                     (copy_btn(&full))

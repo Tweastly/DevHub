@@ -544,12 +544,12 @@ fn attach_card(ctx: &Ctx, o: &Other, followed_project: Option<&str>, targets: &[
                         div.grid2 style="gap:12px" {
                             label.field {
                                 span.lbl { "Nom du conteneur" }
-                                input.mono-input name="name" value=(own.map(|p| p.name.clone()).unwrap_or_default()) required pattern="[a-z0-9-]{1,32}";
+                                input name="name" value=(own.map(|p| p.name.clone()).unwrap_or_default()) required maxlength="60";
                             }
                             @if pile {
                                 label.field {
                                     span.lbl { "Nom du projet " span.dim { "(toute la pile)" } }
-                                    input.mono-input name="pile_name" value=(pile_name) pattern="[a-z0-9-]{1,32}";
+                                    input name="pile_name" value=(pile_name) maxlength="60";
                                 }
                             }
                         }
@@ -738,7 +738,7 @@ async fn take(st: &AppState, o: &Other, f: &HashMap<String, String>, actor: &str
             items.push((x, plan.name, ports));
         }
         let stack = Some(field("pile_name")).filter(|s| !s.is_empty()).unwrap_or_else(|| takeover::slug(pile));
-        (items, takeover::Into::New(stack.to_ascii_lowercase()))
+        (items, takeover::Into::New(stack))
     } else {
         let into = match dest.strip_prefix("stack:") {
             Some(s) => takeover::Into::Stack(s.to_string()),
@@ -746,12 +746,11 @@ async fn take(st: &AppState, o: &Other, f: &HashMap<String, String>, actor: &str
         };
         (vec![(o.clone(), field("name"), ports_of(o))], into)
     };
-    let url = match &into {
-        takeover::Into::New(s) | takeover::Into::Stack(s) => format!("/stacks/{s}"),
-        takeover::Into::Own => String::new(),
-    };
     let names = takeover::start(st, items, into, actor).await?;
-    let url = if url.is_empty() { format!("/projects/{}", names[0]) } else { url };
+    let url = match db::get_project(&st.db.lock().unwrap(), &names[0]).ok().flatten().and_then(|p| p.stack) {
+        Some(s) => format!("/stacks/{s}"),
+        None => format!("/projects/{}", names[0]),
+    };
     let mut msg = format!("Reprise en cours : {}. Les données sont copiées, puis l'ancien conteneur est supprimé.", names.join(", "));
     if let OtherKind::Compose(c) = &o.kind {
         msg.push_str(&format!(" Retire ces services du fichier compose de {c} : un docker compose up les recréerait en double."));
