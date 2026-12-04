@@ -12,6 +12,7 @@
  (et à tes images privées). Facultatif : les dépôts et les images publics marchent sans.	 (and your private images). Optional: public repositories and images work without it.
  (les passkeys exigent un nom de domaine)	 (passkeys need a domain name)
  (nouvelle tentative)	 (new attempt)
+ (par ex. /api)	 (e.g. /api)
  (proxy Cloudflare ? mets-le en « DNS only »)	 (Cloudflare proxy? set it to “DNS only”)
  (retiré)	 (removed)
  (tes dépôts privés) et 	 (your private repositories) and 
@@ -80,6 +81,7 @@
  absent : sans lui, les projets n'ont pas d'adresse	 missing: without it, projects have no address
  absent · facultatif, pour les domaines perso	 missing · optional, for custom domains
  ajouté	 added
+ ajouté.	 added.
  arrêté.	 stopped.
  au premier démarrage.	 on first start.
  aujourd'hui	 today
@@ -126,6 +128,7 @@
  est déjà géré automatiquement (sous-domaine de 	 is already handled automatically (subdomain of 
  est déjà lié à 	 is already linked to 
  est déjà monté	 is already mounted
+ est déjà utilisé dans 	 is already used in 
  est déjà utilisé par le projet 	 is already used by project 
  est en ligne environ 1 min après.	 is online about 1 min later.
  est encore utilisée par un conteneur	 is still used by a container
@@ -152,11 +155,14 @@
  les utilisent	 use them
  libres sur 	 free out of 
  libérés.	 freed.
+ n'a pas de port web	 has no web port
  n'a pas de port web : il ne peut pas servir l'adresse du projet	 has no web port: it can't serve the project's address
  n'est pas encore active chez Cloudflare : ses serveurs de noms doivent être ceux que Cloudflare indique, chez le registraire du domaine.	 is not active at Cloudflare yet: its name servers must be the ones Cloudflare gives, at the domain's registrar.
  n'est pas exposé par 	 is not exposed by 
+ n'est pas un chemin de 	 is not a path of 
  n'est pas un conteneur de 	 is not a container of 
  n'est pas un domaine de 	 is not a domain of 
+ n'est pas un port web de 	 is not a web port of 
  ne pointe pas encore vers ce serveur : revérifie le DNS	 doesn't point to this server yet: check the DNS again
  ne se résout pas : ajoute un enregistrement A vers l'IP du serveur	 doesn't resolve: add an A record to the server's IP
  ne se résout pas encore : crée l'enregistrement A vers 	 doesn't resolve yet: create the A record to 
@@ -484,6 +490,7 @@ Chaque projet reçoit ces limites, sauf si tu en choisis d'autres pour lui. Modi
 Chaque projet reçoit son certificat à sa première visite (quelques secondes d'attente).	Each project gets its certificate on its first visit (a few seconds' wait).
 Chaque push sur 	Each push to 
 Chaque service devient un projet 	Each service becomes a project 
+Chemin retiré.	Path removed.
 Chez Cloudflare, laisse-les en « DNS only » (nuage gris). Ils sont pris en compte en quelques secondes à quelques minutes.	At Cloudflare, leave them “DNS only” (grey cloud). They take effect within seconds to minutes.
 Chez ton fournisseur de domaine, crée ces deux enregistrements :	At your domain provider, create these two records:
 Choisir une image	Choose an image
@@ -1262,6 +1269,7 @@ changé 	changed
 changé les ressources de	changed the resources of
 chemin de volume invalide : « 	invalid volume path: “
 chemin invalide	invalid path
+chemin invalide : 	invalid path: 
 chemin manquant	missing path
 choisis au moins un conteneur	choose at least one container
 choisis d'abord ton mot de passe, juste en dessous	choose your password first, just below

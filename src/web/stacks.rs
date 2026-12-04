@@ -62,6 +62,9 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
                 (Err(e), _) | (_, Err(e)) => Err(e),
             }
         }
+        "route-add" => stacks::add_route(&st, &name, &field("path"), &field("container"), field("port").parse().ok(), field("strip") != "0", &actor)
+            .map(|r| format!("{} ajouté.", r.path)),
+        "route-remove" => stacks::remove_route(&st, &name, &field("path"), &actor).map(|_| "Chemin retiré.".to_string()),
         "ungroup" => stacks::ungroup(&st, &name, &actor).await.map(|_| format!("{name} séparé : chaque conteneur est un projet à part.")),
         "delete" => {
             if field("confirm") != name {

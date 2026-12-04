@@ -286,6 +286,49 @@ pub fn set_entry(st: &AppState, name: &str, entry: Option<&str>, actor: &str) ->
     Ok(())
 }
 
+/// A path such as "/api": a slash, then letters, digits, "-", "_", "." and "/" (no "..", no
+/// final slash), 64 characters at most. "/" itself is the entry container's.
+pub fn normalize_path(input: &str) -> R<String> {
+    let t = input.trim();
+    let p = format!("/{}", t.trim_start_matches('/')).trim_end_matches('/').to_ascii_lowercase();
+    let ok = p.len() > 1 && p.len() <= 64 && !p.contains("..") && !p.contains("//")
+        && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if ok { Ok(p) } else { Err(format!("chemin invalide : {input} (par ex. /api)")) }
+}
+
+/// Serves `container`'s web `port` (None = its first) on a path of the project's address.
+pub fn add_route(st: &AppState, stack: &str, path: &str, container: &str, port: Option<u16>, strip: bool, actor: &str) -> R<db::Route> {
+    let path = normalize_path(path)?;
+    let (_, members) = load(st, stack)?;
+    let m = members
+        .iter()
+        .find(|m| m.name == container || m.short_name() == container)
+        .ok_or_else(|| format!("{container} n'est pas un conteneur de {stack}"))?;
+    let port = match port {
+        Some(p) if m.http_ports().any(|x| x.container == p) => p,
+        Some(p) => return Err(format!("le port {p} n'est pas un port web de {}", m.short_name())),
+        None => m.first_http().map(|x| x.container).ok_or_else(|| format!("{} n'a pas de port web", m.short_name()))?,
+    };
+    let r = db::Route { stack: stack.to_string(), path, project: m.name.clone(), port, strip };
+    let c = st.db.lock().unwrap();
+    if db::routes_of(&c, stack).iter().any(|x| x.path == r.path) {
+        return Err(format!("{} est déjà utilisé dans {stack}", r.path));
+    }
+    db::add_route(&c, &r).map_err(internal)?;
+    db::audit(&c, actor, "stack.route-add", &format!("{stack}{} → {}:{port}", r.path, m.short_name()));
+    Ok(r)
+}
+
+pub fn remove_route(st: &AppState, stack: &str, path: &str, actor: &str) -> R<()> {
+    let path = normalize_path(path)?;
+    let c = st.db.lock().unwrap();
+    if !db::remove_route(&c, stack, &path).map_err(internal)? {
+        return Err(format!("{path} n'est pas un chemin de {stack}"));
+    }
+    db::audit(&c, actor, "stack.route-remove", &format!("{stack}{path}"));
+    Ok(())
+}
+
 /// Stacks imported from a docker-compose.yml before projects held several containers: their
 /// containers are named `<stack>-<service>` with the service as alias. Offered for « Regrouper »
 /// (never done on their own): (stack, its containers), for stacks of two containers or more
@@ -354,6 +397,23 @@ mod tests {
         ];
         let piles = super::former_piles(&ps, &|n| n == "taken");
         assert_eq!(piles, vec![("shop".to_string(), vec!["shop-db".to_string(), "shop-web".to_string()])]);
+    }
+
+    #[test]
+    fn paths() {
+        assert_eq!(super::normalize_path("api/").unwrap(), "/api");
+        assert_eq!(super::normalize_path("/Docs/v1").unwrap(), "/docs/v1");
+        for bad in ["/", "", "/a/../b", "/a b", "/a//b"] {
+            assert!(super::normalize_path(bad).is_err(), "{bad}");
+        }
+        let r = |path: &str, strip| db::Route { stack: "s".into(), path: path.into(), project: "s-api".into(), port: 8080, strip };
+        let routes = vec![r("/api/v2", false), r("/api", true)];
+        assert_eq!(db::route_for(&routes, "/api/v2/x").unwrap().path, "/api/v2");
+        assert_eq!(db::route_for(&routes, "/api").unwrap().path, "/api");
+        assert!(db::route_for(&routes, "/apis").is_none());
+        assert_eq!(db::routed_path(&routes[1], "/api"), "/");
+        assert_eq!(db::routed_path(&routes[1], "/api/users"), "/users");
+        assert_eq!(db::routed_path(&routes[0], "/api/v2/x"), "/api/v2/x");
     }
 
     #[test]

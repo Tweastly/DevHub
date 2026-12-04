@@ -121,6 +121,31 @@ pub fn resolve(st: &AppState, host: &str) -> Option<Target> {
     Some(Target { project: p, container_port: m.container, host_port: m.host })
 }
 
+/// Sends a request of a project's entry container to the container one of the project's
+/// paths names, if it matches one (rewriting the path when the route takes its prefix off).
+fn route_path(st: &AppState, t: Target, req: &mut Request) -> Target {
+    let Some(stack) = t.project.stack.clone() else { return t };
+    let c = st.db.lock().unwrap();
+    let Some(s) = db::get_stack(&c, &stack) else { return t };
+    let members = db::stack_members(&c, &stack);
+    if db::stack_entry(&s, &members).is_none_or(|e| e.name != t.project.name) {
+        return t;
+    }
+    let routes = db::routes_of(&c, &stack);
+    let Some(r) = db::route_for(&routes, req.uri().path()) else { return t };
+    let Some(p) = members.into_iter().find(|m| m.name == r.project) else { return t };
+    let Some(m) = p.ports.iter().find(|m| m.container == r.port && !m.is_public()).cloned() else { return t };
+    let path = db::routed_path(r, req.uri().path());
+    let pq = match req.uri().query() {
+        Some(q) => format!("{path}?{q}"),
+        None => path,
+    };
+    if let Ok(u) = pq.parse::<axum::http::Uri>() {
+        *req.uri_mut() = u;
+    }
+    Target { project: p, container_port: m.container, host_port: m.host }
+}
+
 /// The address of a project of several containers: `<name>.<domain>`, served by its entry
 /// container (without a domain, the entry container's own port). None without one.
 pub fn stack_url(st: &AppState, stack: &str, entry: Option<&db::Project>) -> Option<String> {
@@ -261,6 +286,13 @@ pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) ->
     let found = match ip_port {
         Some(Some(port)) => resolve_port(&st, port),
         _ => custom.or_else(|| resolve(&st, &host)),
+    };
+    // The entry container of a project of several containers: a path of the project's address
+    // may go to another of its containers ("/api" → api:8080), its prefix taken off or not.
+    let mut req = req;
+    let found = match found {
+        Some(t) => Some(route_path(&st, t, &mut req)),
+        None => None,
     };
     let Some(t) = found else {
         // The Host header comes from the client: escaped before going into the HTML message.

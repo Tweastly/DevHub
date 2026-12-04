@@ -218,7 +218,10 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS stacks(
             name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', entry TEXT,
-            memory_mb INTEGER, cpus REAL, created_at INTEGER NOT NULL)",
+            memory_mb INTEGER, cpus REAL, created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS stack_routes(
+            stack TEXT NOT NULL, path TEXT NOT NULL, project TEXT NOT NULL, port INTEGER NOT NULL,
+            strip INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(stack, path))",
     )?;
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
@@ -523,6 +526,7 @@ pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
 
 pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("UPDATE stacks SET entry=NULL WHERE entry=?1", [name])?;
+    c.execute("DELETE FROM stack_routes WHERE project=?1", [name])?;
     c.execute("DELETE FROM projects WHERE name=?1", [name])?;
     c.execute("DELETE FROM domains WHERE project=?1", [name])?;
     c.execute("DELETE FROM project_logos WHERE name=?1", [name])?;
@@ -539,6 +543,7 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     tx.execute("UPDATE project_logos SET name=?2 WHERE name=?1", params![old, new])?;
     tx.execute("UPDATE metrics SET scope=?2 WHERE scope=?1", params![old, new])?;
     tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
+    tx.execute("UPDATE stack_routes SET project=?2 WHERE project=?1", params![old, new])?;
     tx.commit()?;
     rename_in_profiles(c, old, Some(new));
     Ok(())
@@ -591,6 +596,7 @@ pub fn save_stack(c: &Connection, s: &Stack) -> anyhow::Result<()> {
 /// Removes the project of several containers; its containers become projects of their own.
 pub fn delete_stack(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("UPDATE projects SET stack=NULL WHERE stack=?1", [name])?;
+    c.execute("DELETE FROM stack_routes WHERE stack=?1", [name])?;
     c.execute("DELETE FROM stacks WHERE name=?1", [name])?;
     c.execute("DELETE FROM project_colors WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
     c.execute("DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
@@ -621,6 +627,51 @@ pub fn stack_entry(stack: &Stack, members: &[Project]) -> Option<Project> {
         .find(|m| matches!(m.short_name(), "web" | "front" | "frontend" | "app" | "site"))
         .or_else(|| members.iter().find(web))
         .cloned()
+}
+
+/// A path on the project's address served by one of its containers: `<projet>.<domaine>/api`
+/// → `api:8080`. `strip`: the path is taken off before it reaches the container.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub stack: String,
+    pub path: String,
+    pub project: String,
+    pub port: u16,
+    pub strip: bool,
+}
+
+/// The project's paths, longest first (the one that matches first).
+pub fn routes_of(c: &Connection, stack: &str) -> Vec<Route> {
+    let Ok(mut s) = c.prepare("SELECT stack, path, project, port, strip FROM stack_routes WHERE stack=?1 ORDER BY length(path) DESC, path") else { return Vec::new() };
+    s.query_map([stack], |r| Ok(Route { stack: r.get(0)?, path: r.get(1)?, project: r.get(2)?, port: r.get(3)?, strip: r.get::<_, i64>(4)? != 0 }))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+pub fn add_route(c: &Connection, r: &Route) -> anyhow::Result<()> {
+    c.execute(
+        "INSERT INTO stack_routes(stack, path, project, port, strip) VALUES (?1,?2,?3,?4,?5)",
+        params![r.stack, r.path, r.project, r.port, r.strip as i64],
+    )?;
+    Ok(())
+}
+
+pub fn remove_route(c: &Connection, stack: &str, path: &str) -> anyhow::Result<bool> {
+    Ok(c.execute("DELETE FROM stack_routes WHERE stack=?1 AND path=?2", params![stack, path])? > 0)
+}
+
+/// The route a request path goes to, if any: "/api" matches "/api" and "/api/…", not "/apis".
+pub fn route_for<'a>(routes: &'a [Route], path: &str) -> Option<&'a Route> {
+    routes.iter().find(|r| path == r.path || path.strip_prefix(r.path.as_str()).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// The path the container sees: without the route's prefix when it strips it ("/api/x" → "/x").
+pub fn routed_path(r: &Route, path: &str) -> String {
+    if !r.strip {
+        return path.to_string();
+    }
+    let rest = path.strip_prefix(r.path.as_str()).unwrap_or(path);
+    if rest.is_empty() { "/".into() } else { rest.to_string() }
 }
 
 /// What already holds a name that a new project or container wants: a container, or a project
