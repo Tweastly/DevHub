@@ -19,10 +19,9 @@ pub async fn create(State(st): State<AppState>, jar: CookieJar, Form(form): Form
     let get = |k: &str| form.iter().find(|(a, _)| a == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
     let fields: HashMap<String, String> = form.iter().cloned().collect();
     let back = back(&fields, "/projects");
-    let name = get("name").to_ascii_lowercase();
     let names: Vec<String> = form.iter().filter(|(k, _)| k == "names").map(|(_, v)| v.clone()).collect();
-    match stacks::regroup(&st, &name, &names, &who.actor()).await {
-        Ok(_) => Ok(Redirect::to(&with_param(&stack_page(&back, &name), "ok", &format!("Projet {name} créé : {} conteneurs regroupés.", names.len())))),
+    match stacks::regroup(&st, &get("name"), &names, &who.actor()).await {
+        Ok(s) => Ok(Redirect::to(&with_param(&stack_page(&back, &s.name), "ok", &format!("Projet {} créé : {} conteneurs regroupés.", s.label(), names.len())))),
         Err(e) => Ok(Redirect::to(&with_param(&back, "err", &e))),
     }
 }
@@ -49,7 +48,12 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
         "start" => stacks::action(&st, &name, stacks::Action::Start, &actor).await.map(|_| format!("{name} démarré.")),
         "stop" => stacks::action(&st, &name, stacks::Action::Stop, &actor).await.map(|_| format!("{name} arrêté.")),
         "restart" => stacks::action(&st, &name, stacks::Action::Restart, &actor).await.map(|_| format!("{name} redémarré.")),
-        "describe" => stacks::describe(&st, &name, &field("description")).map(|_| "Description enregistrée.".to_string()),
+        "describe" => match form.get("title") {
+            Some(t) => stacks::set_title(&st, &name, t),
+            None => Ok(()),
+        }
+        .and_then(|_| stacks::describe(&st, &name, &field("description")))
+        .map(|_| "Nom et description enregistrés.".to_string()),
         "entry" => {
             let e = field("entry");
             stacks::set_entry(&st, &name, Some(e.as_str()).filter(|e| !e.is_empty()), &actor).map(|_| "Conteneur d'entrée enregistré.".to_string())

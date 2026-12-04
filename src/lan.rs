@@ -60,17 +60,20 @@ pub fn members(projects: &[db::Project], name: &str) -> Vec<String> {
     projects.iter().filter(|p| p.networks.iter().any(|x| x.network == net)).map(|p| p.name.clone()).collect()
 }
 
-pub async fn create(st: &AppState, name: &str, description: &str, actor: &str) -> R<()> {
-    let name = name.trim().to_ascii_lowercase();
-    valid_network_name(&name)?;
-    if db::shared_networks(&st.db.lock().unwrap()).iter().any(|n| n.name == name) {
-        return Err(say(format!("Le réseau {name} existe déjà."), format!("The network {name} already exists.")));
-    }
+/// `input` is its free name (« Base commune »): its identifier (in the Docker network's name)
+/// is made from it, free among the shared networks. Returns it.
+pub async fn create(st: &AppState, input: &str, description: &str, actor: &str) -> R<db::SharedNet> {
+    let existing = db::shared_networks(&st.db.lock().unwrap());
+    // The name, checked and tidied; the identifier starts with a letter: « 2024 » → « reseau-2024 ».
+    let (_, title) = crate::ops::ident_for(input, "reseau", 30, |_| false)?;
+    let from = if crate::ops::slug(&title, 30).starts_with(|c: char| c.is_ascii_lowercase()) { title.clone() } else { format!("reseau {title}") };
+    let (name, _) = crate::ops::ident_for(&from, "reseau", 30, |id| valid_network_name(id).is_err() || existing.iter().any(|n| n.name == id))?;
     docker::ensure_network(&st.docker, &docker::lan_network(&name)).await.map_err(|e| format!("{e:#}"))?;
     let c = st.db.lock().unwrap();
-    db::add_shared_network(&c, &db::SharedNet { name: name.clone(), description: description.trim().to_string(), created_at: db::now() }).map_err(|e| format!("{e:#}"))?;
+    let net = db::SharedNet { name: name.clone(), description: description.trim().to_string(), created_at: db::now(), title: crate::ops::title_for(&name, &title) };
+    db::add_shared_network(&c, &net).map_err(|e| format!("{e:#}"))?;
     db::audit(&c, actor, "network.create", &name);
-    Ok(())
+    Ok(net)
 }
 
 /// Takes every project off the network, then removes it. The configurations that named it
@@ -263,8 +266,8 @@ mod tests {
         assert_eq!(db::net_preset(&c, "Site public"), Some(p.clone()));
         db::save_net_preset(&c, &db::NetPreset { description: "changée".into(), ..p.clone() }).unwrap();
         assert_eq!(db::net_presets(&c).len(), 1, "same name replaces");
-        db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: String::new(), created_at: 1 }).unwrap();
-        assert!(db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: String::new(), created_at: 2 }).is_err());
+        db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: String::new(), created_at: 1, title: String::new() }).unwrap();
+        assert!(db::add_shared_network(&c, &db::SharedNet { name: "front".into(), description: String::new(), created_at: 2, title: String::new() }).is_err());
         assert_eq!(db::shared_networks(&c).len(), 1);
         assert_eq!(docker::lan_name(&docker::lan_network("front")), Some("front"));
         assert!(docker::is_devhub_network(&docker::lan_network("front")));

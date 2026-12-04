@@ -75,6 +75,8 @@ struct Values {
     repo: String,
     branch: String,
     short: String,
+    /// The name typed in the form, when sent back after an error (« Interface admin »).
+    title: Option<String>,
     port: String,
     access: String,
     path: String,
@@ -93,7 +95,8 @@ fn values(q: &[(String, String)], members: &[db::Project], fit: (Option<i64>, Op
     let taken: Vec<&str> = members.iter().map(|m| m.short_name()).collect();
     let r = role(&get("role").unwrap_or_else(|| default_role(has_web, &taken).into()));
     let sent = get("short").is_some();
-    let short = get("short").unwrap_or_else(|| free_short(r.short, &taken));
+    let title = get("short");
+    let short = title.as_deref().map(|t| crate::ops::slug(t, 31)).filter(|s| !s.is_empty()).unwrap_or_else(|| free_short(r.short, &taken));
     let num = |v: Option<f64>| v.map(|x| x.to_string()).unwrap_or_default();
     Values {
         role: r,
@@ -104,6 +107,7 @@ fn values(q: &[(String, String)], members: &[db::Project], fit: (Option<i64>, Op
         branch: get("branch").unwrap_or_default(),
         path: get("path").unwrap_or_else(|| format!("/{short}")),
         short,
+        title,
         port: get("port").unwrap_or_else(|| r.port.map(|p| p.to_string()).unwrap_or_default()),
         access: get("access").unwrap_or_else(|| r.access.into()),
         keep: get("keep").is_some(),
@@ -139,7 +143,7 @@ pub async fn page_from(State(st): State<AppState>, jar: CookieJar, Path(name): P
         let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(q.iter()).finish();
         return Ok(Redirect::to(&format!("/stacks/{s}/add{}{qs}", if qs.is_empty() { "" } else { "?" })).into_response());
     }
-    let s = db::Stack { name: name.clone(), ..Default::default() };
+    let s = db::Stack { name: name.clone(), title: p.title.clone(), ..Default::default() };
     let member = db::Project { stack: Some(name.clone()), ..p };
     Ok(form(&ctx, &s, &[member], &q, true).into_response())
 }
@@ -198,13 +202,13 @@ fn form(ctx: &Ctx, s: &db::Stack, members: &[db::Project], q: &[(String, String)
                 h1 { "Ajouter un conteneur" }
                 @if from_container {
                     p.lead {
-                        b { (n) } " devient un projet de plusieurs conteneurs ; " b { (n) }
+                        b { (s.label()) } " devient un projet de plusieurs conteneurs ; " b { (s.label()) }
                         @if entry_web { " reste son conteneur d'entrée et garde son adresse." } @else { " garde son nom dans le projet." }
                         " Le nouveau conteneur le joint sous " code { (n) } ", sur le réseau privé du projet."
                     }
                 } @else {
                     p.lead {
-                        "Dans " b { (n) } ", sur son réseau privé. "
+                        "Dans " b { (s.label()) } ", sur son réseau privé. "
                         @if members.len() == 1 { "Le conteneur déjà là continue de tourner. " } @else { "Les conteneurs déjà là (" (members.len()) ") continuent de tourner. " }
                         a.link href={"/projects/import?stack=" (n)} { "Ou importer un docker-compose.yml dans ce projet" }
                     }
@@ -255,8 +259,8 @@ fn form(ctx: &Ctx, s: &db::Stack, members: &[db::Project], q: &[(String, String)
                             p.help.wide data-for-src="git" style="margin:0" { "L'image est construite sur le serveur depuis le " code { "Dockerfile" } " à la racine du dépôt (https), puis « Reconstruire » reprend le dernier commit." }
                             label.field {
                                 span.lbl { "Nom dans le projet" }
-                                input.mono-input name="short" value=(v.short) required maxlength="31" pattern="[a-z][a-z0-9\\-]*" autocomplete="off" spellcheck="false";
-                                span.help { "Les autres le joignent sous " code data-v="short" { (v.short) } ". Conteneur : " code { (docker::prefix()) "-" (n) "-" span data-v="short" { (v.short) } } "." }
+                                input name="short" value=(v.title.as_deref().unwrap_or(&v.short)) required maxlength="60" autocomplete="off";
+                                span.help { "Majuscules et espaces permis. Les autres le joignent sous " code data-v="short" { (v.short) } ". Conteneur : " code { (docker::prefix()) "-" (n) "-" span data-v="short" { (v.short) } } "." }
                             }
                             label.field {
                                 span.lbl { "Port de l'appli" }
@@ -384,7 +388,7 @@ fn form(ctx: &Ctx, s: &db::Stack, members: &[db::Project], q: &[(String, String)
             }
         }
     };
-    let crumb = if from_container { (n.clone(), Some(format!("/projects/{n}"))) } else { (n.clone(), Some(format!("/stacks/{n}"))) };
+    let crumb = if from_container { (s.label().to_string(), Some(format!("/projects/{n}"))) } else { (s.label().to_string(), Some(format!("/stacks/{n}"))) };
     render(ctx, Shell {
         title: "Ajouter un conteneur",
         nav: Nav::Projects,
@@ -409,8 +413,10 @@ pub fn parse(form: &[(String, String)]) -> Result<NewContainer, String> {
         "path" => Access::Path { path: get("path"), keep: !get("keep").is_empty() },
         other => return Err(format!("accès inconnu : {other}")),
     };
+    let (short, title) = stacks::short_ident(&get("short"))?;
     Ok(NewContainer {
-        short: get("short").to_ascii_lowercase(),
+        short,
+        title,
         source,
         port: opt_num::<u16>(&get("port"))?.filter(|p| *p > 0),
         access,
@@ -448,7 +454,8 @@ pub async fn add(State(st): State<AppState>, jar: CookieJar, Path(name): Path<St
     let res = if from { stacks::grow(&st, &name, &nc, &who.actor()).await } else { stacks::add_container(&st, &name, &nc, &who.actor()).await };
     match res {
         Ok((p, warnings)) => {
-            let mut msg = format!("{} ajouté à {name} : son image se prépare, il démarre ensuite.", p.short_name());
+            let shown = crate::db::get_stack(&st.db.lock().unwrap(), &name).map(|s| s.label().to_string()).unwrap_or_else(|| name.clone());
+            let mut msg = format!("{} ajouté à {shown} : son image se prépare, il démarre ensuite.", p.short_label());
             if let Some((_, after)) = raised {
                 msg.push_str(&format!(" Plafond du projet relevé à {}.", caps_text(after)));
             }

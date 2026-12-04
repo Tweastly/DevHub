@@ -916,14 +916,16 @@ fn project(st: &AppState, q: &HashMap<String, String>) -> Markup {
                 label.field {
                     span.lbl { "Nom" }
                     div.wz-name {
-                        input.mono-input #p-name name="name" value=(q.get("name").map(String::as_str).unwrap_or("mon-site")) required maxlength="32" pattern="[a-z0-9\\-]+" autocomplete="off" spellcheck="false";
+                        input #p-name name="name" value=(q.get("name").map(String::as_str).unwrap_or("Mon site")) required maxlength="60" autocomplete="off";
                         span.mono.muted #p-host {}
                     }
                 }
             }
             script { (PreEscaped(r#"(() => {
   const f = document.getElementById('f-proj'), n = document.getElementById('p-name'), h = document.getElementById('p-host');
-  const up = () => { n.value = n.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); h.textContent = (n.value || 'nom') + '.' + f.dataset.base; };
+  const m = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l' };
+  const slug = s => s.toLowerCase().replace(/[ßæœøł]/g, c => m[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 32).replace(/^-+|-+$/g, '');
+  const up = () => { h.textContent = (slug(n.value) || 'nom') + '.' + f.dataset.base; };
   n.oninput = up; up();
 })();"#)) }
         }, html! {
@@ -1205,8 +1207,13 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
             if !FIRST_TEMPLATES.iter().any(|t| t.0 == template) {
                 Err("modèle inconnu".into())
             } else {
-                let np = ops::NewProject { name, template, image: None, git_url: None, ports: Vec::new(), service: false, volumes: String::new(), web_port: None, links: Vec::new(), alias: None, command: Vec::new(), entrypoint: Vec::new(), batch: Vec::new(), env: Default::default(), build: None, stack: None };
-                ops::create(&st, np, &who.actor()).await.map(|p| format!("/setup?step=done&project={}", p.name))
+                match ops::project_ident(&st, &name) {
+                    Err(e) => Err(e),
+                    Ok((id, title)) => {
+                        let np = ops::NewProject { name: id.clone(), title: ops::title_for(&id, &title), template, ..Default::default() };
+                        ops::create(&st, np, &who.actor()).await.map(|p| format!("/setup?step=done&project={}", p.name))
+                    }
+                }
             }
         }
         _ => Err("étape inconnue".into()),

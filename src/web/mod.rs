@@ -239,6 +239,14 @@ pub fn initials(name: &str) -> String {
     s.to_uppercase()
 }
 
+/// A project's name, and its identifier after it when they differ (« Le Fournil le-fournil »).
+pub fn name_and_id(label: &str, id: &str) -> Markup {
+    html! {
+        span { (label) }
+        @if label != id { " " span.mono.dim { (id) } }
+    }
+}
+
 /// A profile's picture, or its initials.
 pub fn profile_avatar(p: &db::Profile, class: &str) -> Markup {
     html! {
@@ -500,6 +508,14 @@ impl Ctx {
     pub fn color(&self, name: &str) -> String {
         format!("hsl({} 62% 56%)", self.colors.get(name).copied().unwrap_or(25))
     }
+    /// The name shown for a project, project of several containers or container, by its
+    /// identifier: its own name (« Le Fournil »), else the identifier.
+    pub fn label<'a>(&'a self, name: &'a str) -> &'a str {
+        if let Some(s) = self.stacks.iter().find(|s| s.name == name) {
+            return s.label();
+        }
+        self.projects.iter().find(|p| p.name == name).map(|p| p.label()).unwrap_or(name)
+    }
     /// Project avatar: its logo, else tinted with its colour, initials or `icon` (game servers).
     pub fn avatar(&self, name: &str, class: &str, icon_name: Option<&str>) -> Markup {
         html! {
@@ -507,7 +523,7 @@ impl Ctx {
                 img class={"avatar pc " (class)} style={"--pc:" (self.color(name))} src={"/projects/" (name) "/logo?v=" (v)} alt="";
             } @else {
                 span class={"avatar pc " (class)} style={"--pc:" (self.color(name))} {
-                    @if let Some(i) = icon_name { (icon(i)) } @else { (initials(name)) }
+                    @if let Some(i) = icon_name { (icon(i)) } @else { (initials(self.label(name))) }
                 }
             }
         }
@@ -833,9 +849,9 @@ fn sidebar(ctx: &Ctx, nav: Nav) -> Markup {
                         @for p in &pinned {
                             @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
                             @let active = nav == Nav::Project(&p.name);
-                            a class={"ritem rpin " (on(active))} href={"/projects/" (p.name)} aria-label=(p.name) aria-current=[active.then_some("page")] {
+                            a class={"ritem rpin " (on(active))} href={"/projects/" (p.name)} aria-label=(p.label()) aria-current=[active.then_some("page")] {
                                 span.ric { (ctx.avatar(&p.name, "sm", p.is_game().then_some("cube"))) span class={"dot " (state)} data-live={(p.name) ":dot"} {} }
-                                span.rlbl { (p.name) }
+                                span.rlbl { (p.label()) }
                                 span.rend { (state_label(&state).to_lowercase()) }
                             }
                         }

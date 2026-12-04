@@ -151,7 +151,7 @@ fn table_row(ctx: &Ctx, r: &Row, back: &str, select: bool) -> Markup {
     html! {
         tr {
             @if select { td.psel-c { (pick(ctx, &r.p.name)) } }
-            td { a.cell-p href={"/projects/" (r.p.name)} { (ctx.avatar(&r.p.name, "", r.p.is_game().then_some("cube"))) span { b { (r.p.name) } span.mono { (r.p.image) } } } }
+            td { a.cell-p href={"/projects/" (r.p.name)} { (ctx.avatar(&r.p.name, "", r.p.is_game().then_some("cube"))) span { b { (r.p.label()) } span.mono { (r.p.image) } } } }
             td { (state_pill(ctx, &r.p.name, &r.s.state)) }
             td.num.mono { span data-live={(r.p.name) ":cpu"} { @if r.s.state == "running" { (format!("{:.1} %", r.s.cpu_pct)) } @else { "—" } } }
             td.hide-m { (mem_cell(ctx, r)) }
@@ -186,16 +186,16 @@ pub fn card(ctx: &Ctx, r: &Row, back: &str) -> Markup {
     html! {
         article.card.pcard.lift.ptint style={"--pc:" (ctx.color(n))} {
             (pick(ctx, n))
-            a.ptop href=(base) aria-label={"Aperçu de " (n)} {
+            a.ptop href=(base) aria-label={"Aperçu de " (p.label())} {
                 div.hd {
                     (ctx.avatar(n, "", p.is_game().then_some("cube")))
                     div.t {
-                        span.nm { (n) }
+                        span.nm { (p.label()) }
                         @if http && running {
                             span.paddr.web { (site.split("://").nth(1).unwrap_or(&site)) }
                         } @else if let Some(m) = p.public_ports().next() {
                             span.paddr { (crate::proxy::public_address(&ctx.st, m)) }
-                        } @else { span.paddr { (p.image) } }
+                        } @else { span.paddr { @if p.label() != n.as_str() { (n) " · " } (p.image) } }
                     }
                     @let state = crate::ops::shown_state(&ctx.st, n, &r.s.state);
                     span class={"pill bare " (state)} data-live={(n) ":state"} { (state_label(&state)) }
@@ -314,7 +314,7 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         })
         .collect();
     match sort {
-        "name" => shown.sort_by(|a, b| a.name().cmp(b.name())),
+        "name" => shown.sort_by_key(|i| i.label().to_lowercase()),
         "cpu" => shown.sort_by(|a, b| b.cpu().total_cmp(&a.cpu())),
         "ram" => shown.sort_by_key(|i| std::cmp::Reverse(i.mem())),
         _ => sort_items_by_activity(&ctx, &mut shown),
@@ -558,15 +558,13 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
                         div.card-b {
                             label.field {
                                 span.lbl { "Nom du projet" }
-                                @if st.cfg.ip_mode {
-                                    input.mono-input name="name" required maxlength="32" pattern="[a-z0-9-]{1,32}" placeholder="mon-portfolio" value=(v("name")) autocomplete="off" autofocus style="max-width:560px";
-                                } @else {
-                                    div.ig style="max-width:560px" {
-                                        input.mono-input name="name" required maxlength="32" pattern="[a-z0-9-]{1,32}" placeholder="mon-portfolio" value=(v("name")) autocomplete="off" autofocus;
-                                        span.suf { (suffix) }
-                                    }
+                                input name="name" required maxlength="60" placeholder="Mon portfolio" value=(v("name")) autocomplete="off" autofocus data-ident="32" style="max-width:560px";
+                                p.help {
+                                    "Majuscules, espaces et accents permis · "
+                                    @if st.cfg.ip_mode { "identifiant : " code data-ident-out { "mon-portfolio" } }
+                                    @else { "adresse : " code { span data-ident-out { "mon-portfolio" } (suffix) } }
+                                    " (unique, fait à partir du nom)"
                                 }
-                                p.help { "a-z, 0-9 et tirets · 32 caractères max · " span data-recap="count" { "0/32" } }
                             }
                             @if st.cfg.ip_mode {
                                 label.field data-show-for="other" style="margin-top:16px" {
@@ -651,7 +649,7 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
                                         @for p in ctx.projects.iter().filter(|p| p.is_database()).chain(ctx.projects.iter().filter(|p| !p.is_database())) {
                                             label.row.tight {
                                                 input type="checkbox" name={"link:" (p.name)} value="1" checked[q.contains_key(&format!("link:{}", p.name))];
-                                                span.mono { (p.name) }
+                                                (name_and_id(p.label(), &p.name))
                                                 @if let Some((key, _, port)) = p.connection() { span.dim { "· " (tpl_label(&p.template).0) " · " code { (key) } " ajouté" } span.dim.mono { " :" (port) } }
                                             }
                                         }
@@ -742,7 +740,8 @@ pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(
     let ctx = ctx_admin(&st, &jar)?;
     let files: std::collections::BTreeMap<String, String> = f.rest.iter().filter_map(|(k, v)| Some((k.strip_prefix("envfile:")?.to_string(), v.clone()))).collect();
     let parsed = if f.into.is_empty() {
-        crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files)
+        let c = st.db.lock().unwrap();
+        crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files, |id| db::name_in_use(&c, id).is_some())
     } else {
         crate::compose::parse_into(&f.yaml, &f.into, &f.repo, &files)
     };
@@ -762,7 +761,7 @@ pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(
             let msg = if plan.into {
                 format!("{} conteneurs ajoutés à {} ({})", made.len(), plan.stack, made.join(", "))
             } else {
-                format!("Projet {} créé : {} conteneurs ({})", plan.stack, made.len(), made.join(", "))
+                format!("Projet {} créé : {} conteneurs ({})", if plan.title.is_empty() { &plan.stack } else { &plan.title }, made.len(), made.join(", "))
             };
             Ok(axum::response::Redirect::to(&crate::with_param(&format!("/stacks/{}", plan.stack), "ok", &msg)).into_response())
         }
@@ -792,8 +791,8 @@ fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<S
                             @if into.is_none() {
                                 label.field {
                                     span.lbl { "Nom du projet" }
-                                    input.mono-input name="stack" required maxlength="20" pattern="[a-zA-Z0-9-]{1,20}" placeholder="boutique" value=(stack) style="max-width:260px" autocomplete="off";
-                                    p.help { "Ses conteneurs s'appellent " code { "boutique-web" } ", " code { "boutique-db" } "…" }
+                                    input name="stack" required maxlength="60" placeholder="La Boutique" value=(stack) style="max-width:360px" autocomplete="off" data-ident="20";
+                                    p.help { "Majuscules, espaces et accents permis. Identifiant : " code data-ident-out { "boutique" } " · ses conteneurs s'appellent " code { "boutique-web" } ", " code { "boutique-db" } "…" }
                                 }
                             }
                             div.field {

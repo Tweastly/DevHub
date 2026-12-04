@@ -32,7 +32,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     let down: Vec<(String, String)> = all
         .iter()
         .filter(|r| r.s.state != "running")
-        .map(|r| (r.p.name.clone(), crate::ops::shown_state(&ctx.st, &r.p.name, &r.s.state)))
+        .map(|r| (r.p.label().to_string(), crate::ops::shown_state(&ctx.st, &r.p.name, &r.s.state)))
         .collect();
     // One item per project: a project of several containers groups them.
     let mut items = stack::group(all, &ctx.stacks);
