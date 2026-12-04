@@ -2096,6 +2096,21 @@ Nom et description enregistrés.	Name and description saved.
 choisis un nom	choose a name
 nom trop long (60 caractères max)	name too long (60 characters max)
 aucun identifiant libre pour ce nom	no free identifier for this name
+Ouvrir le projet	Open the project
+Ouvrir le conteneur	Open the container
+Ouvrir l'adresse	Open the address
+Aller à	Go to
+L'adresse du site	The site's address
+L'identifiant	The identifier
+L'URL MCP	The MCP URL
+Le nom sur le réseau	The name on the network
+Le nom du conteneur Docker	The Docker container's name
+L'adresse	The address
+Supprimer…	Delete…
+Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Ses volumes de données sont gardés.	The container, its network, its addresses and its MCP URL are removed. Its data volumes are kept.
+Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Leurs volumes de données sont gardés.	All its containers, their networks, their addresses and their MCP URLs are removed. Their data volumes are kept.
+Conteneur · 	Container · 
+Projet · 	Project · 
 Comment tes projets sont joints depuis Internet, et comment ils se parlent entre eux.	How your projects are reached from the Internet, and how they talk to each other.
 Voir tous les projets	Show all projects
 Parties de la page Réseau	Parts of the Network page

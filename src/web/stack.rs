@@ -559,7 +559,7 @@ pub fn n_of(n: usize, fr: (&str, &str), en: (&str, &str)) -> String {
     }
 }
 
-fn n_containers(n: usize) -> String {
+pub fn n_containers(n: usize) -> String {
     n_of(n, ("conteneur", "conteneurs"), ("container", "containers"))
 }
 
@@ -595,7 +595,7 @@ fn crow(ctx: &Ctx, r: &Row, entry: Option<&str>) -> Markup {
     let role = Role::of(&r.p, entry);
     let state = crate::ops::shown_state(&ctx.st, n, &r.s.state);
     html! {
-        div.crow {
+        div.crow data-ctx=(super::ctxmenu::key_container(n)) {
             span.cic title=(role.label()) { (icon(container_icon(ctx, &r.p, role))) }
             span.nm { (r.p.short_label()) " " span { (image_short(&r.p.image)) } }
             span.st {
@@ -634,7 +634,13 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str) -> Markup {
     let started = rows.iter().filter(|r| r.s.state == "running").filter_map(|r| r.d.started_at).min();
     const SHOWN: usize = 3;
     html! {
-        article.card.pcard.lift.ptint.scard style={"--pc:" (ctx.color(n))} {
+        article.card.pcard.lift.ptint.scard style={"--pc:" (ctx.color(n))} data-ctx=(super::ctxmenu::key_stack(n)) {
+            (super::ctxmenu::stack(ctx, s, rows, url.as_deref(), back))
+            @for r in rows {
+                @let own = r.p.first_http().and_then(|_| proxy::auto_url(&ctx.st, &r.p, None));
+                @let own = if entry_name.as_deref() == Some(r.p.name.as_str()) { url.clone().or(own) } else { own };
+                (super::ctxmenu::container(ctx, r, Role::of(&r.p, entry_name.as_deref()), own.as_deref(), back))
+            }
             (pick(ctx, n))
             a.ptop href=(base) aria-label={"Aperçu de " (s.label())} {
                 div.hd {
@@ -982,8 +988,10 @@ fn ccard(ctx: &Ctx, v: &View, wires: &[Wire], routes: &[db::Route], r: &Row) -> 
     let mem_used = mb(r.s.mem_used);
     let cpu_max = r.p.cpus.unwrap_or(ctx.default_cpus()) * 100.0;
     let state = crate::ops::shown_state(&ctx.st, n, &r.s.state);
+    let own = if v.entry_name() == Some(n.as_str()) { v.url.clone() } else { r.p.first_http().and_then(|_| proxy::auto_url(&ctx.st, &r.p, None)) };
     html! {
-        article.ccard id={"c-" (r.p.short_name())} {
+        article.ccard id={"c-" (r.p.short_name())} data-ctx=(super::ctxmenu::key_container(n)) {
+            (super::ctxmenu::container(ctx, r, role, own.as_deref(), &here))
             div.hd {
                 (icon_picker(ctx, &r.p, role, "lg", &format!("{here}#c-{}", r.p.short_name())))
                 div.t { a href=(cbase) { b { (r.p.short_label()) } } span { (image_short(&r.p.image)) " · " (docker::container_name(n)) } }
