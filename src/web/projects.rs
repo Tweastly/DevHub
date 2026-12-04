@@ -285,6 +285,13 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     let f = q.get("f").map(String::as_str).unwrap_or("all");
     let view = q.get("view").map(String::as_str).unwrap_or("cards");
     let sort = q.get("sort").map(String::as_str).unwrap_or("activity");
+    // Containers created outside DevHub that an administrator hid: only under « Hors DevHub ».
+    let (hide_all, hidden) = super::containers::hidden(&st);
+    let n_all_others = others.len();
+    if f != "others" {
+        others.retain(|(o, _)| !hide_all && !hidden.contains(&o.name));
+    }
+    let n_masked = n_all_others - others.len();
     let count = |pred: &dyn Fn(&Item) -> bool| items.iter().filter(|i| pred(i)).count();
     let n_others = others.len();
     let n_on = count(&is_on) + others.iter().filter(|(o, _)| o.state == "running").count();
@@ -389,7 +396,7 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             @if n_partial > 0 || f == "partial" { (chip("partial", "Incomplets", n_partial, Some("restarting"))) }
             (chip("building", "En construction", n_build, Some("absent")))
             (chip("public", "Publics", n_pub, Some("globe")))
-            @if n_others > 0 { (chip("others", "Hors DevHub", n_others, None)) }
+            @if n_all_others > 0 { (chip("others", "Hors DevHub", n_all_others, None)) }
             form.spacer.row.end method="get" action="/projects" {
                 @for (k, v) in q.iter().filter(|(k, _)| k.as_str() != "sort") { input type="hidden" name=(k) value=(v); }
                 select.sel name="sort" data-autosubmit aria-label="Trier" style="width:auto" {
@@ -434,7 +441,18 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         @if ctx.profile.admin { a.newcard href="/projects/new" { (icon("plus")) b { "Nouveau projet" } span.accent.hide-m { " — Node, Rust, Python, Go, Debian, une page web prête à l'emploi ou ton image Docker" } } }
         @if !shown_others.is_empty() {
             div.osec-h {
-                h2 { "Autres conteneurs du serveur" }
+                div.row {
+                    h2 { "Autres conteneurs du serveur" }
+                    span.spacer {}
+                    @if ctx.profile.admin {
+                        form.inline method="post" action="/containers-visibility" {
+                            input type="hidden" name="all" value="1";
+                            input type="hidden" name="hide" value=(if hide_all { "0" } else { "1" });
+                            input type="hidden" name="back" value=(if hide_all { "/projects?f=others" } else { "/projects" });
+                            button.btn.sm.ghost type="submit" { (icon_c(if hide_all { "eye" } else { "eye-off" }, "sm")) @if hide_all { "Afficher la section" } @else { "Tout masquer" } }
+                        }
+                    }
+                }
                 p.muted { "Créés hors de DevHub (compose, docker run, autres outils) : leur état, leur CPU et leur RAM, leurs journaux, et les démarrer ou les arrêter." }
             }
             @if view == "list" {
@@ -446,6 +464,13 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 }
             } @else {
                 div.pgrid { @for (o, det) in &shown_others { (super::containers::card(&ctx, o, det)) } }
+            }
+        }
+        @if n_masked > 0 && f != "others" {
+            p.muted.masked-note {
+                (icon_c("eye-off", "sm"))
+                @if hide_all { "Conteneurs hors DevHub masqués (" (n_masked) "). " } @else { (n_masked) " conteneur(s) hors DevHub masqué(s). " }
+                a href="/projects?f=others" { "Les voir" }
             }
         }
     };
