@@ -60,11 +60,14 @@ jobs:
           [ -n "$CODE" ] || { cat "$RUNNER_TEMP/devhub.log"; exit 1; }
           echo "::add-mask::$CODE"
           echo "SETUP_CODE=$CODE" >> "$GITHUB_ENV"
-          # The demo's images, ahead of time (DevHub would pull them one by one).
+          # The demo's images, ahead of time (DevHub would pull them one by one). Only these
+          # pulls are waited for: a bare `wait` would also wait for DevHub, which never ends.
+          pids=""
           for i in nginx:alpine node:22-alpine postgres:16-alpine postgres:17-alpine redis:7-alpine python:3.12-alpine; do
             docker pull -q "$i" &
+            pids="$pids $!"
           done
-          wait
+          wait $pids
 
       - name: Record the pages
         run: |
