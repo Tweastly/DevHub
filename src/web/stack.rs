@@ -909,10 +909,14 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
                                     (back_field(&here)) button.btn.danger-outline { (icon_c("stop", "sm")) "Tout arrêter" }
                                 }
                             }
-                            @if ctx.profile.admin {
-                                details.pmore {
-                                    summary.icon-btn.lg title="Plus d'actions" aria-label="Plus d'actions" { (icon("dots")) }
-                                    div.pmenu role="menu" {
+                            details.pmore {
+                                summary.icon-btn.lg title="Plus d'actions" aria-label="Plus d'actions" { (icon("dots")) }
+                                div.pmenu role="menu" {
+                                    form.inline method="post" action={(base) (if v.stack.pinned { "/unpin" } else { "/pin" })} {
+                                        (back_field(&here))
+                                        button.pmi role="menuitem" { (icon_c("pin", "sm")) @if v.stack.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } }
+                                    }
+                                    @if ctx.profile.admin {
                                         a.pmi role="menuitem" href={(base) "/add"} { (icon_c("plus", "sm")) "Ajouter un conteneur" }
                                         a.pmi role="menuitem" href={"/audit?project=" (n)} { (icon_c("list", "sm")) "Journal des actions" }
                                         a.pmi role="menuitem" href={(base) "/settings#danger"} { (icon_c("alert", "sm")) "Séparer ou supprimer" }
@@ -1450,6 +1454,13 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                     }
                     label.field style="margin-top:12px" { span.lbl { "Description" } input name="description" maxlength="140" value=(v.stack.description) placeholder="Boutique en ligne : front, API, cache et base"; }
                     button.btn style="margin-top:12px" { "Enregistrer" }
+                }
+                div.card-b.gen style="border-top:1px solid var(--border)" {
+                    form.gen-row method="post" action={(base) (if v.stack.pinned { "/unpin" } else { "/pin" })} {
+                        (back_field(&format!("{here}#general")))
+                        div.gen-l { b { "Épinglé" } p.help { "Affiché en haut de la barre latérale." } }
+                        div.gen-r { button.switch role="switch" aria-checked=(v.stack.pinned) aria-label="Épingler" { span {} } }
+                    }
                 }
             }
             section.card #entry {

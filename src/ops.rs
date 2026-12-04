@@ -955,6 +955,10 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             docker::create(d, &p, &st.limits()).await.map_err(internal)?;
         }
         Change::Pin(pinned) => {
+            // Only projects are pinned: a container of a project of several containers isn't.
+            if let (true, Some(stack)) = (pinned, &p.stack) {
+                return Err(format!("{name} est un conteneur du projet {stack} : seul le projet s'épingle"));
+            }
             db::set_pinned(&st.db.lock().unwrap(), name, pinned).map_err(internal)?;
             // Pins are a UI preference: not worth an audit entry.
             return Ok(());

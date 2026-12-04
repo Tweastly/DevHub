@@ -42,6 +42,7 @@
  : renomme ce service dans le fichier	: rename this service in the file
  : s'il ne mène pas à ce serveur, supprime-le.	: if it doesn't lead to this server, delete it.
  : seul le premier a été corrigé, supprime les autres.	: only the first one was fixed, delete the others.
+ : seul le projet s'épingle	: only the project can be pinned
  : supprime-le dans Cloudflare, puis réessaie.	: delete it in Cloudflare, then try again.
  : un conteneur par service, sur le réseau privé du projet. Ses conteneurs déjà là continuent de tourner.	: one container per service, on the project's private network. Its containers already there keep running.
  : « build.	: “build.
@@ -134,6 +135,7 @@ Elle ne contient ni bash ni sh (image distroless ou scratch) : pas de terminal n
  est conservé).	 is kept).
  est déjà dans le projet 	 is already in project 
  est déjà gardé.	 is already kept.
+ est un conteneur du projet 	 is a container of project 
  est déjà géré automatiquement (sous-domaine de 	 is already handled automatically (subdomain of 
  est déjà lié à 	 is already linked to 
  est déjà monté	 is already mounted

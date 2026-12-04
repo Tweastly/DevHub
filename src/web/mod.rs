@@ -811,6 +811,57 @@ fn settings_links(ctx: &Ctx) -> Vec<(Nav<'static>, &'static str, &'static str, O
     v
 }
 
+/// A project pinned in the menu: one of a single container, or of several (never one of
+/// their containers).
+struct Pin<'a> {
+    name: &'a str,
+    label: &'a str,
+    href: String,
+    icon: Option<&'static str>,
+    /// Class of its dot.
+    state: String,
+    /// What the row says on the right: its state, or how many containers are up.
+    end: String,
+    /// Its dot follows /live/stats (projects of a single container).
+    live: bool,
+}
+
+/// The pinned projects this profile sees, by name.
+fn pins(ctx: &Ctx) -> Vec<Pin<'_>> {
+    let mut v: Vec<Pin> = ctx
+        .projects
+        .iter()
+        .filter(|p| p.pinned && p.stack.is_none())
+        .map(|p| {
+            let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
+            Pin {
+                name: &p.name,
+                label: p.label(),
+                href: format!("/projects/{}", p.name),
+                icon: p.is_game().then_some("cube"),
+                end: state_label(&state).to_lowercase(),
+                state,
+                live: true,
+            }
+        })
+        .collect();
+    for s in ctx.stacks.iter().filter(|s| s.pinned) {
+        let members: Vec<&Project> = ctx.projects.iter().filter(|p| p.stack.as_deref() == Some(s.name.as_str())).collect();
+        let on = members.iter().filter(|p| ctx.status(&p.name).state == "running").count();
+        v.push(Pin {
+            name: &s.name,
+            label: s.label(),
+            href: format!("/stacks/{}", s.name),
+            icon: None,
+            state: stack::online_class(on, members.len()).to_string(),
+            end: format!("{on}/{}", members.len()),
+            live: false,
+        });
+    }
+    v.sort_by(|a, b| a.name.cmp(b.name));
+    v
+}
+
 fn is_settings(nav: Nav) -> bool {
     matches!(nav, Nav::Address | Nav::Claude | Nav::Passkeys | Nav::Resources | Nav::Audit | Nav::Update)
 }
@@ -819,7 +870,7 @@ fn is_settings(nav: Nav) -> bool {
 /// the pointer or the keyboard focus is in it.
 fn sidebar(ctx: &Ctx, nav: Nav) -> Markup {
     let on = |b: bool| if b { "on" } else { "" };
-    let pinned: Vec<&Project> = ctx.projects.iter().filter(|p| p.pinned).collect();
+    let pinned = pins(ctx);
     let item = |href: &str, active: bool, ic: &str, label: &str, extra: Markup| html! {
         a class={"ritem " (on(active))} href=(href) aria-label=(label) aria-current=[active.then_some("page")] {
             span.ric { (icon(ic)) }
@@ -846,13 +897,12 @@ fn sidebar(ctx: &Ctx, nav: Nav) -> Markup {
                 @if !pinned.is_empty() {
                     div.rsep { span.rlbl { "Épinglés" } }
                     nav.rnav.rpins aria-label="Projets épinglés" {
-                        @for p in &pinned {
-                            @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
-                            @let active = nav == Nav::Project(&p.name);
-                            a class={"ritem rpin " (on(active))} href={"/projects/" (p.name)} aria-label=(p.label()) aria-current=[active.then_some("page")] {
-                                span.ric { (ctx.avatar(&p.name, "sm", p.is_game().then_some("cube"))) span class={"dot " (state)} data-live={(p.name) ":dot"} {} }
-                                span.rlbl { (p.label()) }
-                                span.rend { (state_label(&state).to_lowercase()) }
+                        @for pin in &pinned {
+                            @let active = nav == Nav::Project(pin.name);
+                            a class={"ritem rpin " (on(active))} href=(pin.href) aria-label=(pin.label) aria-current=[active.then_some("page")] {
+                                span.ric { (ctx.avatar(pin.name, "sm", pin.icon)) span class={"dot " (pin.state)} data-live=[pin.live.then(|| format!("{}:dot", pin.name))] {} }
+                                span.rlbl { (pin.label) }
+                                span.rend { (pin.end) }
                             }
                         }
                     }

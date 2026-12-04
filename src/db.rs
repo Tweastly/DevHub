@@ -115,6 +115,9 @@ pub struct Stack {
     pub memory_mb: Option<i64>,
     pub cpus: Option<f64>,
     pub created_at: i64,
+    /// Shown in the sidebar's « Épinglés ». Only projects are pinned, never one of their
+    /// containers (see `move_container_pins`).
+    pub pinned: bool,
 }
 
 impl Stack {
@@ -275,6 +278,10 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     for t in ["projects", "stacks", "shared_networks"] {
         let _ = c.execute(&format!("ALTER TABLE {t} ADD COLUMN title TEXT NOT NULL DEFAULT ''"), []);
     }
+    // Only projects are pinned: a container of a project of several containers gives its pin
+    // to its project (pins made before, containers that joined a project).
+    let _ = c.execute("ALTER TABLE stacks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", []);
+    move_container_pins(&c)?;
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
@@ -635,10 +642,19 @@ pub fn retarget_links(c: &Connection, old: &str, new: Option<&str>) -> Vec<Strin
 // ---------- Projects of several containers ----------
 
 fn row_to_stack(r: &rusqlite::Row) -> rusqlite::Result<Stack> {
-    Ok(Stack { name: r.get(0)?, description: r.get(1)?, entry: r.get(2)?, memory_mb: r.get(3)?, cpus: r.get(4)?, created_at: r.get(5)?, title: r.get(6)? })
+    Ok(Stack {
+        name: r.get(0)?,
+        description: r.get(1)?,
+        entry: r.get(2)?,
+        memory_mb: r.get(3)?,
+        cpus: r.get(4)?,
+        created_at: r.get(5)?,
+        title: r.get(6)?,
+        pinned: r.get::<_, i64>(7)? != 0,
+    })
 }
 
-const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at, title";
+const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at, title, pinned";
 
 pub fn list_stacks(c: &Connection) -> Vec<Stack> {
     let Ok(mut s) = c.prepare(&format!("SELECT {STACK_COLS} FROM stacks ORDER BY name")) else { return Vec::new() };
@@ -651,8 +667,8 @@ pub fn get_stack(c: &Connection, name: &str) -> Option<Stack> {
 
 pub fn save_stack(c: &Connection, s: &Stack) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at, title) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at, s.title],
+        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at, title, pinned) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at, s.title, s.pinned as i64],
     )?;
     Ok(())
 }
@@ -1088,6 +1104,22 @@ pub fn passkey_used(c: &Connection, id: i64) {
 
 pub fn set_pinned(c: &Connection, name: &str, pinned: bool) -> anyhow::Result<()> {
     c.execute("UPDATE projects SET pinned=?1 WHERE name=?2", params![pinned as i64, name])?;
+    Ok(())
+}
+
+pub fn set_stack_pinned(c: &Connection, name: &str, pinned: bool) -> anyhow::Result<()> {
+    c.execute("UPDATE stacks SET pinned=?1 WHERE name=?2", params![pinned as i64, name])?;
+    Ok(())
+}
+
+/// Only projects are pinned, not the containers of a project of several containers: a pinned
+/// container pins its project instead (it was pinned before, or it joined a project).
+pub fn move_container_pins(c: &Connection) -> anyhow::Result<()> {
+    c.execute(
+        "UPDATE stacks SET pinned=1 WHERE name IN (SELECT stack FROM projects WHERE pinned=1 AND stack IS NOT NULL AND stack != '')",
+        [],
+    )?;
+    c.execute("UPDATE projects SET pinned=0 WHERE pinned=1 AND stack IS NOT NULL AND stack != ''", [])?;
     Ok(())
 }
 
