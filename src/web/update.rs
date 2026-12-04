@@ -242,9 +242,14 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
 /// While an update runs: the card is refetched every 2 s for where the update stands (the
 /// bar's start, where the current part ends, in how long, the ETA), and the bar moves on its
 /// own in between, never backwards, also while DevHub restarts and doesn't answer.
+/// The card is patched in place, not replaced: an opened « Journal technique » stays open,
+/// its scroll is kept (it follows the end when it was there), a selection stays. One poller
+/// at a time, also when the page is visited again without a reload.
 const POLL_JS: &str = r#"
 (()=>{
 const $=id=>document.getElementById(id);
+const me={};window.__updPoll=me;
+const mine=()=>window.__updPoll===me;
 let shown=null,plan=null,done=false;
 const learn=()=>{const u=$('upd');if(!u||u.dataset.state!=='running')return;
   plan={p0:+u.dataset.p0,p1:+u.dataset.p1,left:Math.max(+u.dataset.left,0.5),eta:+u.dataset.eta,t:performance.now()};
@@ -253,7 +258,7 @@ const ease=x=>x<0.9?x:0.9+0.1*(1-Math.exp(-(x-0.9)*4));
 const eta=s=>{const e=$('upd-eta');if(!e)return;
   e.textContent=s<=5?e.dataset.soon:e.dataset.pre+(s<60?Math.ceil(s/5)*5+' s':Math.max(1,Math.round(s/60))+' min');};
 const paint=()=>{
-  if(!$('upd')){clearInterval(iv);return;}
+  if(!$('upd')||!mine()){clearInterval(iv);return;}
   if(!plan)return;
   const dt=(performance.now()-plan.t)/1000;
   const target=done?100:plan.p0+(plan.p1-plan.p0)*Math.min(ease(dt/plan.left),0.999);
@@ -263,15 +268,37 @@ const paint=()=>{
   if(!done)eta(Math.max(plan.eta-dt,0));
 };
 const restarting=()=>{const d=$('upd-doing');if(d&&d.dataset.restart)d.textContent=d.dataset.restart;};
+// Brings the live node `a` to the fresh one `b`, touching only what changed. A <details>
+// keeps whether it is open, a <pre> its scroll.
+const sync=(a,b)=>{
+  if(a.nodeType!==b.nodeType||a.nodeName!==b.nodeName){a.replaceWith(b);return;}
+  if(a.nodeType===3||a.nodeType===8){if(a.data!==b.data)a.data=b.data;return;}
+  if(a.nodeType!==1||a.isEqualNode(b))return;
+  const keep=n=>a.nodeName==='DETAILS'&&n==='open';
+  for(const {name} of [...a.attributes])if(!b.hasAttribute(name)&&!keep(name))a.removeAttribute(name);
+  for(const {name,value} of [...b.attributes])if(!keep(name)&&a.getAttribute(name)!==value)a.setAttribute(name,value);
+  if(a.nodeName==='PRE'){
+    if(a.textContent!==b.textContent){
+      const end=a.scrollTop>0&&a.scrollHeight-a.scrollTop-a.clientHeight<8,top=a.scrollTop;
+      a.textContent=b.textContent;a.scrollTop=end?a.scrollHeight:top;}
+    return;}
+  const ac=[...a.childNodes],bc=[...b.childNodes];
+  bc.forEach((n,i)=>{if(i<ac.length)sync(ac[i],n);else a.appendChild(n);});
+  for(let i=bc.length;i<ac.length;i++)ac[i].remove();
+};
 const tick=async()=>{
-  const cur=$('upd');if(!cur||cur.dataset.state!=='running')return;
+  const cur=$('upd');if(!cur||cur.dataset.state!=='running'||!mine())return;
   try{
     const r=await fetch('/update',{cache:'no-store'});
+    if(!mine()||$('upd')!==cur)return;
     if(r.ok){const doc=new DOMParser().parseFromString(await r.text(),'text/html');const nu=doc.getElementById('upd');
       if(nu){
-        if(nu.dataset.state!=='running'){done=true;const e=$('upd-eta');if(e)e.textContent=e.dataset.soon;setTimeout(()=>location.reload(),900);return;}
-        const b=nu.querySelector('.upd-bar > i');if(b&&shown!==null)b.style.width=shown.toFixed(2)+'%';
-        cur.replaceWith(nu);learn();paint();
+        if(nu.dataset.state!=='running'){done=true;const e=$('upd-eta');if(e)e.textContent=e.dataset.soon;setTimeout(()=>{if(mine()&&$('upd'))location.reload();},900);return;}
+        // What the bar shows moves on its own: the fresh copy starts from it, no jump.
+        if(shown!==null){const b=nu.querySelector('.upd-bar > i');if(b)b.style.width=shown.toFixed(2)+'%';
+          const pc=nu.querySelector('.upd-pct');if(pc)pc.textContent=Math.floor(shown)+' %';}
+        const e0=$('upd-eta'),e1=nu.querySelector('#upd-eta');if(e0&&e1)e1.textContent=e0.textContent;
+        sync(cur,nu);learn();paint();
       }}
     else restarting();
   }catch{restarting();}
