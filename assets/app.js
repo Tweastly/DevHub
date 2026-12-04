@@ -912,6 +912,31 @@
       document.addEventListener('devhub:load', () => s.close(), { once: true });
       updErr();
     });
+    // "Qui parle à qui": hovering or focusing a container lights up what it reaches and what
+    // reaches it, and fades the rest.
+    $$('[data-flow]:not([data-ready])').forEach(f => {
+      f.dataset.ready = 1;
+      const nodes = $$('.node[data-name]', f);
+      const show = n => {
+        const me = n.dataset.name, to = (n.dataset.to || '').split(' ').filter(Boolean);
+        f.classList.add('tracing');
+        nodes.forEach(x => {
+          x.classList.toggle('lit', x === n);
+          x.classList.toggle('out', to.includes(x.dataset.name));
+          x.classList.toggle('in', (x.dataset.to || '').split(' ').includes(me));
+        });
+      };
+      const clear = () => {
+        f.classList.toggle('tracing', false);
+        nodes.forEach(x => ['lit', 'out', 'in'].forEach(c => x.classList.toggle(c, false)));
+      };
+      nodes.forEach(n => {
+        n.addEventListener('mouseenter', () => show(n));
+        n.addEventListener('focus', () => show(n));
+        n.addEventListener('mouseleave', clear);
+        n.addEventListener('blur', clear);
+      });
+    });
     $$('[data-logfilter]').forEach(b => {
       if (b.dataset.ready) return;
       b.dataset.ready = 1;

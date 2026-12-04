@@ -1952,3 +1952,10 @@ Un projet ne se lie pas à lui-même.	A project can't be linked to itself.
 joint	reaches
 Ses variables restent telles quelles.	Its variables stay as they are.
 Ouvrir 	Open 
+Ports directs	Direct ports
+site public	public site
+site privé	private site
+Tout le serveur →	Whole server →
+les visiteurs entrent par DevHub ou par un port direct ; chaque projet reste sur son réseau	visitors come in through DevHub or a direct port; each project stays on its network
+les visiteurs entrent par DevHub ou par un port direct ; le reste passe par les réseaux privés	visitors come in through DevHub or a direct port; the rest goes through private networks
+survole un conteneur : en vert ce qu'il joint, en jaune ce qui le joint	hover a container: in green what it reaches, in yellow what reaches it

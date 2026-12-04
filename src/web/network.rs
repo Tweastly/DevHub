@@ -252,6 +252,109 @@ pub(crate) fn links(projects: &[Project]) -> Vec<Link<'_>> {
     out
 }
 
+/// A box of the diagram: a project (its containers together on its network) or a project of
+/// one container.
+pub(crate) struct Zone<'a> {
+    pub owner: Owner,
+    /// Its private network, shown on the box.
+    pub network: String,
+    pub nodes: Vec<&'a Project>,
+}
+
+/// The diagram's boxes: one per project of several containers, one per other project. Those
+/// visitors reach (a site or a direct port) first, the internal ones (databases…) after.
+pub(crate) fn zones<'a>(projects: &'a [Project], stacks: &[db::Stack]) -> Vec<Zone<'a>> {
+    let mut out: Vec<Zone> = Vec::new();
+    for p in projects {
+        match p.stack.as_deref().filter(|s| stacks.iter().any(|x| x.name == *s)) {
+            Some(s) => match out.iter_mut().find(|z| z.owner.container.is_none() && z.owner.project == s && z.network == docker::stack_network(s)) {
+                Some(z) => z.nodes.push(p),
+                None => out.push(Zone { owner: Owner { project: s.to_string(), container: None, href: format!("/stacks/{s}/network") }, network: docker::stack_network(s), nodes: vec![p] }),
+            },
+            None => out.push(Zone { owner: owner(p), network: docker::network_name(&p.name), nodes: vec![p] }),
+        }
+    }
+    let exposed = |z: &Zone| z.nodes.iter().any(|p| !p.ports.is_empty());
+    out.sort_by_key(|z| !exposed(z));
+    out
+}
+
+/// "Qui parle à qui" for these projects: Internet enters by DevHub (Caddy, HTTPS) or by a
+/// direct TCP / UDP port, each project in its network's box, and an arrow to what each
+/// container reaches (linked projects, the containers of its project it names in its
+/// variables). Hovering or focusing a container lights up what it reaches and what reaches it.
+/// `focus`: the container the page is about.
+pub(crate) fn diagram(ctx: &Ctx, projects: &[Project], focus: Option<&str>) -> Markup {
+    let zones = zones(projects, &ctx.stacks);
+    let direct = projects.iter().flat_map(|p| p.public_ports()).count();
+    // What each container reaches: linked projects and, inside a project, the wiring by variables.
+    let mut to: HashMap<&str, Vec<String>> = HashMap::new();
+    for p in projects {
+        to.entry(&p.name).or_default().extend(p.links.iter().cloned());
+    }
+    for z in zones.iter().filter(|z| z.nodes.len() > 1) {
+        let members: Vec<Project> = z.nodes.iter().map(|p| (*p).clone()).collect();
+        for w in super::stack::wiring(&members) {
+            if let Some(p) = z.nodes.iter().find(|p| p.name == w.from) {
+                to.entry(&p.name).or_default().push(w.to);
+            }
+        }
+    }
+    let short = |n: &str| projects.iter().find(|p| p.name == n).map(|p| if p.stack.is_some() { p.short_name().to_string() } else { p.name.clone() }).unwrap_or_else(|| n.to_string());
+    let entry = |p: &Project| -> Option<String> {
+        let s = ctx.stack_of(p)?;
+        let members: Vec<Project> = projects.iter().filter(|m| m.stack == p.stack).cloned().collect();
+        db::stack_entry(s, &members).map(|e| e.name)
+    };
+    html! {
+        div.flow.gflow data-flow {
+            div.node.edge-in { b { "Internet" } span { "visiteurs" } }
+            span.arrow.pub aria-hidden="true" { "→" }
+            div.gates {
+                div.node.gate { b { "DevHub" } span { "Caddy · HTTPS · 443" } }
+                @if direct > 0 { div.node.gate.direct { b { "Ports directs" } span { "TCP / UDP · " (direct) } } }
+            }
+            span.arrow.pub aria-hidden="true" { "→" }
+            div.zones {
+                @for z in &zones {
+                    div class={"zone" @if z.nodes.len() > 1 { " multi" }} {
+                        span.zl { a href=(z.owner.href) { (z.owner.project) } @if z.nodes.len() > 1 || focus.is_some() { span.dim { " · " (z.network) } } }
+                        div.nodes {
+                            @for p in &z.nodes {
+                                @let role = super::stack::Role::of(p, entry(p).as_deref());
+                                @let web = p.first_http().is_some();
+                                @let targets = dedup_names(to.get(p.name.as_str()).cloned().unwrap_or_default());
+                                @let state = crate::ops::shown_state(&ctx.st, &p.name, &ctx.status(&p.name).state);
+                                div class={"node" @if web && p.public { " sel" } @if focus == Some(p.name.as_str()) { " me" }} tabindex="0"
+                                    data-name=(p.name) data-to=(targets.join(" ")) {
+                                    b { span class={"dot " (state)} data-live={(p.name) ":dot"} {} (short(&p.name)) }
+                                    span {
+                                        @if let Some(port) = super::stack::net_port(p) { ":" (port) " · " }
+                                        (role.label())
+                                    }
+                                    @if web || p.public_ports().next().is_some() {
+                                        span.ways {
+                                            @if web { @if p.public { span.w.pub { (icon_c("globe", "sm")) "site public" } } @else { span.w { (icon_c("lock", "sm")) "site privé" } } }
+                                            @for m in p.public_ports() { span.w.pub { (m.proto().to_uppercase()) " :" (m.host) } }
+                                        }
+                                    }
+                                    @if !targets.is_empty() { span.to { "→ " (targets.iter().map(|t| short(t)).collect::<Vec<_>>().join(", ")) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn dedup_names(mut v: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    v.retain(|x| seen.insert(x.clone()));
+    v
+}
+
 /// "1 publique · 4 privées", in each language (the plural is in the word).
 fn web_split(public: usize, private: usize) -> String {
     if crate::i18n::en() {
@@ -370,6 +473,18 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 div.kpi-h { span.ic { (icon("link")) } "Projets liés" }
                 div.kpi-v { (links.len()) }
                 div.foot { "liaisons par nom sur un réseau privé" }
+            }
+        }
+
+        // ---- Who talks to whom ----
+        @if !ctx.projects.is_empty() {
+            div.card.stalk.net-map style="margin-bottom:20px" {
+                div.card-h {
+                    h3 { "Qui parle à qui" }
+                    span.sub { "les visiteurs entrent par DevHub ou par un port direct ; chaque projet reste sur son réseau" }
+                    span.end.hide-m.dim style="font-size:12px" { "survole un conteneur : en vert ce qu'il joint, en jaune ce qui le joint" }
+                }
+                div.card-b { (diagram(&ctx, &ctx.projects, None)) }
             }
         }
 
@@ -813,5 +928,43 @@ mod tests {
         let bad = axum::Form(HashMap::from([("host".to_string(), "x.example.com".to_string()), ("target".to_string(), "app".to_string())]));
         let r = add_domain(State(st.clone()), jar.clone(), bad).await.map_err(|_| "denied").unwrap();
         assert!(to(r).contains("host=x.example.com"), "the typed name is kept");
+    }
+
+    #[test]
+    fn diagram_boxes_and_arrows() {
+        let st = state(":memory:");
+        let mut site = row("site");
+        site.ports = vec![web(3000, 20000)];
+        site.public = true;
+        site.links = vec!["pg".into()];
+        let mut pg = row("pg");
+        pg.template = "postgres".into();
+        let mut front = row("shop-front");
+        front.stack = Some("shop".into());
+        front.ports = vec![web(80, 20001)];
+        front.env.insert("API_URL".into(), "http://api:8000".into());
+        let mut api = row("shop-api");
+        api.stack = Some("shop".into());
+        api.alias = Some("api".into());
+        api.ports = vec![web(8000, 20002)];
+        let projects = vec![pg, site, front, api];
+        let stacks = vec![stack("shop")];
+        // Boxes visitors reach first; a project of several containers in one box.
+        let z = zones(&projects, &stacks);
+        assert_eq!(z.iter().map(|z| z.owner.project.as_str()).collect::<Vec<_>>(), vec!["site", "shop", "pg"]);
+        assert_eq!((z[1].network.as_str(), z[1].nodes.len()), (docker::stack_network("shop").as_str(), 2));
+        {
+            let c = st.db.lock().unwrap();
+            db::create_session(&c, "t", 3600, None, Some(1)).unwrap();
+            db::save_stack(&c, &stack("shop")).unwrap();
+        }
+        let jar = CookieJar::new().add(axum_extra::extract::cookie::Cookie::new(crate::auth::COOKIE, "t"));
+        let ctx = super::super::ctx(&st, &jar).map_err(|_| "denied").unwrap();
+        let html = diagram(&ctx, &projects, Some("site")).into_string();
+        // Links between projects and the wiring inside a project, for the highlight.
+        assert!(html.contains(r#"data-name="site" data-to="pg""#), "{html}");
+        assert!(html.contains(r#"data-name="shop-front" data-to="shop-api""#), "{html}");
+        assert!(html.contains("site public") && html.contains("site privé"));
+        assert!(html.contains(r#"class="node sel me""#), "the page's own container stands out");
     }
 }
