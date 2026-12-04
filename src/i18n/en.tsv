@@ -24,7 +24,6 @@
  : active le mode développeur, puis crée un connecteur avec cette URL (authentification OAuth).	: turn on developer mode, then create a connector with this URL (OAuth authentication).
  : ajoute-le d'abord dans ses ports	: add it to its ports first
  : argument de construction « 	: build argument “
- : choisis un autre nom de pile	: choose another stack name
  : colle le contenu de 	 : paste the content of 
  : des arguments de construction utilisent ${…} : DevHub ne les remplace pas	: some build arguments use ${…}: DevHub doesn't replace them
  : des variables utilisent ${…} : DevHub ne les remplace pas, vérifie-les dans Paramètres → Variables	: some variables use ${…}: DevHub doesn't replace them, check them in Settings → Variables
@@ -40,9 +39,11 @@
  : pas le droit	: not allowed
  : ports 80 et 443 ouverts, certificat valide	: ports 80 and 443 open, valid certificate
  : reconstruction de l'image lancée.	: image rebuild started.
+ : renomme ce service dans le fichier	: rename this service in the file
  : s'il ne mène pas à ce serveur, supprime-le.	: if it doesn't lead to this server, delete it.
  : seul le premier a été corrigé, supprime les autres.	: only the first one was fixed, delete the others.
  : supprime-le dans Cloudflare, puis réessaie.	: delete it in Cloudflare, then try again.
+ : un conteneur par service, sur le réseau privé du projet. Ses conteneurs déjà là continuent de tourner.	: one container per service, on the project's private network. Its containers already there keep running.
  : « build.	: “build.
  : « depends_on » ignoré, il démarre en même temps que 	 : “depends_on” ignored, it starts at the same time as 
  = port TCP ou UDP public (jeux). « Page web » utilise 8000, « Minecraft Java » 25565/tcp, « Minecraft Bedrock » 19132/udp par défaut.	 = public TCP or UDP port (games). “Web page” uses 8000, “Minecraft Java” 25565/tcp, “Minecraft Bedrock” 19132/udp by default.
@@ -78,6 +79,7 @@
  Son contenu survit quand le conteneur est recréé.	 Its content survives when the container is recreated.
  Sur le serveur :	 On the server:
  a aussi un enregistrement 	 also has a record 
+ a déjà un conteneur 	 already has a container 
  a plusieurs enregistrements 	 has several records 
  a échoué	 failed
  absent : les projets n'auront pas d'adresse tant qu'il manque (tu peux l'ajouter après)	 missing: projects won't have an address while it's missing (you can add it afterwards)
@@ -97,6 +99,8 @@
  ci-dessous, sinon ses variables manqueront	 below, otherwise its variables will be missing
  connexions ?	 connections?
  conteneur	 container
+ conteneurs	 containers
+ conteneurs ajoutés à 	 containers added to 
  conteneurs regroupés.	 containers grouped.
  conteneurs sur 	 containers out of 
  couches	 layers
@@ -148,7 +152,7 @@
  et ports à part, sans toucher aux projets d'ici. Le code d'installation s'affiche dans les Journaux.	 and separate ports, without touching the projects here. The installation code shows in the Logs.
  existe déjà	 already exists
  existe déjà (projet de plusieurs conteneurs)	 already exists (project of several containers)
- existe déjà : choisis un autre nom de pile	 already exists: choose another stack name
+ existe déjà : choisis un autre nom	 already exists: choose another name
  gardé sur le réseau privé (base de données)	 kept on the private network (database)
  h sur les 24 dernières heures	 h over the last 24 hours
  hors de DevHub.	 outside DevHub.
@@ -299,7 +303,6 @@
 , ignorée	, ignored
 , le total réservé (	, the total reserved (
 , les volumes nommés. Un dossier du serveur ne peut pas l'être : il est signalé avant de créer quoi que ce soit.	, named volumes. A folder of the server can't be: it is listed before anything is created.
-, lié aux autres services du fichier : ils se joignent par leur nom de service, comme avec compose (	, linked to the file's other services: they reach each other by their service name, as with compose (
 , noms 	, names 
 , privée	, private
 , processeur	, CPU
@@ -321,7 +324,7 @@
 . Chaque limite se change dans les Paramètres du conteneur, sans dépasser le plafond du projet.	. Each limit is changed in the container's Settings, without going over the project's ceiling.
 . DevHub trouve la zone du domaine et crée (ou corrige) les deux enregistrements, en « DNS only ». Le jeton ne sert qu'à ça : il n'est gardé nulle part. 	. DevHub finds the domain's zone and creates (or fixes) both records, as “DNS only”. The token is used only for that: it isn't kept anywhere. 
 . Il peut passer dans des volumes Docker : sa base et ses certificats sont copiés, ses réglages repris, et le dossier ne sert plus. En cas d'échec, l'installation actuelle est remise en route.	. It can move into Docker volumes: its database and certificates are copied, its settings kept, and the folder isn't used anymore. If it fails, the current installation is started again.
-. Import annulé, projets supprimés : 	. Import cancelled, projects removed: 
+. Import annulé, conteneurs supprimés : 	. Import cancelled, containers removed: 
 . La console exécute des commandes bash.	. The console runs bash commands.
 . Le mot de passe se change dans Paramètres → Variables, avant la première utilisation (la base le garde ensuite).	. The password is changed in Settings → Variables, before first use (the database keeps it afterwards).
 . Les assistants IA n'ont aucun accès à cette page.	. AI assistants have no access to this page.
@@ -337,6 +340,7 @@
 /api/users (chemin gardé)	/api/users (path kept)
 /chemin/dans/le/conteneur	/path/in/the/container
 /users (chemin retiré)	/users (path taken off)
+1 projet · 	1 project · 
 100 % = 1 cœur	100% = 1 core
 2,75 Go	2.75 GB
 256 Mo	256 MB
@@ -421,6 +425,7 @@ Ajouter un logo	Add a logo
 Ajouter un passkey	Add a passkey
 Ajouter un port	Add a port
 Ajouter une image	Add an image
+Ajouter à 	Add to 
 Ajouté le 	Added on 
 Allocation de la RAM	RAM allocation
 Analyser le fichier	Analyze the file
@@ -553,7 +558,6 @@ Chaque conteneur rejoint le réseau du projet à chaud, sous son nom court.	Each
 Chaque ligne s'exécute dans 	Each line runs in 
 Chaque nouvelle version est installée une vingtaine de secondes après sa publication.	Each new version is installed about twenty seconds after it's published.
 Chaque projet crée le sien à sa création.	Each project creates its own when it's created.
-Chaque projet est privé et lié à tous les autres de la pile. Tout se règle ensuite projet par projet. Si un service ne peut pas être créé, rien n'est gardé.	Each project is private and linked to all the others of the stack. Everything is then set project by project. If a service can't be created, nothing is kept.
 Chaque projet reçoit ces limites, sauf si tu en choisis d'autres pour lui. Modifiable ensuite dans Ressources.	Each project gets these limits, unless you choose others for it. Can be changed later in Resources.
 Chaque projet reçoit son certificat à sa première visite (quelques secondes d'attente).	Each project gets its certificate on its first visit (a few seconds' wait).
 Chaque push sur 	Each push to 
@@ -641,7 +645,6 @@ Créer et terminer	Create and finish
 Créer le jeton ↗	Create the token ↗
 Créer le premier projet	Create the first project
 Créer le projet	Create the project
-Créer les 	Create the 
 Créer mon compte	Create my account
 Créer mon passkey	Create my passkey
 Créer un jeton (classic) ↗	Create a token (classic) ↗
@@ -653,6 +656,7 @@ Créée	Created
 Créés hors de DevHub (compose, docker run, autres outils) : leur état, leur CPU et leur RAM, leurs journaux, et les démarrer ou les arrêter.	Created outside DevHub (compose, docker run, other tools): their status, CPU and RAM, their logs, and starting or stopping them.
 Ctrl+S pour enregistrer · Tab insère une tabulation · pas de retour à la ligne auto	Ctrl+S to save · Tab inserts a tab · no automatic line wrap
 D'où il vient	Where it comes from
+Dans 	In 
 Dans Claude Desktop (	In Claude Desktop (
 Dans Minecraft (mobile, console, Windows) : Jouer → Serveurs → Ajouter un serveur. 	In Minecraft (mobile, console, Windows): Play → Servers → Add Server. 
 Dans Minecraft : Jouer → Serveurs → Ajouter un serveur. 	In Minecraft: Play → Servers → Add Server. 
@@ -898,6 +902,7 @@ Le contenu ne change pas.	The content doesn't change.
 Le disque du serveur est plein : le téléchargement de la nouvelle image a été coupé. Libère de la place (images inutilisées, volumes orphelins) puis réessaie.	The server's disk is full: downloading the new image was cut off. Free some space (unused images, orphan volumes) then try again.
 Le dossier et tout son contenu sont supprimés pour de bon : il n'y a pas de corbeille.	The folder and all its content are deleted for good: there is no trash.
 Le fichier	The file
+Le fichier devient un projet, avec un conteneur par service. Ils se joignent par leur nom de service sur le réseau privé du projet, comme avec compose (	The file becomes a project, with one container per service. They reach each other by their service name on the project's private network, as with compose (
 Le fichier est supprimé pour de bon : il n'y a pas de corbeille.	The file is deleted for good: there is no trash.
 Le modèle choisit l'image Docker de base (les outils déjà installés). Le dépôt Git, optionnel, est cloné dans 	The template picks the base Docker image (the tools already installed). The Git repository, optional, is cloned into 
 Le nouveau conteneur le joint sous	The new container reaches it as
@@ -924,6 +929,7 @@ Les autres le joignent sous	The others reach it as
 Les commandes du serveur (	Server commands (
 Les commandes vont au serveur de jeu ; sa réponse s'affiche dans la console. 	Commands go to the game server; its answer shows in the console. 
 Les conteneurs déjà là (	The containers already there (
+Les conteneurs sont privés et se joignent sur le réseau du projet. Tout se règle ensuite conteneur par conteneur. Si un service ne peut pas être créé, rien n'est gardé.	The containers are private and reach each other on the project's network. Everything is then set container by container. If a service can't be created, nothing is kept.
 Les dernières lignes du journal :	The log's last lines:
 Les deux mots de passe ne sont pas identiques.	The two passwords don't match.
 Les données des projets : 	Projects' data: 
@@ -988,7 +994,6 @@ Nom d'hôte	Hostname
 Nom dans le projet	Name in the project
 Nom de domaine	Domain name
 Nom de l'appareil	Device name
-Nom de la pile	Stack name
 Nom de variable invalide : lettres, chiffres et _ (sans commencer par un chiffre).	Invalid variable name: letters, digits and _ (not starting with a digit).
 Nom du projet	Project name
 Nom du sous-domaine	Subdomain name
@@ -1213,6 +1218,7 @@ Serveur Minecraft Bedrock (PocketMine-MP, UDP 19132)	Minecraft Bedrock server (P
 Serveur Minecraft Java	Minecraft Java server
 Serveur Minecraft Java (Paper par défaut)	Minecraft Java server (Paper by default)
 Servi sur 	Served on 
+Ses conteneurs s'appellent 	Its containers are named 
 Ses données sont effacées pour de bon.	Its data is erased for good.
 Seul le propriétaire peut donner accès à Docker du serveur.	Only the owner can give access to the server's Docker.
 Seul un administrateur peut supprimer des projets.	Only an administrator can delete projects.
@@ -1468,6 +1474,7 @@ cœurs	cores
 dans le projet 	in project 
 dernières 24 h	last 24 h
 devient un projet de plusieurs conteneurs ;	becomes a project of several containers;
+deux services donnent le même conteneur « 	two services give the same container “
 disque plein sur le serveur.	server disk full.
 domaine inconnu	unknown domain
 domaine invalide : 	invalid domain: 
@@ -1560,6 +1567,7 @@ la commande de l'image tourne (serveur, bot, app)	the image's command runs (serv
 la page se met à jour toute seule, même pendant le redémarrage	the page updates by itself, even during the restart
 la whitelist du jeu décide qui entre.	the game's whitelist decides who gets in.
 lancé	ran
+le conteneur 	container 
 le dossier 	the folder 
 le fichier doit avoir entre 1 et 12 services	the file must have between 1 and 12 services
 le panel : interface, proxy des sous-domaines, terminaux, mises à jour	the panel: interface, subdomain proxy, terminals, updates
@@ -1609,6 +1617,7 @@ nom d'argument de construction invalide	invalid build argument name
 nom dans le projet invalide : « 	invalid name in the project: “
 nom de la pile invalide (a-z, 0-9 et tirets, 20 caractères max)	invalid stack name (a-z, 0-9 and hyphens, 20 characters max)
 nom de volume invalide : 	invalid volume name: 
+nom du projet invalide (a-z, 0-9 et tirets, 20 caractères max)	invalid project name (a-z, 0-9 and hyphens, 20 characters max)
 nom invalide	invalid name
 nom invalide (a-z, 0-9, -, 32 caractères max)	invalid name (a-z, 0-9, -, 32 characters max)
 nom manquant	name missing

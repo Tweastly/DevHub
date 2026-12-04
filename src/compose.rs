@@ -1,6 +1,7 @@
-//! Import of a docker-compose.yml: each service becomes a DevHub project "<stack>-<service>",
-//! linked to the other services of the file and answering to its service name on its network,
-//! so "db:5432" works as it did with compose. An image to build (`build:`) is built from the
+//! Import of a docker-compose.yml: the file becomes ONE project of several containers
+//! (`db::Stack`, named like the stack), each service a container "<stack>-<service>" of it,
+//! answering to its service name on the project's network, so "db:5432" works as it did with
+//! compose. The services can also go into an existing project (`parse_into`). An image to build (`build:`) is built from the
 //! Git repository the file comes from (see `imagebuild`). What can't live in DevHub (a folder
 //! of the server) is listed, never applied silently. An `env_file` can't be read from the server
 //! either: its content is pasted on the import page, next to the file.
@@ -33,7 +34,10 @@ pub struct Service {
 }
 
 pub struct Plan {
+    /// The project the containers make (or join, with `into`).
     pub stack: String,
+    /// Into an existing project of several containers instead of a new one.
+    pub into: bool,
     pub services: Vec<Service>,
     /// Named volumes of the file, made as DevHub volumes ("devhub-vol-<stack>.<name>").
     pub volumes: Vec<String>,
@@ -263,21 +267,32 @@ fn build_spec(service: &str, v: &Value, repo: Option<&(String, Option<String>)>,
     Ok(spec)
 }
 
-/// `repo`: the Git repository the file comes from ("https://…#branche"), for `build:` with
-/// a relative folder; empty when none. `files`: the content of the `env_file`s, by their path
-/// in the file (pasted on the page).
+/// A new project named `stack`, one container per service. `repo`: the Git repository the
+/// file comes from ("https://…#branche"), for `build:` with a relative folder; empty when none.
+/// `files`: the content of the `env_file`s, by their path in the file (pasted on the page).
 pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, String>) -> R<Plan> {
     let stack = slug(stack);
     if stack.is_empty() || stack.len() > 20 {
-        return Err("nom de la pile invalide (a-z, 0-9 et tirets, 20 caractères max)".into());
+        return Err("nom du projet invalide (a-z, 0-9 et tirets, 20 caractères max)".into());
     }
+    ops::valid_name(&stack)?;
+    plan(yaml, stack, false, repo, files)
+}
+
+/// The services of the file as new containers of the existing project `stack`.
+pub fn parse_into(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, String>) -> R<Plan> {
+    ops::valid_name(stack)?;
+    plan(yaml, stack.to_string(), true, repo, files)
+}
+
+fn plan(yaml: &str, stack: String, into: bool, repo: &str, files: &BTreeMap<String, String>) -> R<Plan> {
     let doc: Value = serde_yaml::from_str(yaml).map_err(|e| format!("fichier illisible : {e}"))?;
     let services = doc.get("services").and_then(Value::as_mapping).ok_or("aucune section « services » dans le fichier")?;
     if services.is_empty() || services.len() > 12 {
         return Err("le fichier doit avoir entre 1 et 12 services".into());
     }
     let repo = Some(repo.trim()).filter(|r| !r.is_empty()).map(imagebuild::parse_repo).transpose()?;
-    let mut plan = Plan { stack: stack.clone(), services: Vec::new(), volumes: Vec::new(), env_files: Vec::new(), warnings: Vec::new() };
+    let mut plan = Plan { stack: stack.clone(), into, services: Vec::new(), volumes: Vec::new(), env_files: Vec::new(), warnings: Vec::new() };
     let named: Vec<String> = doc.get("volumes").and_then(Value::as_mapping).map(|m| m.keys().filter_map(scalar).collect()).unwrap_or_default();
     for (k, v) in services {
         let service = scalar(k).unwrap_or_default();
@@ -285,6 +300,7 @@ pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, Strin
         let project = format!("{stack}-{sname}");
         if sname.is_empty() || project.len() > 32 {
             return Err(format!("service « {service} » : nom trop long pour « {stack}-… » (32 caractères au total)"));
+
         }
         // An image to build wins over `image:` (compose would only name the result with it).
         let build = match v.get("build") {
@@ -357,7 +373,7 @@ pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, Strin
             None => Vec::new(),
             e => Some(words(e)).filter(|w| !w.is_empty()).unwrap_or_else(|| vec![String::new()]),
         };
-        // Ports: a database's stay private (the linked services reach it); the others become
+        // Ports: a database's stay private (the project's other containers reach it); the others become
         // web addresses, or public TCP/UDP ports when the file says so.
         let mut ports = Vec::new();
         for p in v.get("ports").and_then(Value::as_sequence).into_iter().flatten() {
@@ -409,82 +425,116 @@ pub fn parse(yaml: &str, stack: &str, repo: &str, files: &BTreeMap<String, Strin
     }
     let mut seen = std::collections::HashSet::new();
     if let Some(d) = plan.services.iter().find(|s| !seen.insert(s.project.clone())) {
-        return Err(format!("deux services donnent le même projet « {} »", d.project));
+        return Err(format!("deux services donnent le même conteneur « {} »", d.project));
     }
     Ok(plan)
 }
 
-/// Creates the plan's volumes and projects; each is linked to all the others. Returns the
-/// project names. All or nothing: when a service can't be created, the projects and volumes
-/// already made by this import are removed (a volume that existed before stays).
-pub async fn import(st: &AppState, plan: &Plan, actor: &str) -> R<Vec<String>> {
-    {
-        let c = st.db.lock().unwrap();
-        if let Some(s) = plan.services.iter().find(|s| db::get_project(&c, &s.project).ok().flatten().is_some()) {
-            return Err(format!("le projet {} existe déjà : choisis un autre nom de pile", s.project));
+/// Are the plan's names free? A new project needs its own name and its containers' (they
+/// share the addresses `<name>.<domain>`); an existing one must be there, without a container
+/// of the same short name (two containers can't answer to one name on its network).
+pub fn check_names(c: &rusqlite::Connection, plan: &Plan) -> R<()> {
+    let stack = &plan.stack;
+    if plan.into {
+        if db::get_stack(c, stack).is_none() {
+            return Err(format!("projet introuvable : {stack}"));
         }
+        let members = db::stack_members(c, stack);
+        if let Some(s) = plan.services.iter().find(|s| members.iter().any(|m| m.short_name() == s.service)) {
+            return Err(format!("{stack} a déjà un conteneur {} : renomme ce service dans le fichier", s.service));
+        }
+    } else if db::name_in_use(c, stack).is_some() {
+        return Err(format!("le projet {stack} existe déjà : choisis un autre nom"));
     }
-    // Volumes this import makes: the file's named ones and each project's own, unless they
+    if let Some(s) = plan.services.iter().find(|s| db::name_in_use(c, &s.project).is_some()) {
+        return Err(format!("le conteneur {} existe déjà : choisis un autre nom", s.project));
+    }
+    Ok(())
+}
+
+/// Creates the project (unless it goes into an existing one), the plan's volumes and its
+/// containers. Returns the containers' names. All or nothing: when a service can't be created,
+/// the containers, the project and the volumes already made by this import are removed (a
+/// volume that existed before stays, so does a project imported into).
+pub async fn import(st: &AppState, plan: &Plan, actor: &str) -> R<Vec<String>> {
+    check_names(&st.db.lock().unwrap(), plan)?;
+    // Volumes this import makes: the file's named ones and each container's own, unless they
     // were already there (data kept from an earlier import), which a cancel never removes.
     let mut fresh = Vec::new();
     let own: Vec<String> = plan.services.iter().map(|s| docker::volume_name(&s.project)).collect();
     for v in plan.volumes.iter().chain(&own) {
-        if st.docker.inspect_volume(v).await.is_err() {
+        // Only one Docker says is absent: one it couldn't look at is never removed.
+        if let Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) = st.docker.inspect_volume(v).await {
             fresh.push(v.clone());
         }
     }
     let mut made = Vec::new();
     let res = create_all(st, plan, actor, &mut made).await;
     if let Err(e) = res {
-        cancel(st, &made, &fresh, actor).await;
+        cancel(st, plan, &made, &fresh, actor).await;
         if made.is_empty() {
             return Err(e);
         }
-        return Err(format!("{e}. Import annulé, projets supprimés : {}", made.join(", ")));
+        return Err(format!("{e}. Import annulé, conteneurs supprimés : {}", made.join(", ")));
     }
     db::audit(&st.db.lock().unwrap(), actor, "project.compose", &format!("{} : {}", plan.stack, made.join(", ")));
     Ok(made)
 }
 
+/// The project the import makes: named like the stack, nothing else set (its entry is the
+/// first web container, see `db::stack_entry`).
+pub fn new_stack(plan: &Plan) -> db::Stack {
+    db::Stack { name: plan.stack.clone(), created_at: db::now(), ..Default::default() }
+}
+
+/// Each service as a container of the project: its service name is its short name (and its
+/// name on the project's network, which joins them all: no links between them).
+pub fn new_container(plan: &Plan, s: &Service) -> ops::NewProject {
+    ops::NewProject {
+        name: s.project.clone(),
+        template: "custom".into(),
+        image: Some(s.image.clone()),
+        ports: s.ports.clone(),
+        service: true,
+        volumes: s.volumes.join("\n"),
+        alias: Some(s.service.clone()),
+        command: s.command.clone(),
+        entrypoint: s.entrypoint.clone(),
+        env: s.env.clone(),
+        build: s.build.clone(),
+        stack: Some(plan.stack.clone()),
+        ..Default::default()
+    }
+}
+
 async fn create_all(st: &AppState, plan: &Plan, actor: &str, made: &mut Vec<String>) -> R<()> {
+    if !plan.into {
+        let c = st.db.lock().unwrap();
+        db::save_stack(&c, &new_stack(plan)).map_err(|e| format!("{e:#}"))?;
+        db::audit(&c, actor, "stack.create", &format!("{} (docker-compose.yml)", plan.stack));
+    }
     for v in &plan.volumes {
         let opts = bollard::volume::CreateVolumeOptions { name: v.clone(), ..Default::default() };
         st.docker.create_volume(opts).await.map_err(|e| format!("volume {v} : {e}"))?;
     }
-    let names: Vec<String> = plan.services.iter().map(|s| s.project.clone()).collect();
     for s in &plan.services {
-        let others: Vec<String> = names.iter().filter(|n| **n != s.project).cloned().collect();
-        let np = ops::NewProject {
-            name: s.project.clone(),
-            template: "custom".into(),
-            image: Some(s.image.clone()),
-            git_url: None,
-            ports: s.ports.clone(),
-            service: true,
-            volumes: s.volumes.join("\n"),
-            web_port: None,
-            links: others.clone(),
-            alias: Some(s.service.clone()).filter(|a| *a != s.project),
-            command: s.command.clone(),
-            entrypoint: s.entrypoint.clone(),
-            batch: others,
-            env: s.env.clone(),
-            build: s.build.clone(),
-            stack: None,
-        };
-        ops::create(st, np, actor).await.map_err(|e| format!("service {} : {e}", s.service))?;
+        ops::create(st, new_container(plan, s), actor).await.map_err(|e| format!("service {} : {e}", s.service))?;
         made.push(s.project.clone());
     }
     Ok(())
 }
 
-/// Undoes a failed import: its projects (their container, if their build got that far), then
-/// the volumes it made. The others' data is never touched.
-async fn cancel(st: &AppState, made: &[String], fresh: &[String], actor: &str) {
+/// Undoes a failed import: its containers (if their build got that far), the project it made,
+/// then the volumes it made. The others' data is never touched.
+async fn cancel(st: &AppState, plan: &Plan, made: &[String], fresh: &[String], actor: &str) {
     for name in made {
         if let Err(e) = ops::apply(st, name, ops::Change::Delete { keep_data: true }, actor).await {
             tracing::warn!("import annulé : {name} non supprimé : {e}");
         }
+    }
+    // Deleting its last container removes the project too; not when none was made.
+    if !plan.into {
+        crate::stacks::forget(st, &plan.stack).await;
     }
     for v in fresh {
         // A build may still be creating the container that holds it: retry for a few seconds.
@@ -499,7 +549,7 @@ async fn cancel(st: &AppState, made: &[String], fresh: &[String], actor: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
 
     fn none() -> BTreeMap<String, String> {
@@ -546,6 +596,111 @@ volumes:
         assert_eq!(db.volumes, ["devhub-vol-shop.pgdata:/var/lib/postgresql/data"]);
         assert_eq!(p.services[2].command, ["redis-server", "--appendonly", "yes"]);
         assert!(p.warnings.iter().any(|w| w.contains("./init.sql")));
+    }
+
+    #[test]
+    fn the_file_becomes_one_project() {
+        let p = super::parse(FILE, "Shop", "", &none()).unwrap();
+        assert!(!p.into);
+        let s = super::new_stack(&p);
+        assert_eq!((s.name.as_str(), s.entry.as_deref(), s.memory_mb, s.cpus), ("shop", None, None, None));
+        let made: Vec<_> = p.services.iter().map(|s| super::new_container(&p, s)).collect();
+        for (np, sv) in made.iter().zip(&p.services) {
+            assert_eq!(np.name, sv.project);
+            assert_eq!(np.stack.as_deref(), Some("shop"), "{} is a container of the project", np.name);
+            assert_eq!(np.alias.as_deref(), Some(sv.service.as_str()), "its service name is its short name");
+            assert!(np.links.is_empty() && np.batch.is_empty(), "the project's network joins them, no links");
+            assert_eq!((np.template.as_str(), np.service), ("custom", true));
+            assert_eq!(np.image.as_deref(), Some(sv.image.as_str()));
+        }
+        assert_eq!(made[1].volumes, "devhub-vol-shop.pgdata:/var/lib/postgresql/data");
+        assert_eq!(made[2].command, ["redis-server", "--appendonly", "yes"]);
+        // Its short names, as the panel shows them once created.
+        let short: Vec<String> = made
+            .iter()
+            .map(|np| crate::db::Project { name: np.name.clone(), alias: np.alias.clone(), stack: np.stack.clone(), ..blank() }.short_name().to_string())
+            .collect();
+        assert_eq!(short, ["web", "db", "cache"]);
+        // The names a page of DevHub takes can't be a project's.
+        assert!(super::parse(FILE, "new", "", &none()).err().unwrap().contains("réservé"));
+        assert!(super::parse(FILE, "a-name-longer-than-20", "", &none()).is_err());
+    }
+
+    #[test]
+    fn names_must_be_free() {
+        use crate::db;
+        let c = db::open(":memory:").unwrap();
+        let p = super::parse(FILE, "shop", "", &none()).unwrap();
+        assert!(super::check_names(&c, &p).is_ok());
+        // A project of that name, of one container or several.
+        db::save_project(&c, &row("shop")).unwrap();
+        assert!(super::check_names(&c, &p).err().unwrap().contains("le projet shop existe déjà"));
+        db::delete_project(&c, "shop").unwrap();
+        db::save_stack(&c, &db::Stack { name: "shop".into(), ..Default::default() }).unwrap();
+        assert!(super::check_names(&c, &p).err().unwrap().contains("le projet shop existe déjà"));
+        db::delete_stack(&c, "shop").unwrap();
+        // A container of a stack imported before (its projects are still named shop-…).
+        db::save_project(&c, &crate::db::Project { alias: Some("db".into()), ..row("shop-db") }).unwrap();
+        assert!(super::check_names(&c, &p).err().unwrap().contains("le conteneur shop-db existe déjà"));
+    }
+
+    #[test]
+    fn services_go_into_an_existing_project() {
+        use crate::db;
+        let c = db::open(":memory:").unwrap();
+        let f = "services:\n  worker:\n    image: alpine\n  cache:\n    image: redis:7\n";
+        let p = super::parse_into(f, "boutique", "", &none()).unwrap();
+        assert!(p.into);
+        let names: Vec<_> = p.services.iter().map(|s| s.project.as_str()).collect();
+        assert_eq!(names, ["boutique-worker", "boutique-cache"]);
+        assert!(super::check_names(&c, &p).err().unwrap().contains("projet introuvable : boutique"));
+        db::save_stack(&c, &db::Stack { name: "boutique".into(), ..Default::default() }).unwrap();
+        let web = crate::db::Project { stack: Some("boutique".into()), ..row("boutique") };
+        db::save_project(&c, &web).unwrap();
+        assert!(super::check_names(&c, &p).is_ok(), "the project's own name is not in the way");
+        // Two containers can't answer to "cache" on its network.
+        let redis = crate::db::Project { alias: Some("cache".into()), stack: Some("boutique".into()), ..row("boutique-redis") };
+        db::save_project(&c, &redis).unwrap();
+        assert!(super::check_names(&c, &p).err().unwrap().contains("boutique a déjà un conteneur cache"));
+        db::delete_project(&c, "boutique-redis").unwrap();
+        db::save_project(&c, &row("boutique-worker")).unwrap();
+        assert!(super::check_names(&c, &p).err().unwrap().contains("le conteneur boutique-worker existe déjà"));
+        let np = super::new_container(&p, &p.services[0]);
+        assert_eq!((np.name.as_str(), np.stack.as_deref(), np.alias.as_deref()), ("boutique-worker", Some("boutique"), Some("worker")));
+        assert!(super::parse_into(f, "new", "", &none()).is_err());
+    }
+
+    /// Without Docker: what lives in DevHub's database is made, and undone when a service
+    /// can't be created (its image name is checked before anything reaches Docker).
+    #[tokio::test]
+    async fn import_makes_the_project_or_nothing() {
+        use crate::db;
+        let st = state(":memory:");
+        let bad = "services:\n  a:\n    image: not valid\n";
+        let plan = super::parse(bad, "rb", "", &none()).unwrap();
+        let err = super::import(&st, &plan, "test").await.unwrap_err();
+        assert!(err.starts_with("service a : image invalide"), "{err}");
+        assert!(db::get_stack(&st.db.lock().unwrap(), "rb").is_none(), "no project left behind");
+        // Into an existing project: it stays.
+        db::save_stack(&st.db.lock().unwrap(), &db::Stack { name: "kept".into(), ..Default::default() }).unwrap();
+        let plan = super::parse_into(bad, "kept", "", &none()).unwrap();
+        assert!(super::import(&st, &plan, "test").await.is_err());
+        assert!(db::get_stack(&st.db.lock().unwrap(), "kept").is_some());
+        // Made: one project, its containers in it (their image downloads in the background).
+        let plan = super::parse("services:\n  web:\n    image: nginx\n    ports: [\"80\"]\n  db:\n    image: postgres:17\n", "ok", "", &none()).unwrap();
+        let made = super::import(&st, &plan, "test").await.unwrap();
+        assert_eq!(made, ["ok-web", "ok-db"]);
+        let c = st.db.lock().unwrap();
+        let s = db::get_stack(&c, "ok").expect("the project is made");
+        let members = db::stack_members(&c, "ok");
+        let mut short: Vec<&str> = members.iter().map(|m| m.short_name()).collect();
+        short.sort();
+        assert_eq!(short, ["db", "web"]);
+        assert!(members.iter().all(|m| m.links.is_empty()));
+        assert_eq!(db::stack_entry(&s, &members).unwrap().name, "ok-web");
+        drop(c);
+        // A second import of the same name is refused before anything is made.
+        assert!(super::import(&st, &plan, "test").await.unwrap_err().contains("le projet ok existe déjà"));
     }
 
     #[test]
@@ -677,13 +832,50 @@ services:
         assert_eq!(crate::i18n::dict().plain(w), "web : “depends_on” ignored, it starts at the same time as db, cache: it must wait for them to answer on its own (or be restarted)");
     }
 
-    /// Needs a Docker daemon: `cargo test -- --ignored`.
-    #[tokio::test]
-    #[ignore]
-    async fn import_is_all_or_nothing() {
+    /// A container row, every field empty: tests set what they need.
+    fn blank() -> crate::db::Project {
+        crate::db::Project {
+            name: String::new(),
+            template: "custom".into(),
+            image: "alpine".into(),
+            git_url: None,
+            ports: vec![],
+            env: Default::default(),
+            mcp_token: String::new(),
+            created_at: 0,
+            public: false,
+            memory_mb: None,
+            cpus: None,
+            pinned: false,
+            mcp_last_used: None,
+            service: true,
+            mounts: vec![],
+            description: String::new(),
+            volume: None,
+            autostart: true,
+            auto_domain: true,
+            docker_access: false,
+            links: vec![],
+            alias: None,
+            command: vec![],
+            entrypoint: vec![],
+            build: None,
+            stack: None,
+        }
+    }
+
+    pub(crate) fn row(name: &str) -> crate::db::Project {
+        crate::db::Project { name: name.into(), mcp_token: format!("t-{name}"), ..blank() }
+    }
+
+    /// A panel without a domain, its database in `path` (":memory:" for none), its Docker
+    /// daemon the machine's: requests fail when there is none.
+    pub(crate) fn state(path: &str) -> crate::AppState {
         use std::sync::{Arc, Mutex};
-        let docker = bollard::Docker::connect_with_local_defaults().unwrap();
-        let path = std::env::temp_dir().join(format!("devhub-compose-{}.db", std::process::id()));
+        // No socket: a port where nothing answers, so every request fails at once.
+        let docker = bollard::Docker::connect_with_local_defaults()
+            .or_else(|_| bollard::Docker::connect_with_http("http://127.0.0.1:9", 2, bollard::API_DEFAULT_VERSION))
+            .unwrap();
         let cfg = crate::Config {
             domain: "203.0.113.1".into(),
             origin: "https://203.0.113.1".into(),
@@ -697,9 +889,9 @@ services:
             host_network: false,
         };
         let webauthn = webauthn_rs::WebauthnBuilder::new("localhost", &webauthn_rs::prelude::Url::parse("http://localhost").unwrap()).unwrap().build().unwrap();
-        let st = crate::AppState {
-            db: Arc::new(Mutex::new(crate::db::open(path.to_str().unwrap()).unwrap())),
-            docker: docker.clone(),
+        crate::AppState {
+            db: Arc::new(Mutex::new(crate::db::open(path).unwrap())),
+            docker,
             webauthn: Arc::new(webauthn),
             cfg: Arc::new(cfg),
             setup_token: Default::default(),
@@ -713,7 +905,16 @@ services:
             pulls: Default::default(),
             images: Default::default(),
             data_dir: Arc::new(String::new()),
-        };
+        }
+    }
+
+    /// Needs a Docker daemon: `cargo test -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn import_is_all_or_nothing() {
+        let docker = bollard::Docker::connect_with_local_defaults().unwrap();
+        let path = std::env::temp_dir().join(format!("devhub-compose-{}.db", std::process::id()));
+        let st = state(path.to_str().unwrap());
         // Data kept from an earlier import: a cancel must leave it.
         let kept = crate::docker::volume_name("rbk") + ".old";
         let opts = bollard::volume::CreateVolumeOptions { name: kept.clone(), ..Default::default() };
@@ -722,8 +923,9 @@ services:
         let f = "services:\n  a:\n    image: alpine\n    volumes: [fresh:/x, old:/y]\n  b:\n    image: not valid\n";
         let plan = super::parse(f, "rbk", "", &none()).unwrap();
         let err = super::import(&st, &plan, "test").await.unwrap_err();
-        assert!(err.contains("service b") && err.contains("projets supprimés : rbk-a"), "{err}");
+        assert!(err.contains("service b") && err.contains("conteneurs supprimés : rbk-a"), "{err}");
         assert!(crate::db::list_projects(&st.db.lock().unwrap()).unwrap().is_empty());
+        assert!(crate::db::get_stack(&st.db.lock().unwrap(), "rbk").is_none(), "the project made by the import is removed");
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         assert!(docker.inspect_container(&crate::docker::container_name("rbk-a"), None).await.is_err(), "no container left");
         assert!(docker.inspect_volume(&(crate::docker::volume_name("rbk") + ".fresh")).await.is_err(), "new volume removed");
