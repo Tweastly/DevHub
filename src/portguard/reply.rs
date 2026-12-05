@@ -351,10 +351,11 @@ fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
     format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
 }
 
-/// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole.
+/// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole, in
+/// plain text (it writes "§" codes as they are there, so there are none).
 pub fn bedrock_disconnect(r: &Refusal) -> String {
     format!(
-        "§6§l{}§r\n\n{}\n§b{}§r\n\n§7{}",
+        "{}\n\n{}\n{}\n\n{}",
         r.say("Serveur privé", "Private server"),
         r.say(
             "Pour entrer, connecte-toi à DevHub sur :",
@@ -592,7 +593,8 @@ mod tests {
         });
         assert!(
             screen.contains("Serveur privé")
-                && screen.contains("§bdev.example.com/a/K7F3QZ2M")
+                && screen.contains("\ndev.example.com/a/K7F3QZ2M\n")
+                && !screen.contains('§')
                 && !screen.contains("Private"),
             "{screen}"
         );

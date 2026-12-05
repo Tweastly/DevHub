@@ -52,7 +52,7 @@ const (
 	compressionFlate         = 0
 	// Every batch of ours is below it, so none is compressed: each starts with 0xff.
 	compressionThreshold = 0xffff
-	defaultMessage       = "§6Serveur privé§r\nConnecte-toi à DevHub pour entrer."
+	defaultMessage       = "Serveur privé\nConnecte-toi à DevHub pour entrer." // plain: the screen shows § codes as they are
 	messageTTL           = 2 * time.Minute
 	maxMessage           = 2048
 )
