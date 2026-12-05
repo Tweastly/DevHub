@@ -25,7 +25,7 @@ impl Refusal {
         self.link.split_once("://").map(|x| x.1).unwrap_or(&self.link)
     }
     fn sentence(&self) -> String {
-        format!("Serveur privé : connecte-toi à DevHub pour entrer, sur {}", self.link)
+        format!("Serveur privé, connecte-toi à DevHub pour entrer / Private server, sign in to DevHub to join: {}", self.link)
     }
 }
 
@@ -168,7 +168,8 @@ pub fn minecraft_status(r: &Refusal, protocol: i32) -> String {
         "players": { "max": 0, "online": 0 },
         "description": { "text": "", "extra": [
             { "text": "Serveur privé", "color": "gold", "bold": true },
-            { "text": " · connecte-toi à DevHub\n", "color": "gray" },
+            { "text": " · ", "color": "gray" },
+            { "text": "Private server\n", "color": "gold", "bold": true },
             { "text": r.short(), "color": "aqua" },
         ]},
     });
@@ -188,12 +189,12 @@ pub fn minecraft_disconnect(r: &Refusal) -> String {
     const WHITE: i64 = 0xFFFF_FFFF_u32 as i32 as i64;
     const BLACK: i64 = 0xFF00_0000_u32 as i32 as i64;
     let mut extra = vec![
-        serde_json::json!({ "text": "Serveur privé\n", "color": "gold", "bold": true }),
-        serde_json::json!({ "text": "Connecte-toi à DevHub : ", "color": "white" }),
+        serde_json::json!({ "text": "Serveur privé · Private server\n", "color": "gold", "bold": true }),
+        serde_json::json!({ "text": "Connecte-toi à DevHub / Sign in to DevHub: ", "color": "white" }),
         serde_json::json!({ "text": format!("{}\n", r.link), "color": "aqua" }),
     ];
     if let Some(q) = Qr::new(&r.qr, 1) {
-        extra.push(serde_json::json!({ "text": "ou scanne ce QR code avec ton téléphone :\n", "color": "gray" }));
+        extra.push(serde_json::json!({ "text": "ou scanne ce QR code / or scan this QR code:\n", "color": "gray" }));
         for y in 0..q.width {
             let mut x = 0;
             while x < q.width {
@@ -221,7 +222,7 @@ pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
     }
     let guid: u64 = 0x4465_7648_7562_0001; // "DevHub"
     // Its own fields are separated by ";": none in the message.
-    let line = format!("MCPE;§6Serveur privé§r - connecte-toi : {};800;1.21;0;0;{guid};{};Survival;1;{port};{port};", r.short().replace(';', ""), "DevHub");
+    let line = format!("MCPE;§6Serveur privé / Private server§r - {};800;1.21;0;0;{guid};{};Survival;1;{port};{port};", r.short().replace(';', ""), "DevHub");
     let mut out = vec![0x1c];
     out.extend_from_slice(&ping[1..9]);
     out.extend(guid.to_be_bytes());
@@ -264,7 +265,7 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
             }
             Proto::MinecraftLegacy => legacy_kick(r),
             Proto::Http => {
-                let body = format!("<!doctype html><meta charset=utf-8><title>Serveur privé</title><p>Serveur privé. <a href=\"{0}\">Connecte-toi à DevHub</a> pour entrer.</p>", r.link);
+                let body = format!("<!doctype html><meta charset=utf-8><title>Serveur privé / Private server</title><p>Serveur privé. <a href=\"{0}\">Connecte-toi à DevHub</a> pour entrer.</p><p lang=en>Private server. <a href=\"{0}\">Sign in to DevHub</a> to join.</p>", r.link);
                 format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", r.link, body.len()).into_bytes()
             }
             Proto::PostgresSsl => {
@@ -305,7 +306,7 @@ async fn finish(mut s: TcpStream) {
 fn text(r: &Refusal) -> String {
     let mut out = format!("\r\n{}\r\n\r\n", r.sentence());
     if let Some(q) = Qr::new(&r.qr, 2) {
-        out.push_str("Ou scanne ce QR code avec ton téléphone :\r\n\r\n");
+        out.push_str("Ou scanne ce QR code avec ton téléphone / Or scan this QR code with your phone:\r\n\r\n");
         out.push_str(&q.terminal());
         out.push_str("\r\n");
     }
@@ -341,7 +342,7 @@ fn mysql_error(msg: &str) -> Vec<u8> {
 
 /// The server list ping of old clients (0xFE): a kick packet in UTF-16.
 fn legacy_kick(r: &Refusal) -> Vec<u8> {
-    let s = format!("§1\0127\0DevHub\0Serveur privé - {}\00\00", r.short());
+    let s = format!("§1\0127\0DevHub\0Serveur privé / Private server - {}\00\00", r.short());
     let units: Vec<u16> = s.encode_utf16().collect();
     let mut out = vec![0xff];
     out.extend((units.len() as u16).to_be_bytes());
@@ -357,6 +358,28 @@ mod tests {
 
     fn refusal() -> Refusal {
         Refusal { link: "https://dev.example.com/a/K7F3QZ2M".into(), qr: "HTTPS://DEV.EXAMPLE.COM/A/K7F3QZ2M".into(), mysql: false }
+    }
+
+    #[test]
+    fn every_refusal_speaks_french_and_english() {
+        // The language can't be known before refusing: neither Minecraft sends it that early.
+        let r = refusal();
+        let mut ping = vec![0x01];
+        ping.extend(0u64.to_be_bytes());
+        ping.extend([0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78]);
+        ping.extend(0u64.to_be_bytes());
+        let bedrock = String::from_utf8_lossy(&raknet_pong(&ping, &r, 19132).unwrap()).into_owned();
+        let legacy: Vec<u16> = legacy_kick(&r)[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        for out in [
+            minecraft_status(&r, 767),
+            minecraft_disconnect(&r),
+            bedrock,
+            String::from_utf16_lossy(&legacy),
+            text(&r),
+            r.sentence(),
+        ] {
+            assert!(out.contains("Serveur privé") && out.contains("Private server"), "{out}");
+        }
     }
 
     #[test]

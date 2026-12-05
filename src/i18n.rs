@@ -33,9 +33,36 @@ pub fn en() -> bool {
     EN.try_with(|v| *v).unwrap_or(false)
 }
 
-/// The "lang" cookie says English.
+/// English: the "lang" cookie says so, or, without one, the browser's first language
+/// isn't French (someone sent a link by a refused port has no cookie yet).
 pub fn wants_en(h: &HeaderMap) -> bool {
-    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).any(|c| c.trim() == "lang=en")
+    let chosen = h
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix("lang=").map(str::to_owned));
+    match chosen.as_deref() {
+        Some(l) => l == "en",
+        None => browser_en(h.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or("")),
+    }
+}
+
+/// Accept-Language: English unless the language the browser prefers is French (or none is given).
+fn browser_en(accept: &str) -> bool {
+    let best = accept
+        .split(',')
+        .filter_map(|part| {
+            let mut it = part.split(';');
+            let tag = it.next()?.trim().to_ascii_lowercase();
+            let q = it.find_map(|p| p.trim().strip_prefix("q=")).and_then(|q| q.parse::<f32>().ok()).unwrap_or(1.0);
+            (!tag.is_empty() && tag != "*" && q > 0.0).then_some((tag, q))
+        })
+        .fold(None::<(String, f32)>, |best, (tag, q)| match best {
+            Some((_, bq)) if bq >= q => best,
+            _ => Some((tag, q)),
+        });
+    best.is_some_and(|(tag, _)| tag != "fr" && !tag.starts_with("fr-"))
 }
 
 struct Entry {
@@ -355,6 +382,28 @@ mod tests {
 
     fn d() -> Dict {
         Dict::parse("Projets\tProjects\nNouveau projet\tNew project\nconnecté\tconnected\nTerminal & journaux\tTerminal & logs\nRedémarrer \tRestart \nl'adresse\tthe address\nCode incorrect\tWrong code\n> et \t and \n échecs\t failures\n")
+    }
+
+    #[test]
+    fn the_cookie_wins_then_the_browser() {
+        use axum::http::{header, HeaderMap, HeaderValue};
+        let h = |cookie: Option<&str>, accept: Option<&str>| {
+            let mut m = HeaderMap::new();
+            if let Some(c) = cookie {
+                m.insert(header::COOKIE, HeaderValue::from_str(c).unwrap());
+            }
+            if let Some(a) = accept {
+                m.insert(header::ACCEPT_LANGUAGE, HeaderValue::from_str(a).unwrap());
+            }
+            m
+        };
+        assert!(!super::wants_en(&h(None, None)));
+        assert!(!super::wants_en(&h(None, Some("fr-FR,fr;q=0.9,en;q=0.8"))));
+        assert!(super::wants_en(&h(None, Some("en-US,en;q=0.9"))));
+        assert!(super::wants_en(&h(None, Some("de-DE"))));
+        assert!(!super::wants_en(&h(None, Some("en;q=0.5, fr-CA"))));
+        assert!(!super::wants_en(&h(Some("theme=dark; lang=fr"), Some("en-US"))));
+        assert!(super::wants_en(&h(Some("lang=en"), Some("fr-FR"))));
     }
 
     #[test]
