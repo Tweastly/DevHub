@@ -4,7 +4,7 @@
 //! with the image (/etc/caddy), its certificates live in the caddy_data volume.
 
 use crate::AppState;
-use bollard::container::{ListContainersOptions, RemoveContainerOptions};
+use bollard::query_parameters::{ListContainersOptions, RemoveContainerOptions};
 use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -218,7 +218,7 @@ async fn remove_former_container(st: &AppState) {
         .docker
         .list_containers(Some(ListContainersOptions {
             all: true,
-            filters,
+            filters: Some(filters),
             ..Default::default()
         }))
         .await
@@ -248,7 +248,14 @@ async fn remove_former_container(st: &AppState) {
             "ancien conteneur Caddy retiré : Caddy tourne maintenant dans le conteneur de DevHub"
         );
         for image in ["devhub-caddy", "ghcr.io/tweastly/devhub:caddy"] {
-            let _ = st.docker.remove_image(image, None, None).await;
+            let _ = st
+                .docker
+                .remove_image(
+                    image,
+                    None::<bollard::query_parameters::RemoveImageOptions>,
+                    None,
+                )
+                .await;
         }
         let _ = st
             .docker

@@ -10,7 +10,7 @@
 //! installation made with docker compose moves into Docker volumes.
 
 use crate::deploy;
-use bollard::container::{InspectContainerOptions, LogsOptions};
+use bollard::query_parameters::{InspectContainerOptions, LogsOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::io::IsTerminal;
@@ -274,7 +274,7 @@ async fn me(d: &Docker) -> Option<(String, String)> {
 /// The installation code in DevHub's log, once it has started (None: it already has an owner).
 async fn code(d: &Docker) -> Option<String> {
     for _ in 0..30 {
-        let mut s = d.logs::<String>(
+        let mut s = d.logs(
             NAME,
             Some(LogsOptions {
                 stdout: true,
@@ -414,9 +414,18 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
     out.info(&format!("Téléchargement de DevHub ({image})"));
     match crate::docker::pull(&d, &image).await {
         Ok(()) => out.ok("Image à jour"),
-        Err(e) if d.inspect_image(&image).await.is_ok() => out.warn(&format!(
-            "image non actualisée ({e:#}) : celle du serveur est gardée"
-        )),
+        Err(e)
+            if d.inspect_image(
+                &image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .is_ok() =>
+        {
+            out.warn(&format!(
+                "image non actualisée ({e:#}) : celle du serveur est gardée"
+            ))
+        }
         Err(e) => anyhow::bail!("image {image} indisponible : {e:#}"),
     }
 

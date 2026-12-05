@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
-use bollard::container::LogsOptions;
+use bollard::query_parameters::LogsOptions;
 use futures_util::{stream, Stream, StreamExt};
 use serde_json::json;
 use std::convert::Infallible;
@@ -254,12 +254,12 @@ pub async fn container_logs(
 
 /// `container`: its name or id.
 fn follow(st: AppState, container: String) -> impl Stream<Item = Result<Event, Infallible>> {
-    let opts = LogsOptions::<String> {
+    let opts = LogsOptions {
         follow: true,
         stdout: true,
         stderr: true,
         timestamps: true,
-        since: db::now(),
+        since: i32::try_from(db::now()).unwrap_or(i32::MAX),
         ..Default::default()
     };
     st.docker

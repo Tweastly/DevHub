@@ -784,7 +784,7 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                 let item = db::CatalogImage { reference: image.clone(), label: label.clone(), ports, service: a["service"].as_bool().unwrap_or(true), volumes };
                 db::catalog_save(&st.db.lock().unwrap(), &item).map_err(|e| e.to_string())?;
                 audit(&image);
-                if st.docker.inspect_image(&docker::with_tag(&image)).await.is_err() {
+                if st.docker.inspect_image(&docker::with_tag(&image), None::<bollard::query_parameters::InspectImageOptions>).await.is_err() {
                     crate::web::images::start_pull(st, &image);
                 }
                 text(format!("« {label} » ({image}) enregistrée dans Mes images"), false)

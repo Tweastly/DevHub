@@ -425,11 +425,11 @@ fn code_for(ip: IpAddr, unit: &str) -> Option<String> {
     if codes.len() >= 10_000 {
         return None;
     }
-    use rand::Rng;
+    use rand::RngExt;
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let code: String = (0..6)
-        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
         .collect();
     codes.insert(
         code.clone(),

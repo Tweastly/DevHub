@@ -8,11 +8,11 @@
 //! the other services stay, and its page warns that `docker compose up` would make it again.
 
 use crate::{db, docker, ops, AppState};
-use bollard::container::{
-    Config, CreateContainerOptions, RemoveContainerOptions, StopContainerOptions,
-    WaitContainerOptions,
+use bollard::models::ContainerCreateBody;
+use bollard::models::{ContainerInspectResponse, HostConfig, ImageInspect};
+use bollard::query_parameters::{
+    CreateContainerOptions, RemoveContainerOptions, StopContainerOptions, WaitContainerOptions,
 };
-use bollard::models::{ContainerInspectResponse, HostConfig, ImageInspect, MountPointTypeEnum};
 use futures_util::StreamExt;
 use std::collections::{BTreeMap, HashMap};
 
@@ -85,13 +85,9 @@ impl Seen {
         let mut other_mounts = Vec::new();
         for m in i.mounts.clone().unwrap_or_default() {
             let dest = m.destination.clone().unwrap_or_default();
-            match m.typ {
-                Some(MountPointTypeEnum::BIND) => {
-                    mounts.push((true, m.source.clone().unwrap_or_default(), dest))
-                }
-                Some(MountPointTypeEnum::VOLUME) => {
-                    mounts.push((false, m.name.clone().unwrap_or_default(), dest))
-                }
+            match m.typ.as_deref() {
+                Some("bind") => mounts.push((true, m.source.clone().unwrap_or_default(), dest)),
+                Some("volume") => mounts.push((false, m.name.clone().unwrap_or_default(), dest)),
                 _ => other_mounts.push(dest),
             }
         }
@@ -461,7 +457,11 @@ pub async fn seen(st: &AppState, o: &docker::Other) -> R<Seen> {
         .await
         .map_err(|e| format!("{e}"))?;
     let image = match info.image.as_deref() {
-        Some(id) => st.docker.inspect_image(id).await.ok(),
+        Some(id) => st
+            .docker
+            .inspect_image(id, None::<bollard::query_parameters::InspectImageOptions>)
+            .await
+            .ok(),
         None => None,
     };
     Ok(Seen::from_inspect(&info, image.as_ref()))
@@ -728,15 +728,22 @@ async fn run(st: &AppState, j: &Job) -> anyhow::Result<()> {
     let helper = helper_image(st).await?;
     let was_running = j.old.state == "running";
     ops::set_step(st, name, format!("Arrêt de {}", j.old.name));
-    d.stop_container(&j.old.id, Some(StopContainerOptions { t: 30 }))
-        .await
-        .or_else(|e| match e {
-            // Already stopped.
-            bollard::errors::Error::DockerResponseServerError {
-                status_code: 304, ..
-            } => Ok(()),
-            e => Err(e),
-        })?;
+    d.stop_container(
+        &j.old.id,
+        Some(StopContainerOptions {
+            t: Some(30),
+            signal: None,
+        }),
+    )
+    .await
+    .map(|_| ())
+    .or_else(|e| match e {
+        // Already stopped.
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 304, ..
+        } => Ok(()),
+        e => Err(e),
+    })?;
     let res = async {
         for c in &j.copies {
             ops::set_step(st, name, format!("Copie des données de {}", c.from));
@@ -765,7 +772,7 @@ async fn run(st: &AppState, j: &Job) -> anyhow::Result<()> {
             )
             .await;
         if was_running {
-            let _ = d.start_container::<String>(&j.old.id, None).await;
+            let _ = d.start_container(&j.old.id, None).await;
         }
         return Err(e.context(format!("{} remis comme avant", j.old.name)));
     }
@@ -796,7 +803,12 @@ async fn helper_image(st: &AppState) -> anyhow::Result<String> {
         }
     }
     let img = crate::imagebuild::BUILDER_IMAGE;
-    if st.docker.inspect_image(img).await.is_err() {
+    if st
+        .docker
+        .inspect_image(img, None::<bollard::query_parameters::InspectImageOptions>)
+        .await
+        .is_err()
+    {
         docker::pull(&st.docker, img).await?;
     }
     Ok(img.to_string())
@@ -821,7 +833,7 @@ async fn helper_run(
             }),
         )
         .await;
-    let cfg = Config {
+    let cfg = ContainerCreateBody {
         image: Some(image.to_string()),
         entrypoint: Some(vec!["sh".into(), "-c".into()]),
         cmd: Some(vec![script.to_string()]),
@@ -838,15 +850,15 @@ async fn helper_run(
     };
     d.create_container(
         Some(CreateContainerOptions {
-            name: name.as_str(),
-            platform: None,
+            name: Some(name.to_string()),
+            ..Default::default()
         }),
         cfg,
     )
     .await?;
-    d.start_container::<String>(&name, None).await?;
+    d.start_container(&name, None).await?;
     let code = match d
-        .wait_container(&name, None::<WaitContainerOptions<String>>)
+        .wait_container(&name, None::<WaitContainerOptions>)
         .next()
         .await
     {

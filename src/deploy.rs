@@ -9,16 +9,17 @@
 //! create the new one, start it, and put the old one back if the new one doesn't start or
 //! its panel doesn't answer (`devhub health`, run inside it, see `healthy`).
 
-use bollard::container::{
-    Config, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, LogsOptions,
+use bollard::exec::{CreateExecOptions, StartExecResults};
+use bollard::models::ContainerCreateBody;
+use bollard::models::VolumeCreateRequest;
+use bollard::models::{
+    ContainerInspectResponse, HostConfig, Mount, MountPoint, MountType, RestartPolicy,
+    RestartPolicyNameEnum,
+};
+use bollard::query_parameters::{
+    CreateContainerOptions, InspectContainerOptions, ListContainersOptions, LogsOptions,
     RemoveContainerOptions, RenameContainerOptions, StopContainerOptions, WaitContainerOptions,
 };
-use bollard::exec::{CreateExecOptions, StartExecResults};
-use bollard::models::{
-    ContainerInspectResponse, HostConfig, Mount, MountPoint, MountPointTypeEnum, MountTypeEnum,
-    RestartPolicy, RestartPolicyNameEnum,
-};
-use bollard::volume::CreateVolumeOptions;
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -128,7 +129,7 @@ fn own_settings(c: &ContainerInspectResponse, image_env: &[String]) -> Vec<(Stri
 
 fn volume(name: &str, target: &str) -> Mount {
     Mount {
-        typ: Some(MountTypeEnum::VOLUME),
+        typ: Some(MountType::VOLUME),
         source: Some(name.into()),
         target: Some(target.into()),
         ..Default::default()
@@ -137,8 +138,8 @@ fn volume(name: &str, target: &str) -> Mount {
 
 /// DevHub's container: the server's network (Caddy listens there), the Docker socket, its
 /// two volumes, restarted with the server.
-fn container(image: &str, env: Vec<String>, socket: &str) -> Config<String> {
-    Config {
+fn container(image: &str, env: Vec<String>, socket: &str) -> ContainerCreateBody {
+    ContainerCreateBody {
         image: Some(image.to_string()),
         env: Some(env),
         labels: Some(HashMap::from([(
@@ -174,7 +175,13 @@ impl Log {
 pub async fn run(a: Args) -> anyhow::Result<()> {
     let d = Docker::connect_with_local_defaults()?;
     let log = Log(Instant::now());
-    if d.inspect_image(&a.image).await.is_err() {
+    if d.inspect_image(
+        &a.image,
+        None::<bollard::query_parameters::InspectImageOptions>,
+    )
+    .await
+    .is_err()
+    {
         println!("téléchargement de {}", a.image);
         crate::docker::pull(&d, &a.image).await?;
     }
@@ -192,8 +199,8 @@ async fn ensure_volume(d: &Docker, name: &str) -> anyhow::Result<bool> {
     if d.inspect_volume(name).await.is_ok() {
         return Ok(false);
     }
-    d.create_volume(CreateVolumeOptions {
-        name: name.to_string(),
+    d.create_volume(VolumeCreateRequest {
+        name: Some(name.to_string()),
         ..Default::default()
     })
     .await?;
@@ -212,13 +219,13 @@ async fn create(d: &Docker, a: &Args, log: &Log) -> anyhow::Result<()> {
     ensure_volume(d, CADDY_VOLUME).await?;
     d.create_container(
         Some(CreateContainerOptions {
-            name: a.container.as_str(),
-            platform: None,
+            name: Some(a.container.to_string()),
+            ..Default::default()
         }),
         container(&a.image, env, SOCKET),
     )
     .await?;
-    d.start_container::<String>(&a.container, None).await?;
+    d.start_container(&a.container, None).await?;
     anyhow::ensure!(
         stays_up(d, &a.container).await,
         "DevHub ne démarre pas : docker logs {}",
@@ -399,7 +406,7 @@ async fn healthy(d: &Docker, name: &str) -> anyhow::Result<()> {
 
 /// The last lines of a container's log, to keep what the failed version said.
 async fn tail(d: &Docker, name: &str, n: usize) -> Vec<String> {
-    let mut s = d.logs::<String>(
+    let mut s = d.logs(
         name,
         Some(LogsOptions {
             stdout: true,
@@ -427,11 +434,9 @@ fn mount_at<'a>(c: &'a ContainerInspectResponse, dest: &str) -> Option<&'a Mount
 
 /// Where data must be copied from: a folder of the server, or a volume of another name.
 fn source_of(m: &MountPoint, volume_name: &str) -> Option<String> {
-    match m.typ {
-        Some(MountPointTypeEnum::BIND) => m.source.clone(),
-        Some(MountPointTypeEnum::VOLUME) if m.name.as_deref() != Some(volume_name) => {
-            m.name.clone()
-        }
+    match m.typ.as_deref() {
+        Some("bind") => m.source.clone(),
+        Some("volume") if m.name.as_deref() != Some(volume_name) => m.name.clone(),
         _ => None,
     }
 }
@@ -449,7 +454,7 @@ async fn copy(d: &Docker, image: &str, from: &str, to: &str) -> anyhow::Result<(
             }),
         )
         .await;
-    let cfg = Config {
+    let cfg = ContainerCreateBody {
         image: Some(image.to_string()),
         entrypoint: Some(vec!["sh".into(), "-c".into()]),
         cmd: Some(vec!["cp -a /from/. /to/".into()]),
@@ -461,15 +466,15 @@ async fn copy(d: &Docker, image: &str, from: &str, to: &str) -> anyhow::Result<(
     };
     d.create_container(
         Some(CreateContainerOptions {
-            name,
-            platform: None,
+            name: Some(name.to_string()),
+            ..Default::default()
         }),
         cfg,
     )
     .await?;
-    d.start_container::<String>(name, None).await?;
+    d.start_container(name, None).await?;
     let code = match d
-        .wait_container(name, None::<WaitContainerOptions<String>>)
+        .wait_container(name, None::<WaitContainerOptions>)
         .next()
         .await
     {
@@ -505,7 +510,7 @@ async fn former_caddy_volume(d: &Docker, project: &str) -> Option<String> {
     let c = d
         .list_containers(Some(ListContainersOptions {
             all: true,
-            filters,
+            filters: Some(filters),
             ..Default::default()
         }))
         .await
@@ -528,7 +533,10 @@ async fn replace(
     log.step("redémarrage");
     let old_image = old.image.clone().unwrap_or_default();
     let image_env = d
-        .inspect_image(&old_image)
+        .inspect_image(
+            &old_image,
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
         .await
         .ok()
         .and_then(|i| i.config)
@@ -560,7 +568,13 @@ async fn replace(
 
     println!("arrêt de l'ancien conteneur");
     let _ = d
-        .stop_container(&a.container, Some(StopContainerOptions { t: 20 }))
+        .stop_container(
+            &a.container,
+            Some(StopContainerOptions {
+                t: Some(20),
+                signal: None,
+            }),
+        )
         .await;
     // A volume that already exists keeps its data: the copy only fills a new one.
     for (from, to) in [(&data_from, DATA_VOLUME), (&caddy_from, CADDY_VOLUME)] {
@@ -568,8 +582,10 @@ async fn replace(
         if let (Some(src), true) = (from, fresh) {
             println!("copie de {src} vers le volume {to}");
             if let Err(e) = copy(d, &a.image, src, to).await {
-                let _ = d.remove_volume(to, None).await;
-                let _ = d.start_container::<String>(&a.container, None).await;
+                let _ = d
+                    .remove_volume(to, None::<bollard::query_parameters::RemoveVolumeOptions>)
+                    .await;
+                let _ = d.start_container(&a.container, None).await;
                 return Err(e);
             }
         }
@@ -588,20 +604,20 @@ async fn replace(
     d.rename_container(
         &a.container,
         RenameContainerOptions {
-            name: backup.as_str(),
+            name: backup.to_string(),
         },
     )
     .await?;
     let started = async {
         d.create_container(
             Some(CreateContainerOptions {
-                name: a.container.as_str(),
-                platform: None,
+                name: Some(a.container.to_string()),
+                ..Default::default()
             }),
             container(&a.image, env, &socket),
         )
         .await?;
-        d.start_container::<String>(&a.container, None).await?;
+        d.start_container(&a.container, None).await?;
         anyhow::ensure!(
             stays_up(d, &a.container).await,
             "la nouvelle version ne démarre pas"
@@ -633,11 +649,11 @@ async fn replace(
             .rename_container(
                 &backup,
                 RenameContainerOptions {
-                    name: a.container.as_str(),
+                    name: a.container.to_string(),
                 },
             )
             .await;
-        let _ = d.start_container::<String>(&a.container, None).await;
+        let _ = d.start_container(&a.container, None).await;
         return Err(e);
     }
     let _ = d
@@ -656,7 +672,13 @@ async fn replace(
         .and_then(|c| c.image.clone())
         .filter(|r| *r != a.image)
     {
-        let _ = d.remove_image(&r, None, None).await;
+        let _ = d
+            .remove_image(
+                &r,
+                None::<bollard::query_parameters::RemoveImageOptions>,
+                None,
+            )
+            .await;
     }
     if let Some(p) = &project {
         let filters = HashMap::from([(
@@ -666,7 +688,7 @@ async fn replace(
         for c in d
             .list_containers(Some(ListContainersOptions {
                 all: true,
-                filters,
+                filters: Some(filters),
                 ..Default::default()
             }))
             .await

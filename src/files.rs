@@ -540,7 +540,8 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn browse_without_a_shell() {
-        use bollard::container::{Config, CreateContainerOptions, RemoveContainerOptions};
+        use bollard::models::ContainerCreateBody;
+        use bollard::query_parameters::{CreateContainerOptions, RemoveContainerOptions};
         let st = crate::compose::tests::state(":memory:");
         let d = &st.docker;
         let name = format!("filestest-{}", std::process::id());
@@ -556,29 +557,29 @@ mod tests {
             )
             .await;
         let mut pull = d.create_image(
-            Some(bollard::image::CreateImageOptions {
-                from_image: image,
+            Some(bollard::query_parameters::CreateImageOptions {
+                from_image: Some(image.to_string()),
                 ..Default::default()
             }),
             None,
             None,
         );
         while futures_util::StreamExt::next(&mut pull).await.is_some() {}
-        let cfg = Config {
-            image: Some(image),
-            cmd: Some(vec!["-c", "import time; time.sleep(600)"]),
+        let cfg = ContainerCreateBody {
+            image: Some(image.to_string()),
+            cmd: Some(vec!["-c".into(), "import time; time.sleep(600)".into()]),
             ..Default::default()
         };
         d.create_container(
             Some(CreateContainerOptions {
-                name: c.as_str(),
-                platform: None,
+                name: Some(c.to_string()),
+                ..Default::default()
             }),
             cfg,
         )
         .await
         .unwrap();
-        d.start_container::<String>(&c, None).await.unwrap();
+        d.start_container(&c, None).await.unwrap();
 
         docker::write_file(d, &name, "src/main.py", b"print(1)\n")
             .await

@@ -3,16 +3,17 @@
 
 use crate::db::Project;
 use anyhow::Context;
-use bollard::container::{
-    Config, CreateContainerOptions, DownloadFromContainerOptions, InspectContainerOptions,
-    LogsOptions, RemoveContainerOptions, StatsOptions, UploadToContainerOptions,
-};
 use bollard::exec::{CreateExecOptions, StartExecResults};
-use bollard::image::CreateImageOptions;
+use bollard::models::ContainerCreateBody;
 use bollard::models::{
-    HostConfig, Mount, MountTypeEnum, PortBinding, RestartPolicy, RestartPolicyNameEnum,
+    HostConfig, Mount, MountType, PortBinding, RestartPolicy, RestartPolicyNameEnum,
 };
-use bollard::network::{ConnectNetworkOptions, CreateNetworkOptions, DisconnectNetworkOptions};
+use bollard::models::{NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest};
+use bollard::query_parameters::CreateImageOptions;
+use bollard::query_parameters::{
+    CreateContainerOptions, DownloadFromContainerOptions, InspectContainerOptions, LogsOptions,
+    RemoveContainerOptions, StatsOptions, UploadToContainerOptions,
+};
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -253,14 +254,14 @@ pub fn with_tag(image: &str) -> String {
 /// Untags the extra versions an untagged pull brought for the game templates (fixed since),
 /// keeping `latest` and anything a container uses. Run once at startup.
 pub async fn prune_template_tags(d: &Docker) {
-    use bollard::image::{ListImagesOptions, RemoveImageOptions};
+    use bollard::query_parameters::{ListImagesOptions, RemoveImageOptions};
     let repos: Vec<String> = TEMPLATES
         .iter()
         .filter(|t| !t.1.rsplit('/').next().unwrap_or("").contains(':'))
         .map(|t| t.1.to_string())
         .collect();
     let used: Vec<String> = d
-        .list_containers(Some(bollard::container::ListContainersOptions::<String> {
+        .list_containers(Some(bollard::query_parameters::ListContainersOptions {
             all: true,
             ..Default::default()
         }))
@@ -273,7 +274,7 @@ pub async fn prune_template_tags(d: &Docker) {
         let filters = HashMap::from([("reference".to_string(), vec![repo.clone()])]);
         let Ok(images) = d
             .list_images(Some(ListImagesOptions {
-                filters,
+                filters: Some(filters),
                 ..Default::default()
             }))
             .await
@@ -289,6 +290,7 @@ pub async fn prune_template_tags(d: &Docker) {
                 Some(RemoveImageOptions {
                     force: false,
                     noprune: false,
+                    ..Default::default()
                 }),
                 None,
             )
@@ -360,7 +362,7 @@ pub async fn pull_with(
     // Private ghcr.io images: the GitHub account connected in "Mon profil".
     let mut s = docker.create_image(
         Some(CreateImageOptions {
-            from_image: image,
+            from_image: Some(image.to_string()),
             ..Default::default()
         }),
         None,
@@ -461,15 +463,24 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     if let (Some(me), false) = (&lim.self_container, lim.host_network) {
         join_network(docker, &net, me).await;
     }
-    if docker.inspect_image(&p.image).await.is_err() {
+    if docker
+        .inspect_image(
+            &p.image,
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+        .is_err()
+    {
         pull(docker, &p.image).await?;
     }
 
-    let mut exposed = HashMap::new();
+    let mut exposed = Vec::new();
     let mut bindings = HashMap::new();
     for m in &p.ports {
         let key = format!("{}/{}", m.container, m.proto());
-        exposed.insert(key.clone(), HashMap::new());
+        if !exposed.contains(&key) {
+            exposed.push(key.clone());
+        }
         // Public TCP/UDP ports (players) listen on every interface; HTTP ones stay behind the proxy.
         if !m.is_public() && !lim.publish_web {
             continue;
@@ -505,13 +516,13 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     let mut mounts = vec![Mount {
         target: Some("/workspace".into()),
         source: Some(p.main_volume()),
-        typ: Some(MountTypeEnum::VOLUME),
+        typ: Some(MountType::VOLUME),
         ..Default::default()
     }];
     let vol = |target: &str, source: String| Mount {
         target: Some(target.into()),
         source: Some(source),
-        typ: Some(MountTypeEnum::VOLUME),
+        typ: Some(MountType::VOLUME),
         ..Default::default()
     };
     if p.is_game() {
@@ -531,7 +542,7 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         mounts.push(Mount {
             target: Some(SOCKET.into()),
             source: Some(sock),
-            typ: Some(MountTypeEnum::BIND),
+            typ: Some(MountType::BIND),
             ..Default::default()
         });
         if is_devhub_image(&p.image) {
@@ -554,11 +565,11 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         aliases: Some(aliases),
         ..Default::default()
     };
-    let networking = bollard::container::NetworkingConfig {
-        endpoints_config: HashMap::from([(net.clone(), endpoint)]),
+    let networking = bollard::models::NetworkingConfig {
+        endpoints_config: Some(HashMap::from([(net.clone(), endpoint)])),
     };
 
-    let cfg = Config {
+    let cfg = ContainerCreateBody {
         image: Some(p.image.clone()),
         hostname: Some(p.name.clone()),
         // Services keep the image's own command. Others run /workspace/start.sh in the
@@ -624,8 +635,8 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
     docker
         .create_container(
             Some(CreateContainerOptions {
-                name: name.clone(),
-                platform: None,
+                name: Some(name.clone().to_string()),
+                ..Default::default()
             }),
             cfg,
         )
@@ -651,22 +662,22 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
             tracing::warn!("{} : réseau {} non rejoint ({e:#})", p.name, x.network);
         }
     }
-    docker.start_container::<String>(&name, None).await?;
+    docker.start_container(&name, None).await?;
     Ok(())
 }
 
 pub(crate) async fn ensure_network(docker: &Docker, net: &str) -> anyhow::Result<()> {
-    if docker.inspect_network::<String>(net, None).await.is_err() {
+    if docker.inspect_network(net, None).await.is_err() {
         let created = docker
-            .create_network(CreateNetworkOptions {
+            .create_network(NetworkCreateRequest {
                 name: net.to_string(),
-                driver: "bridge".into(),
+                driver: Some("bridge".into()),
                 ..Default::default()
             })
             .await;
         // Two builds of the same project can race here (e.g. a rebuild during the initial build).
         if let Err(e) = created {
-            if docker.inspect_network::<String>(net, None).await.is_err() {
+            if docker.inspect_network(net, None).await.is_err() {
                 return Err(e.into());
             }
         }
@@ -683,7 +694,7 @@ pub async fn link(docker: &Docker, project: &str, target: &str) -> anyhow::Resul
     match docker
         .connect_network(
             &net,
-            ConnectNetworkOptions {
+            NetworkConnectRequest {
                 container: container_name(project),
                 ..Default::default()
             },
@@ -713,9 +724,9 @@ pub async fn join_stack(docker: &Docker, p: &Project, stack: &str) -> anyhow::Re
         aliases: Some(aliases),
         ..Default::default()
     };
-    let opts = ConnectNetworkOptions {
+    let opts = NetworkConnectRequest {
         container: container_name(&p.name),
-        endpoint_config: endpoint,
+        endpoint_config: Some(endpoint),
     };
     match docker.connect_network(&net, opts).await {
         Err(bollard::errors::Error::DockerResponseServerError {
@@ -738,9 +749,9 @@ pub async fn join_named(
         aliases: Some(aliases.to_vec()),
         ..Default::default()
     };
-    let opts = ConnectNetworkOptions {
+    let opts = NetworkConnectRequest {
         container: container.to_string(),
-        endpoint_config: endpoint,
+        endpoint_config: Some(endpoint),
     };
     match docker.connect_network(net, opts).await {
         Err(bollard::errors::Error::DockerResponseServerError {
@@ -756,9 +767,9 @@ pub async fn leave_named(docker: &Docker, container: &str, net: &str) {
     let _ = docker
         .disconnect_network(
             net,
-            DisconnectNetworkOptions {
+            NetworkDisconnectRequest {
                 container: container.to_string(),
-                force: true,
+                force: Some(true),
             },
         )
         .await;
@@ -796,15 +807,15 @@ pub fn lan_aliases(p: &Project) -> Vec<String> {
 /// Removes a project's network, once the project is gone (its containers leave it first).
 pub async fn remove_stack_network(d: &Docker, stack: &str) {
     let net = stack_network(stack);
-    if let Ok(n) = d.inspect_network::<String>(&net, None).await {
+    if let Ok(n) = d.inspect_network(&net, None).await {
         for (_, c) in n.containers.unwrap_or_default() {
             if let Some(name) = c.name {
                 let _ = d
                     .disconnect_network(
                         &net,
-                        DisconnectNetworkOptions {
+                        NetworkDisconnectRequest {
                             container: name,
-                            force: true,
+                            force: Some(true),
                         },
                     )
                     .await;
@@ -816,9 +827,9 @@ pub async fn remove_stack_network(d: &Docker, stack: &str) {
 
 /// Takes `project`'s container off `target`'s network.
 pub async fn unlink(docker: &Docker, project: &str, target: &str) {
-    let opts = DisconnectNetworkOptions {
+    let opts = NetworkDisconnectRequest {
         container: container_name(project),
-        force: true,
+        force: Some(true),
     };
     let _ = docker.disconnect_network(&network_name(target), opts).await;
 }
@@ -874,7 +885,7 @@ async fn set_limits(
     memory: i64,
     nano_cpus: i64,
 ) -> Result<(), bollard::errors::Error> {
-    let opts = bollard::container::UpdateContainerOptions::<String> {
+    let opts = bollard::models::ContainerUpdateBody {
         memory: Some(memory),
         memory_swap: Some(memory * 2),
         nano_cpus: Some(nano_cpus),
@@ -896,7 +907,7 @@ pub async fn join_network(docker: &Docker, net: &str, me: &str) {
     let _ = docker
         .connect_network(
             net,
-            ConnectNetworkOptions {
+            NetworkConnectRequest {
                 container: me.to_string(),
                 ..Default::default()
             },
@@ -912,11 +923,12 @@ pub async fn join_all(docker: &Docker, projects: &[Project], me: &str) {
 }
 
 pub async fn start(d: &Docker, p: &str) -> anyhow::Result<()> {
-    Ok(d.start_container::<String>(&container_name(p), None)
-        .await?)
+    d.start_container(&container_name(p), None).await?;
+    Ok(())
 }
 pub async fn stop(d: &Docker, p: &str) -> anyhow::Result<()> {
-    Ok(d.stop_container(&container_name(p), None).await?)
+    d.stop_container(&container_name(p), None).await?;
+    Ok(())
 }
 pub async fn restart(d: &Docker, p: &str) -> anyhow::Result<()> {
     Ok(d.restart_container(&container_name(p), None).await?)
@@ -944,15 +956,15 @@ pub async fn destroy(d: &Docker, p: &str, volume: Option<&str>) -> anyhow::Resul
     }
     // Projects linked to it (and DevHub) are on its network: they leave it, so it can go.
     let net = network_name(p);
-    if let Ok(n) = d.inspect_network::<String>(&net, None).await {
+    if let Ok(n) = d.inspect_network(&net, None).await {
         for (_, c) in n.containers.unwrap_or_default() {
             if let Some(name) = c.name {
                 let _ = d
                     .disconnect_network(
                         &net,
-                        DisconnectNetworkOptions {
+                        NetworkDisconnectRequest {
                             container: name,
-                            force: true,
+                            force: Some(true),
                         },
                     )
                     .await;
@@ -961,7 +973,9 @@ pub async fn destroy(d: &Docker, p: &str, volume: Option<&str>) -> anyhow::Resul
     }
     let _ = d.remove_network(&net).await;
     if let Some(v) = volume {
-        let _ = d.remove_volume(v, None).await;
+        let _ = d
+            .remove_volume(v, None::<bollard::query_parameters::RemoveVolumeOptions>)
+            .await;
     }
     Ok(())
 }
@@ -1090,9 +1104,9 @@ pub async fn bedrock_ping(
 /// must have been created with stdin open.
 pub async fn console_write(d: &Docker, p: &str, line: &str) -> anyhow::Result<()> {
     use tokio::io::AsyncWriteExt;
-    let opts = bollard::container::AttachContainerOptions::<String> {
-        stdin: Some(true),
-        stream: Some(true),
+    let opts = bollard::query_parameters::AttachContainerOptions {
+        stdin: true,
+        stream: true,
         ..Default::default()
     };
     let mut r = d.attach_container(&container_name(p), Some(opts)).await?;
@@ -1103,12 +1117,12 @@ pub async fn console_write(d: &Docker, p: &str, line: &str) -> anyhow::Result<()
 
 /// Log lines written since `since` (unix seconds), without timestamps.
 pub async fn logs_since(d: &Docker, p: &str, since: i64) -> String {
-    let mut s = d.logs::<String>(
+    let mut s = d.logs(
         &container_name(p),
         Some(LogsOptions {
             stdout: true,
             stderr: true,
-            since,
+            since: i32::try_from(since).unwrap_or(i32::MAX),
             ..Default::default()
         }),
     );
@@ -1170,16 +1184,26 @@ pub async fn container_status(d: &Docker, name: &str) -> Status {
             }),
         );
         if let Some(Ok(x)) = s.next().await {
-            let cpu = x.cpu_stats.cpu_usage.total_usage as f64
-                - x.precpu_stats.cpu_usage.total_usage as f64;
-            let sys = x.cpu_stats.system_cpu_usage.unwrap_or(0) as f64
-                - x.precpu_stats.system_cpu_usage.unwrap_or(0) as f64;
-            let n = x.cpu_stats.online_cpus.unwrap_or(1) as f64;
+            let (now, before) = (
+                x.cpu_stats.unwrap_or_default(),
+                x.precpu_stats.unwrap_or_default(),
+            );
+            let total = |c: &bollard::models::ContainerCpuStats| {
+                c.cpu_usage
+                    .as_ref()
+                    .and_then(|u| u.total_usage)
+                    .unwrap_or(0) as f64
+            };
+            let cpu = total(&now) - total(&before);
+            let sys = now.system_cpu_usage.unwrap_or(0) as f64
+                - before.system_cpu_usage.unwrap_or(0) as f64;
+            let n = now.online_cpus.unwrap_or(1) as f64;
             if sys > 0.0 {
                 st.cpu_pct = cpu / sys * n * 100.0;
             }
-            st.mem_used = x.memory_stats.usage.unwrap_or(0);
-            st.mem_limit = x.memory_stats.limit.unwrap_or(0);
+            let mem = x.memory_stats.unwrap_or_default();
+            st.mem_used = mem.usage.unwrap_or(0);
+            st.mem_limit = mem.limit.unwrap_or(0);
         }
     }
     st
@@ -1191,7 +1215,7 @@ pub async fn logs(d: &Docker, p: &str, tail: usize) -> String {
 
 /// Same, for any container by name or id.
 pub async fn container_logs(d: &Docker, name: &str, tail: usize) -> String {
-    let mut s = d.logs::<String>(
+    let mut s = d.logs(
         name,
         Some(LogsOptions {
             stdout: true,
@@ -1448,7 +1472,13 @@ pub async fn image_volumes(d: &Docker, image: &str) -> Vec<String> {
             return v.clone();
         }
     }
-    let Ok(info) = d.inspect_image(&with_tag(image)).await else {
+    let Ok(info) = d
+        .inspect_image(
+            &with_tag(image),
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+    else {
         // Not there (yet): asked again next time.
         return Vec::new();
     };
@@ -1456,7 +1486,7 @@ pub async fn image_volumes(d: &Docker, image: &str) -> Vec<String> {
         .config
         .and_then(|c| c.volumes)
         .map(|m| {
-            m.into_keys()
+            m.into_iter()
                 .map(|p| p.trim_end_matches('/').to_string())
                 .filter(|p| !p.is_empty())
                 .collect()
@@ -1521,13 +1551,13 @@ pub async fn restore_dir(
             }
         }
     });
-    d.upload_to_container_streaming(
+    d.upload_to_container(
         &container_name(p),
         Some(UploadToContainerOptions {
             path: parent.to_string(),
             ..Default::default()
         }),
-        chunks,
+        bollard::body_stream(chunks),
     )
     .await?;
     Ok(())
@@ -1699,7 +1729,7 @@ async fn list_now(d: &Docker) -> Option<std::sync::Arc<Vec<bollard::models::Cont
     let generation = LISTING_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let at = std::time::Instant::now();
     let list = std::sync::Arc::new(
-        d.list_containers(Some(bollard::container::ListContainersOptions::<String> {
+        d.list_containers(Some(bollard::query_parameters::ListContainersOptions {
             all: true,
             ..Default::default()
         }))
@@ -1774,7 +1804,10 @@ async fn others_from(d: &Docker, projects: &[String], me: Option<&str>, fresh: b
                 id: c.id.unwrap_or_default(),
                 name,
                 image,
-                state: c.state.unwrap_or_else(|| "unknown".into()),
+                state: c
+                    .state
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "unknown".into()),
                 created: c.created.unwrap_or(0),
                 ports,
                 kind,
@@ -1798,4 +1831,115 @@ pub async fn other(d: &Docker, projects: &[String], me: Option<&str>, name: &str
 /// Key of another container in the live stats ("@name": project names can't hold "@").
 pub fn other_key(name: &str) -> String {
     format!("@{name}")
+}
+
+/// What `docker system df -v` counts: the size of all images, and each volume with its size
+/// (-1 when Docker doesn't know it).
+#[derive(Debug, Default, PartialEq)]
+pub struct DiskUsage {
+    pub images_bytes: i64,
+    pub volumes: Vec<(String, i64)>,
+}
+
+/// `/system/df`, asked directly on Docker's socket: its answer changed with API 1.52 (Docker 29),
+/// and DevHub must read both (`disk_usage_of`).
+pub async fn disk_usage() -> anyhow::Result<DiskUsage> {
+    use hyper_util::rt::TokioIo;
+    let socket = std::env::var("DOCKER_HOST")
+        .ok()
+        .and_then(|h| h.strip_prefix("unix://").map(str::to_string))
+        .unwrap_or_else(|| "/var/run/docker.sock".into());
+    let stream = tokio::net::UnixStream::connect(&socket).await?;
+    let (mut sender, conn) =
+        hyper::client::conn::http1::handshake::<_, axum::body::Body>(TokioIo::new(stream)).await?;
+    tokio::spawn(conn);
+    let req = axum::http::Request::get("/system/df?verbose=1")
+        .header(axum::http::header::HOST, "docker")
+        .body(axum::body::Body::empty())?;
+    let resp = sender.send_request(req).await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("Docker : {}", resp.status());
+    }
+    let body = axum::body::to_bytes(axum::body::Body::new(resp.into_body()), 64 << 20).await?;
+    Ok(disk_usage_of(&serde_json::from_slice(&body)?))
+}
+
+/// Before API 1.52: `Images` and `Volumes` lists. Since: `ImageUsage` and `VolumeUsage`,
+/// with their `Items` (asked with `verbose`).
+fn disk_usage_of(v: &serde_json::Value) -> DiskUsage {
+    let items = |new: &str, old: &str| -> Vec<serde_json::Value> {
+        v[new]["Items"]
+            .as_array()
+            .or_else(|| v[old].as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let images_bytes = v["ImageUsage"]["TotalSize"].as_i64().unwrap_or_else(|| {
+        items("ImageUsage", "Images")
+            .iter()
+            .filter_map(|i| i["Size"].as_i64())
+            .sum()
+    });
+    let volumes = items("VolumeUsage", "Volumes")
+        .iter()
+        .filter_map(|i| {
+            let name = i["Name"].as_str()?.to_string();
+            Some((name, i["UsageData"]["Size"].as_i64().unwrap_or(-1)))
+        })
+        .collect();
+    DiskUsage {
+        images_bytes,
+        volumes,
+    }
+}
+
+#[cfg(test)]
+mod disk_usage_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_answer_before_api_1_52() {
+        let v = serde_json::json!({
+            "Images": [{"Size": 100}, {"Size": 50}],
+            "Volumes": [
+                {"Name": "devhub-vol-a", "UsageData": {"Size": 7, "RefCount": 1}},
+                {"Name": "devhub-vol-b", "UsageData": {"Size": -1, "RefCount": 0}},
+                {"Name": "devhub-vol-c"}
+            ]
+        });
+        assert_eq!(
+            disk_usage_of(&v),
+            DiskUsage {
+                images_bytes: 150,
+                volumes: vec![
+                    ("devhub-vol-a".into(), 7),
+                    ("devhub-vol-b".into(), -1),
+                    ("devhub-vol-c".into(), -1)
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn reads_the_answer_since_api_1_52() {
+        let v = serde_json::json!({
+            "ImageUsage": {"TotalSize": 900, "Items": [{"Size": 100}]},
+            "VolumeUsage": {
+                "TotalSize": 7,
+                "Items": [{"Name": "devhub-vol-a", "UsageData": {"Size": 7, "RefCount": 1}}]
+            }
+        });
+        assert_eq!(
+            disk_usage_of(&v),
+            DiskUsage {
+                images_bytes: 900,
+                volumes: vec![("devhub-vol-a".into(), 7)],
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_answer_counts_nothing() {
+        assert_eq!(disk_usage_of(&serde_json::json!({})), DiskUsage::default());
+    }
 }

@@ -10,10 +10,11 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
-use bollard::container::{
-    Config, CreateContainerOptions, InspectContainerOptions, LogsOptions, RemoveContainerOptions,
-};
+use bollard::models::ContainerCreateBody;
 use bollard::models::HostConfig;
+use bollard::query_parameters::{
+    CreateContainerOptions, InspectContainerOptions, LogsOptions, RemoveContainerOptions,
+};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use std::time::Duration;
@@ -356,7 +357,7 @@ async fn refresh_runner(st: &AppState, info: &mut Info) {
                         .and_then(crate::timefmt::parse_rfc3339)
                 })
                 .flatten();
-            let mut s = d.logs::<String>(
+            let mut s = d.logs(
                 UPDATER,
                 Some(LogsOptions {
                     stdout: true,
@@ -389,7 +390,13 @@ pub fn spawn_periodic(st: AppState) {
         let d = st.docker.clone();
         async move {
             for image in FORMER_HELPER_IMAGES {
-                let _ = d.remove_image(image, None, None).await;
+                let _ = d
+                    .remove_image(
+                        image,
+                        None::<bollard::query_parameters::RemoveImageOptions>,
+                        None,
+                    )
+                    .await;
             }
             // A reconfiguration that worked: its container (and the settings in its
             // arguments, a token maybe) has nothing more to tell. It ends a few seconds after
@@ -777,7 +784,15 @@ async fn pull_when_built(st: &AppState, image: &str) -> anyhow::Result<(i64, i64
 async fn own_image(st: &AppState) -> anyhow::Result<String> {
     if let (Some(repo), Ok((rev, _))) = (image_repo(), running_head()) {
         let tagged = format!("{repo}:{rev}");
-        if st.docker.inspect_image(&tagged).await.is_ok() {
+        if st
+            .docker
+            .inspect_image(
+                &tagged,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .is_ok()
+        {
             return Ok(tagged);
         }
     }
@@ -857,7 +872,7 @@ async fn start_helper(
         ]);
     }
     cmd.extend(settings);
-    let cfg = Config {
+    let cfg = ContainerCreateBody {
         image: Some(image.to_string()),
         cmd: Some(cmd),
         labels: Some(std::collections::HashMap::from([(
@@ -872,13 +887,13 @@ async fn start_helper(
     };
     d.create_container(
         Some(CreateContainerOptions {
-            name,
-            platform: None,
+            name: Some(name.to_string()),
+            ..Default::default()
         }),
         cfg,
     )
     .await?;
-    d.start_container::<String>(name, None).await?;
+    d.start_container(name, None).await?;
     Ok(())
 }
 
@@ -1128,7 +1143,7 @@ async fn remove_helper_if_done(st: &AppState) {
 }
 
 async fn full_log(st: &AppState) -> String {
-    let mut s = st.docker.logs::<String>(
+    let mut s = st.docker.logs(
         UPDATER,
         Some(LogsOptions {
             stdout: true,
@@ -1435,7 +1450,7 @@ pub async fn stream(State(st): State<AppState>, jar: CookieJar) -> Response {
         {
             return;
         }
-        let opts = LogsOptions::<String> {
+        let opts = LogsOptions {
             follow: true,
             stdout: true,
             stderr: true,

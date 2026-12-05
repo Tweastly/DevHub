@@ -793,7 +793,7 @@ pub async fn action(
     let actor = who.actor();
     let res: Result<Option<String>, String> = match action.as_str() {
         "start" => d
-            .start_container::<String>(&o.id, None)
+            .start_container(&o.id, None)
             .await
             .map(|_| None)
             .map_err(|e| e.to_string()),

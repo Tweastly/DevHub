@@ -132,7 +132,7 @@ pub async fn delete(st: &AppState, name: &str, actor: &str) -> R<()> {
     }
     let net = docker::lan_network(name);
     // Containers put on it outside DevHub leave it too, so it can go.
-    if let Ok(n) = st.docker.inspect_network::<String>(&net, None).await {
+    if let Ok(n) = st.docker.inspect_network(&net, None).await {
         for c in n
             .containers
             .unwrap_or_default()

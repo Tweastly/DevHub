@@ -7,7 +7,7 @@ use super::*;
 use crate::docker;
 use axum::extract::{Path, Query, State};
 use axum::response::Redirect;
-use bollard::volume::ListVolumesOptions;
+use bollard::query_parameters::ListVolumesOptions;
 use std::collections::HashSet;
 
 pub(crate) struct Vol {
@@ -22,7 +22,9 @@ pub(crate) async fn list(st: &AppState) -> Vec<Vol> {
     )]);
     let mut v: Vec<Vol> = st
         .docker
-        .list_volumes(Some(ListVolumesOptions { filters }))
+        .list_volumes(Some(ListVolumesOptions {
+            filters: Some(filters),
+        }))
         .await
         .ok()
         .and_then(|r| r.volumes)
@@ -351,21 +353,18 @@ pub async fn sizes(
     jar: CookieJar,
 ) -> Result<axum::Json<HashMap<String, String>>, Response> {
     crate::auth::require_admin(&st, &jar)?;
-    let df = st
-        .docker
-        .df()
+    let df = docker::disk_usage()
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()).into_response())?;
     let mut out = HashMap::new();
     let mut total = 0;
-    for v in df.volumes.unwrap_or_default() {
-        if !v.name.starts_with(docker::volume_prefix()) {
+    for (name, size) in df.volumes {
+        if !name.starts_with(docker::volume_prefix()) {
             continue;
         }
-        let size = v.usage_data.map(|u| u.size).unwrap_or(-1);
         total += size.max(0);
-        out.insert(format!("{}#b", v.name), size.max(0).to_string());
-        out.insert(v.name, human(size));
+        out.insert(format!("{name}#b"), size.max(0).to_string());
+        out.insert(name, human(size));
     }
     out.insert(
         "_total".into(),
@@ -451,7 +450,10 @@ pub(crate) async fn remove(st: &AppState, volume: &str) -> Result<(), String> {
         ));
     }
     st.docker
-        .remove_volume(volume, None)
+        .remove_volume(
+            volume,
+            None::<bollard::query_parameters::RemoveVolumeOptions>,
+        )
         .await
         .map_err(|e| match e {
             bollard::errors::Error::DockerResponseServerError {

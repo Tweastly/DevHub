@@ -7,7 +7,7 @@ use crate::docker;
 use axum::extract::{Query, State};
 use axum::response::Redirect;
 use axum::Form;
-use bollard::image::{ListImagesOptions, PruneImagesOptions, RemoveImageOptions};
+use bollard::query_parameters::{ListImagesOptions, PruneImagesOptions, RemoveImageOptions};
 
 /// Images DevHub itself runs on: never offered for removal.
 pub(crate) fn is_system(tag: &str) -> bool {
@@ -41,7 +41,7 @@ pub struct Local {
 pub async fn reload(st: &AppState) -> Vec<Local> {
     let mut v: Vec<Local> = st
         .docker
-        .list_images(Some(ListImagesOptions::<String> {
+        .list_images(Some(ListImagesOptions {
             all: false,
             ..Default::default()
         }))
@@ -470,7 +470,10 @@ pub async fn catalog_add(
     );
     let present = st
         .docker
-        .inspect_image(&docker::with_tag(&image))
+        .inspect_image(
+            &docker::with_tag(&image),
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
         .await
         .is_ok();
     if !present {
@@ -552,6 +555,7 @@ pub async fn remove(
             Some(RemoveImageOptions {
                 force: false,
                 noprune: false,
+                ..Default::default()
             }),
             None,
         )
@@ -583,7 +587,9 @@ pub async fn prune(State(st): State<AppState>, jar: CookieJar) -> Result<Redirec
     let filters = HashMap::from([("dangling".to_string(), vec!["true".to_string()])]);
     let pruned = st
         .docker
-        .prune_images(Some(PruneImagesOptions { filters }))
+        .prune_images(Some(PruneImagesOptions {
+            filters: Some(filters),
+        }))
         .await;
     reload(&st).await;
     Ok(Redirect::to(&match pruned {
