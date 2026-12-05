@@ -13,7 +13,7 @@ axum-extra = { version = "0.12", features = ["cookie"] }
 base64 = "0.23"
 bytes = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
-bollard = "=0.18.1"
+bollard = "=0.22.0"
 futures-util = "0.3"
 openssl = "0.10"
 maud = { version = "0.27", features = ["axum"] }
