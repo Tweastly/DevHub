@@ -69,6 +69,7 @@ func main() {
 	udp := flag.String("udp", "0.0.0.0:19140", "UDP address of every WebRTC connection")
 	publicIP := flag.String("public-ip", "", "public IPv4 of the server, announced to the players")
 	keyFile := flag.String("key", "bedrock-gate.pem", "key of the server's identity, kept so players trust it once")
+	flag.StringVar(&control, "devhub", "", "DevHub's loopback address the gate asks about a player's access (proxy for offline game servers)")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if net.ParseIP(*publicIP).To4() == nil {
@@ -90,10 +91,11 @@ type messages struct {
 type entry struct {
 	text   string
 	server string // host:port the player typed (the join's Host), where "J'ai ouvert l'accès" sends them
+	token  string // what DevHub knows the player by (X-DevHub-Check), to ask about their access
 	at     time.Time
 }
 
-func (s *messages) put(id, text, server string) {
+func (s *messages) put(id, text, server, token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -103,29 +105,29 @@ func (s *messages) put(id, text, server string) {
 		}
 	}
 	if len(s.m) < 10000 {
-		s.m[id] = entry{text, server, now}
+		s.m[id] = entry{text, server, token, now}
 	}
 }
 
-func (s *messages) peek(id string) (text, server string) {
+func (s *messages) peekEntry(id string) entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[id]
 	if !ok || time.Since(e.at) > messageTTL {
-		return unknownMessage, ""
+		return entry{text: unknownMessage}
 	}
-	return e.text, e.server
+	return e
 }
 
-func (s *messages) take(id string) (text, server string) {
+func (s *messages) take(id string) entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[id]
 	delete(s.m, id)
 	if !ok || time.Since(e.at) > messageTTL {
-		return unknownMessage, ""
+		return entry{text: unknownMessage}
 	}
-	return e.text, e.server
+	return e
 }
 
 // serverOf is the address a join's Host header names (the server the player typed, which
@@ -192,12 +194,22 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 			return nethernet.ServerIdentity(key, "self")
 		},
 	}}
-	l, err := minecraft.ListenConfig{
-		// Nothing about the player is kept or checked: they only read a message.
-		AuthenticationDisabled: true,
-		TexturePacksRequired:   true,
-		ErrorLog:               log,
-	}.ListenNetwork(anonymous{network, hook}, "")
+	// Xbox accounts are checked (verifyXbox) so that the gate may log in to a game server
+	// behind it for the player. Without Microsoft's keys (no network), the gate still shows
+	// its message, but lets nobody through.
+	listen := func(auth bool) (*minecraft.Listener, error) {
+		return minecraft.ListenConfig{
+			AuthenticationDisabled: !auth,
+			TexturePacksRequired:   true,
+			ErrorLog:               log,
+		}.ListenNetwork(anonymous{network, hook}, "")
+	}
+	l, err := listen(verifyXbox)
+	xboxChecked = err == nil && verifyXbox
+	if err != nil && verifyXbox {
+		log.Warn("comptes Xbox non vérifiables : la porte montre son message mais ne relaie personne", "err", err)
+		l, err = listen(false)
+	}
 	if err != nil {
 		return fmt.Errorf("listen NetherNet: %w", err)
 	}
@@ -216,9 +228,34 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 			id = a.NetworkID
 		}
 		log.Info("joueur connecté (pack reçu)", "networkID", id, "addr", conn.RemoteAddr())
-		message, server := msgs.take(id)
-		go turnAway(log.With("networkID", id), l, conn, message, server)
+		go admit(log.With("networkID", id), l, conn, msgs.take(id))
 	}
+}
+
+// admit sends a player their way: through the gate to the game server when it is behind the
+// gate (DevHub answers with its address) and their access is open, or into the gate's world
+// built from the game server's own, to switch to it once they open their access; otherwise
+// the message and the transfer, as for any game server.
+func admit(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, e entry) {
+	if e.token != "" && (xboxChecked || !verifyXbox) {
+		upstream, open, err := check(e.token)
+		if err != nil {
+			log.Warn("DevHub ne répond pas", "err", err)
+		}
+		switch {
+		case open:
+			proxyDirect(log, l, conn, upstream, e.token)
+			return
+		case upstream != "":
+			data, err := probe(upstream, conn)
+			if err == nil {
+				turnAwayThenSwitch(log, l, conn, e.text, e.token, data)
+				return
+			}
+			log.Warn("serveur de jeu injoignable", "err", err)
+		}
+	}
+	turnAway(log, l, conn, e.text, e.server)
 }
 
 // unknownMessage is shown to a player DevHub said nothing about (tests set one with a QR code).
@@ -235,12 +272,23 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 			// One request per connection (DevHub relays each one after checking the address).
 			w.Header().Set("Connection", "close")
 			if signalLog != nil {
-				signalLog.Info("offre reçue", "networkID", strings.TrimPrefix(r.URL.Path, "/v1/join/"), "message", r.Header.Get("X-DevHub-Message") != "")
+				signalLog.Info("offre reçue", "networkID", strings.TrimPrefix(r.URL.Path, "/v1/join/"), "message", r.Header.Get("X-DevHub-Message") != "", "proxy", r.Header.Get("X-DevHub-Check") != "")
 			}
+			token := r.Header.Get("X-DevHub-Check")
+			if len(token) > 128 {
+				token = ""
+			}
+			text := ""
 			if raw := r.Header.Get("X-DevHub-Message"); raw != "" {
 				if b, err := base64.StdEncoding.DecodeString(raw); err == nil && len(b) <= maxMessage {
-					msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), string(b), serverOf(r.Host))
+					text = string(b)
 				}
+			}
+			if text != "" || token != "" {
+				if text == "" {
+					text = unknownMessage
+				}
+				msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), text, serverOf(r.Host), token)
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -261,7 +309,7 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 	}, 15*time.Second)
 	if err != nil {
 		log.Warn("monde non ouvert", "err", err)
-		_ = l.Disconnect(conn, text)
+		goodbye(conn, text)
 		return
 	}
 	hideWorld(conn)
@@ -278,8 +326,24 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 	}
 	// The form showed the message: back to the menu, without the game's disconnection screen.
 	log.Info("joueur renvoyé au menu", "formulaire", answered)
-	_ = l.Disconnect(conn, "")
+	goodbye(conn, "")
 }
+
+// goodbye sends the player away, back to the game's menu when message is "" (the game's own
+// way out, as "Quitter" does), and lets the game read it before the connection closes:
+// closed at once, the packet could be lost, and the game shows its connection-lost screen.
+func goodbye(conn *minecraft.Conn, message string) {
+	_ = conn.WritePacket(&packet.Disconnect{HideDisconnectionScreen: message == "", Message: message})
+	_ = conn.Flush()
+	select {
+	case <-conn.Context().Done(): // the game left
+	case <-time.After(goodbyeWait):
+	}
+	_ = conn.Close()
+}
+
+// goodbyeWait is how long the game has to leave by itself once told to.
+var goodbyeWait = 3 * time.Second
 
 // hideWorld keeps the empty world out of sight while forms come and go: no HUD (hotbar,
 // crosshair…) and the screen faded to black for as long as the player stays.
@@ -576,7 +640,10 @@ func langFile(texts map[string]string) []byte {
 // for the others.
 var packLanguages = []string{"en_US", "en_GB", "fr_FR", "fr_CA", "de_DE", "es_ES", "es_MX", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL", "ru_RU", "uk_UA", "tr_TR", "sv_SE", "da_DK", "nb_NO", "fi_FI", "cs_CZ", "sk_SK", "hu_HU", "el_GR", "bg_BG", "ja_JP", "ko_KR", "zh_CN", "zh_TW", "id_ID"}
 
-func qrPack(message, server string) (*resource.Pack, error) {
+// qrPack is a refused player's pack. With proxied, the player will play on the game server
+// in the same connection, with this pack still loaded: it then keeps the game's own font,
+// and the game server's forms keep the game's look (`onlyOurForms`).
+func qrPack(message, server string, proxied bool) (*resource.Pack, error) {
 	rows := qrModules(message)
 	n := len(rows)
 	if n == 0 {
@@ -615,8 +682,15 @@ func qrPack(message, server string) (*resource.Pack, error) {
 		if err != nil || d.IsDir() {
 			return err
 		}
+		name := strings.TrimPrefix(path, "pack/")
+		if proxied && strings.HasPrefix(name, "font/") {
+			return nil
+		}
 		data, err := packFiles.ReadFile(path)
-		files[strings.TrimPrefix(path, "pack/")] = data
+		if err == nil && proxied && name == "ui/server_form.json" {
+			data, err = onlyOurForms(data)
+		}
+		files[name] = data
 		return err
 	})
 	if err != nil {
@@ -637,6 +711,48 @@ func qrPack(message, server string) (*resource.Pack, error) {
 		return nil, err
 	}
 	return resource.Read(bytes.NewReader(zipped.Bytes()))
+}
+
+// onlyOurForms makes the pack's forms apply to the gate's own forms only (their title is one
+// of the pack's keys): any other form, the game server's, keeps the game's layout.
+func onlyOurForms(screen []byte) ([]byte, error) {
+	var ui map[string]any
+	if err := json.Unmarshal(screen, &ui); err != nil {
+		return nil, err
+	}
+	content, _ := ui["main_screen_content"].(map[string]any)
+	controls, _ := content["controls"].([]any)
+	if len(controls) == 0 {
+		return nil, errors.New("server_form.json: no factory")
+	}
+	factory, _ := controls[0].(map[string]any)["server_form_factory"].(map[string]any)
+	if factory == nil {
+		return nil, errors.New("server_form.json: no factory")
+	}
+	factory["control_ids"] = map[string]any{
+		"long_form":   "@server_form.devhub_or_long_form",
+		"custom_form": "@server_form.devhub_or_custom_form",
+	}
+	shown := func(cond string) []any {
+		return []any{
+			map[string]any{"binding_name": "#title_text"},
+			map[string]any{"binding_type": "view", "source_property_name": cond, "target_property_name": "#visible"},
+		}
+	}
+	either := func(ours, game, key string) map[string]any {
+		is := "(#title_text = '" + key + "')"
+		return map[string]any{
+			"type": "panel",
+			"size": []any{"100%", "100%"},
+			"controls": []any{
+				map[string]any{"devhub@server_form." + ours: map[string]any{"bindings": shown(is)}},
+				map[string]any{"game@server_form." + game: map[string]any{"bindings": shown("(not " + is + ")")}},
+			},
+		}
+	}
+	ui["devhub_or_long_form"] = either("devhub_form", "long_form", "devhub.title")
+	ui["devhub_or_custom_form"] = either("devhub_transfer", "custom_form", "devhub.transfer.title")
+	return json.MarshalIndent(ui, "", "  ")
 }
 
 func newUUID() string {
@@ -666,7 +782,16 @@ func (h *packHook) prepare(networkID string) {
 		l.RemoveResourcePack(h.last)
 		h.last = ""
 	}
-	pack, err := qrPack(h.msgs.peek(networkID))
+	e := h.msgs.peekEntry(networkID)
+	proxied := false
+	if e.token != "" && (xboxChecked || !verifyXbox) {
+		upstream, open, _ := check(e.token)
+		if open {
+			return // straight to the game server: none of the gate's screens, no pack
+		}
+		proxied = upstream != ""
+	}
+	pack, err := qrPack(e.text, e.server, proxied)
 	if err != nil {
 		return
 	}

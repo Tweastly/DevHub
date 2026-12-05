@@ -205,6 +205,12 @@ fn allowed(st: &AppState, ip: IpAddr, unit: &str) -> bool {
     ip.to_canonical().is_loopback() || db::port_access_ok(&st.db.lock().unwrap(), &ip_key(ip), unit)
 }
 
+/// The server's own public address, in UDP: the Bedrock gate, proxy of a game server that
+/// announces that address (`SERVER_UDP_PORTS`), reaches it through DevHub's own port.
+fn allowed_udp(st: &AppState, ip: IpAddr, unit: &str) -> bool {
+    allowed(st, ip, unit) || gate::own_address(ip)
+}
+
 /// A connection under way stays while its address may still come in: it's cut once the
 /// access expires or is taken back (checked every `RECHECK` seconds).
 fn kept(st: &AppState, ip: IpAddr, unit: &str) -> bool {
@@ -243,8 +249,19 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
         let st = st.clone();
         tokio::spawn(async move {
             let ip = peer.ip().to_canonical();
+            let fronted = gate::fronts(&st, &t.container).await;
             if allowed(&st, ip, &t.unit) {
-                relay_tcp(st, s, ip, t).await;
+                if !fronted {
+                    return relay_tcp(st, s, ip, t, Vec::new()).await;
+                }
+                // A Bedrock server behind the gate: its joins go through the gate (Xbox
+                // account checked there), the rest (the server list's GET) to the server.
+                let (s, first) = first_bytes(s).await;
+                if first.is_empty() || first.starts_with(b"GET ") {
+                    return relay_tcp(st, s, ip, t, first).await;
+                }
+                let ticket = gate::ticket(ip, &t);
+                gate::relay(&st, s, first, None, Some(&ticket)).await;
             } else {
                 note_refused(&t.unit, ip);
                 let Ok(_permit) = REFUSING.clone().try_acquire_owned() else {
@@ -254,15 +271,31 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 if let Ok(Ok(Some(h))) =
                     tokio::time::timeout(Duration::from_secs(10), reply::tcp(s, &r)).await
                 {
-                    // A Bedrock join: the gate lets the player in, then shows the message.
-                    gate::relay(&st, h.stream, h.first, &reply::bedrock_disconnect(&r)).await;
+                    // A Bedrock join: the gate lets the player in, then shows the message (and,
+                    // for a server behind it, switches them to its world once they're open).
+                    let ticket = fronted.then(|| gate::ticket(ip, &t));
+                    let message = reply::bedrock_disconnect(&r);
+                    gate::relay(&st, h.stream, h.first, Some(&message), ticket.as_deref()).await;
                 }
             }
         });
     }
 }
 
-async fn relay_tcp(st: AppState, mut s: TcpStream, ip: IpAddr, t: Target) {
+/// What a client sends first (a game's request), read before choosing where it goes.
+async fn first_bytes(mut s: TcpStream) -> (TcpStream, Vec<u8>) {
+    use tokio::io::AsyncReadExt;
+    let mut buf = vec![0u8; 4096];
+    let n = match tokio::time::timeout(Duration::from_millis(2500), s.read(&mut buf)).await {
+        Ok(Ok(n)) => n,
+        _ => 0,
+    };
+    buf.truncate(n);
+    (s, buf)
+}
+
+/// Relays a connection to the container; `first` was already read from the client.
+async fn relay_tcp(st: AppState, mut s: TcpStream, ip: IpAddr, t: Target, first: Vec<u8>) {
     let mut up = None;
     for fresh in [false, true] {
         if let Some(addr) = upstream(&st, &t, fresh).await {
@@ -275,6 +308,13 @@ async fn relay_tcp(st: AppState, mut s: TcpStream, ip: IpAddr, t: Target) {
         }
     }
     let Some(mut up) = up else { return }; // container stopped: the client sees it closed
+    if !first.is_empty()
+        && tokio::io::AsyncWriteExt::write_all(&mut up, &first)
+            .await
+            .is_err()
+    {
+        return;
+    }
     let _ = s.set_nodelay(true);
     let _ = up.set_nodelay(true);
     tokio::select! {
@@ -309,7 +349,8 @@ async fn serve_udp(st: AppState, sock: Arc<UdpSocket>, port: u16, target: Arc<Mu
         let refused_lately = denied
             .get(&ip)
             .is_some_and(|at| at.elapsed() < Duration::from_secs(5));
-        if !refused_lately && sessions.lock().unwrap().len() < 4096 && allowed(&st, ip, &t.unit) {
+        if !refused_lately && sessions.lock().unwrap().len() < 4096 && allowed_udp(&st, ip, &t.unit)
+        {
             let Some(addr) = upstream(&st, &t, false).await else {
                 continue;
             };
@@ -382,7 +423,8 @@ async fn udp_back(
         }
         if now - checked >= RECHECK {
             checked = now;
-            if !kept(&st, client.ip().to_canonical(), &unit) {
+            let ip = client.ip().to_canonical();
+            if !kept(&st, ip, &unit) && !gate::own_address(ip) {
                 break;
             }
         }
