@@ -180,21 +180,30 @@ pub fn minecraft_status(r: &Refusal, protocol: i32) -> String {
 }
 
 /// The disconnect screen: the link, then the QR code in coloured squares (one per module,
-/// white on black) for a phone to scan.
+/// white on black) for a phone to scan. Minecraft draws each "█" a pixel smaller than its
+/// place, and a shadow a pixel down and right: a shadow of the square's own colour fills that
+/// gap (no grid between the squares; `shadow_color`, ignored before 1.21.4). A one-module
+/// margin and three lines of text keep the screen's button in view.
 pub fn minecraft_disconnect(r: &Refusal) -> String {
+    const WHITE: i64 = 0xFFFF_FFFF_u32 as i32 as i64;
+    const BLACK: i64 = 0xFF00_0000_u32 as i32 as i64;
     let mut extra = vec![
-        serde_json::json!({ "text": "Serveur privé\n\n", "color": "gold", "bold": true }),
-        serde_json::json!({ "text": "Connecte-toi à DevHub pour entrer :\n", "color": "white" }),
-        serde_json::json!({ "text": format!("{}\n\n", r.link), "color": "aqua" }),
+        serde_json::json!({ "text": "Serveur privé\n", "color": "gold", "bold": true }),
+        serde_json::json!({ "text": "Connecte-toi à DevHub : ", "color": "white" }),
+        serde_json::json!({ "text": format!("{}\n", r.link), "color": "aqua" }),
     ];
-    if let Some(q) = Qr::new(&r.qr, 2) {
+    if let Some(q) = Qr::new(&r.qr, 1) {
         extra.push(serde_json::json!({ "text": "ou scanne ce QR code avec ton téléphone :\n", "color": "gray" }));
         for y in 0..q.width {
             let mut x = 0;
             while x < q.width {
                 let dark = q.dark(x, y);
                 let run = (x..q.width).take_while(|&i| q.dark(i, y) == dark).count();
-                extra.push(serde_json::json!({ "text": "█".repeat(run), "color": if dark { "black" } else { "white" } }));
+                extra.push(serde_json::json!({
+                    "text": "█".repeat(run),
+                    "color": if dark { "black" } else { "white" },
+                    "shadow_color": if dark { BLACK } else { WHITE },
+                }));
                 x += run;
             }
             extra.push(serde_json::json!({ "text": "\n" }));
@@ -385,6 +394,8 @@ mod tests {
         assert!(s["description"].to_string().contains("dev.example.com/a/K7F3QZ2M"));
         let d = minecraft_disconnect(&r);
         assert!(d.contains("https://dev.example.com/a/K7F3QZ2M") && d.contains('█'));
+        // Squares without a grid: each one's shadow is its own colour.
+        assert!(d.contains("\"shadow_color\":-1") && d.contains("\"shadow_color\":-16777216"));
         assert!(serde_json::from_str::<serde_json::Value>(&d).is_ok());
     }
 
