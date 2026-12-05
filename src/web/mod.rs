@@ -20,6 +20,7 @@ pub mod stack;
 pub mod stacks;
 pub mod stack_add;
 pub mod update;
+pub mod volmap;
 pub mod volumes;
 pub mod images;
 pub mod network;

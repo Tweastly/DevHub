@@ -1481,7 +1481,6 @@ Un port TCP ou UDP est ouvert à tout Internet, sans passkey. Le conteneur est r
 Un projet rassemble plusieurs conteneurs (front, API, cache, base…) sur un réseau privé : ils s'y joignent par leur nom. Rien n'est recréé : les conteneurs, volumes et adresses restent les mêmes.	A project gathers several containers (front, API, cache, database…) on a private network: they reach each other there by name. Nothing is recreated: the containers, volumes and addresses stay the same.
 Un port de l'IP du serveur,	A port of the server's IP,
 Un sous-domaine à lui	A subdomain of its own
-Un volume orphelin n'est monté par aucun projet (projet supprimé en gardant ses données, volume retiré). Pour retrouver ses données, choisis-le dans « Volumes » en créant un projet, ou dans les Paramètres d'un projet. Recréer un projet du même nom réutilise aussi son volume principal.	An orphan volume isn't mounted by any project (project deleted keeping its data, volume removed). To get its data back, choose it in “Volumes” when creating a project, or in a project's Settings. Recreating a project with the same name also reuses its main volume.
 Une base de données n'a besoin d'aucun port : les projets liés la joignent sur le réseau interne. Un port ici l'ouvre à tout Internet.	A database needs no port: linked projects reach it on the internal network. A port here opens it to the whole Internet.
 Une base ou un cache n'a pas de port web : les autres le joignent sur le réseau du projet.	A database or a cache has no web port: the others reach it on the project's network.
 Une phrase, affichée sous le nom (140 caractères).	One sentence, shown under the name (140 characters).
@@ -2272,3 +2271,30 @@ Nouveau réseau partagé	New shared network
 Un réseau local privé commun à plusieurs projets : tous ceux que tu y mets se joignent par leur nom.	A private local network common to several projects: all those you put on it reach each other by name.
 Conteneur à y mettre	Container to put on it
 Lequel ?	Which one?
+Où sont gardées les données	Where the data is kept
+où sont gardées ses données	where its data is kept
+chaque dossier du conteneur, et le volume du serveur qui le garde	each folder of the container, and the server volume that keeps it
+les dossiers de chaque conteneur, et les volumes du serveur qui les gardent	the folders of each container, and the server volumes that keep them
+Dossiers gardés de chaque conteneur	Kept folders of each container
+dossiers proposés par l'image, ajout à la main	folders suggested by the image, added by hand
+Glisse un volume sur un conteneur	Drag a volume onto a container
+pour le partager, glisse un volume du schéma sur un autre conteneur ; pour détacher un dossier, glisse-le vers « Retirer »	to share one, drag a volume of the picture onto another container; to detach a folder, drag it to “Remove”
+Monter un volume	Mount a volume
+Nouveau volume : pose-le sur le conteneur qui en a besoin	New volume: drop it on the container that needs it
+Nouveau volume (vide)	New volume (empty)
+Dans les conteneurs	In the containers
+gardés dans	kept in
+fichiers du conteneur (toujours gardés)	the container's files (always kept)
+dossier gardé dans un volume	folder kept in a volume
+volume partagé : les mêmes fichiers des deux côtés	shared volume: the same files on both sides
+Son contenu apparaît dans le dossier choisi du conteneur, et survit quand le conteneur est recréé.	Its content shows in the chosen folder of the container, and survives when the container is recreated.
+Le conteneur redémarre (quelques secondes). Un volume monté sur deux conteneurs : ils lisent et écrivent les mêmes fichiers.	The container restarts (a few seconds). A volume mounted on two containers: both read and write the same files.
+Choisis le dossier du conteneur où monter le volume (par ex. /data).	Choose the folder of the container to mount the volume on (e.g. /data).
+Choisis un projet : quels dossiers de ses conteneurs sont gardés, et dans quels volumes du serveur. Glisse un volume sur un conteneur pour l'y monter ou le partager.	Pick a project: which folders of its containers are kept, and in which server volumes. Drag a volume onto a container to mount or share it.
+Un volume orphelin n'est monté par aucun projet (projet supprimé en gardant ses données, volume retiré). Pour retrouver ses données, glisse-le sur un conteneur dans la fiche d'un projet, ou choisis-le dans « Volumes » en créant un projet. Recréer un projet du même nom réutilise aussi son volume principal.	An orphan volume isn't mounted by any project (project deleted keeping its data, volume removed). To get its data back, drag it onto a container on a project's sheet, or choose it in “Volumes” when creating a project. Recreating a project with the same name also reuses its main volume.
+Tous les volumes	All volumes
+Dans ce projet	In this project
+Autres projets	Other projects
+Orphelins	Orphans
+Détacher	Detach
+Monter	Mount

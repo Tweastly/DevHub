@@ -2348,3 +2348,65 @@ a.rs-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .envinh-h { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px 6px 24px; font-size: 12px; color: var(--faint); }
 .envinh .envrow .k, .envinh .envrow .v { opacity: .85; }
 .envrow .k .envover { display: block; margin-top: 2px; font: 12px var(--sans); text-transform: none; letter-spacing: 0; color: var(--faint); }
+
+/* ---------- « Où sont gardées les données » (volmap.rs) : les dossiers des conteneurs et
+   les volumes du serveur qui les gardent, à changer en glissant ([data-dnd], app.js).
+   Large : places fixes et câbles (svg) ; étroit (requête de conteneur) : de haut en bas. */
+.vmap-wrap { container-type: inline-size; display: flex; flex-direction: column; gap: 4px; }
+.vm-card > .card-b { background: var(--card-2); border-radius: 0 0 var(--r) var(--r); }
+.vm { position: relative; margin-inline: auto; }
+.vm-tall { display: none; flex-direction: column; align-items: stretch; width: 100%; max-width: 480px; margin-inline: auto; padding-top: 10px; box-sizing: border-box; }
+@container (max-width: 700px) { .vm-wide { display: none; } .vm-tall { display: flex; } }
+.vm-wires .c.main { stroke: var(--text-2); stroke-width: 2; }
+.vm-wires .c.data { stroke: var(--ok); }
+.vm-wires .c.shared { stroke: var(--accent); }
+.vm-ctn { position: absolute; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-2); border-radius: 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, .05); z-index: 2; padding: 0 0 10px; }
+.vm-ch { display: flex; align-items: center; gap: 10px; height: 52px; box-sizing: border-box; padding: 0 10px; color: inherit; text-decoration: none; }
+.vm-ch:hover b { color: var(--accent-ink); }
+.vm-ch .ic, .vm-disk .ic { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--hover); color: var(--text-body); }
+.vm-ch .ic svg, .vm-disk .ic svg { width: 17px; height: 17px; }
+.vm-ch .tx, .vm-disk .tx { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11.5px; line-height: 1.35; color: var(--text-2); }
+.vm-ch .tx > *, .vm-disk .tx > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vm-ch .tx b, .vm-disk .tx b { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.vm-ch .tx b .dot { margin-right: 6px; vertical-align: 1px; }
+.vm-f { display: flex; align-items: center; gap: 7px; height: 30px; box-sizing: border-box; margin: 0 8px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; color: var(--text-body); }
+.vm-f + .vm-f { border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; }
+.vm-f svg { flex: none; width: 13px; height: 13px; color: var(--ok); }
+.vm-f.own svg { color: var(--text-2); }
+.vm-f .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vm-f.own .p { color: var(--text-2); }
+.vm-disk { position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 10px; background: var(--card); border: 1px solid var(--border-2); border-radius: 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, .05); z-index: 2; }
+.vm-disk.shared { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-2)); }
+.vm-disk.shared .ic { background: var(--accent-soft); color: var(--accent-ink); }
+.vm-disk .sz { flex: none; font-size: 11.5px; color: var(--text-2); }
+.vm-tall .rs-zone { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px 10px 10px; }
+.vm-tall .vm-ctn, .vm-tall .vm-disk { position: static; }
+.vm-tall .vm-disk .tx > * { white-space: normal; }
+.vm-disks { display: flex; flex-direction: column; gap: 8px; }
+.rs-down em.vm { border-color: var(--ok); color: var(--ok); }
+.rs-legend i.main { border-top-width: 2px; }
+/* The pieces: what can be dragged onto a container. */
+.vm-kit { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--border-2); border-radius: 12px; }
+.vm-kith { display: flex; align-items: flex-start; gap: 12px; }
+.vm-kith > div { flex: 1; min-width: 0; }
+.vm-kith b { font-size: 13.5px; font-weight: 600; }
+.vm-kith p { margin: 2px 0 0; font-size: 12.5px; }
+.vm-row { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+.vm-lab { width: 110px; flex: none; font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-2); font-weight: 600; }
+.vm-piece { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; box-sizing: border-box; padding: 0 10px 0 6px; background: var(--card); border: 1px solid var(--border-2); border-radius: 8px; font-size: 12.5px; color: var(--text); cursor: grab; user-select: none; }
+.vm-piece svg { width: 13px; height: 13px; color: var(--text-2); }
+.vm-piece .from { font-size: 11px; color: var(--text-2); }
+.vm-piece.vm-new { border-style: dashed; }
+.vm-piece:hover { border-color: var(--accent); }
+.vmap-wrap .grip { flex: none; width: 6px; height: 12px; background-image: radial-gradient(circle, var(--faint) 1.1px, transparent 1.3px); background-size: 3px 4px; }
+.vmap-wrap [data-piece] { cursor: grab; }
+.vm-f[data-piece] { margin-left: 4px; padding-left: 6px; }
+.vm-f[data-piece]:hover, .vm-disk[data-piece]:hover { background: var(--hover); }
+@container (max-width: 700px) { .vm-lab { width: 100%; } .vm-kith { flex-direction: column; } }
+.vm-f .v { display: none; }
+.vm-tall .vm-f { flex-wrap: wrap; height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; row-gap: 1px; }
+.vm-tall .vm-f .v { display: block; flex-basis: 100%; padding-left: 20px; font-size: 11.5px; color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vm-tall .vm-f.own .v { color: var(--text-2); }
+.vm-tall .vm-f .v.sh { color: var(--accent-ink); }
+.vm-disk.own { box-shadow: none; background: color-mix(in srgb, var(--card) 60%, transparent); }
+.vm-disk.own .tx b { font-weight: 500; color: var(--text-body); }

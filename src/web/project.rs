@@ -1500,9 +1500,15 @@ pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
     let x = load(&ctx, &name).await?;
     let base = format!("/projects/{}", x.p.name);
     let (vols, image_vols) = tokio::join!(super::volumes::list(&st), crate::docker::image_volumes(&st.docker, &x.p.image));
+    let here = format!("{base}/volumes");
+    let map = super::volmap::section(&ctx, &x.p.name, &vols, &here).await;
     let body = html! {
         (flash(&q))
-        (super::volumes::kept_card(&x.p, &vols, &ctx.projects, &image_vols, &base, &format!("{base}/volumes")))
+        section.card.vm-card {
+            div.card-h { h3 { "Où sont gardées les données" } span.sub { "chaque dossier du conteneur, et le volume du serveur qui le garde" } }
+            div.card-b { (map) }
+        }
+        (super::volumes::kept_card(&x.p, &vols, &ctx.projects, &image_vols, &base, &here))
     };
     Ok(frame(&ctx, &x, Tab::Volumes, body))
 }
