@@ -38,6 +38,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -309,10 +310,13 @@ func pressed(r *packet.ModalFormResponse) int {
 // formButtons are the form's two buttons: the first sends the player to the server, the
 // second closes the form. In the message's language.
 func formButtons(message string) []map[string]any {
+	// Their images are the pack's: DevHub's orange for the first, dark for the other.
+	first := map[string]any{"type": "path", "data": "textures/devhub/btn"}
+	other := map[string]any{"type": "path", "data": "textures/devhub/btn2"}
 	if !strings.Contains(message, "Serveur privé") {
-		return []map[string]any{{"text": "I've opened access"}, {"text": "Close"}}
+		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
 	}
-	return []map[string]any{{"text": "J'ai ouvert l'accès"}, {"text": "Fermer"}}
+	return []map[string]any{{"text": "J'ai ouvert l'accès", "image": first}, {"text": "Fermer", "image": other}}
 }
 
 // formID names the gate's only form.
@@ -456,7 +460,40 @@ func formText(message string) string {
 	return strings.TrimRight(strings.Join(out, "\n"), "\n")
 }
 
-func qrPack(rows [][]bool) (*resource.Pack, error) {
+// formLang are the texts of the form's own labels (`devhub.*` in `ui/server_form.json`), in
+// the message's language: the link, read from the message, and the steps around it.
+func formLang(message string) map[string]string {
+	link := ""
+	for _, line := range strings.Split(formText(message), "\n") {
+		if l := strings.TrimSpace(line); link == "" && !strings.Contains(l, " ") && strings.Contains(l, "/") {
+			link = l
+		}
+	}
+	fr, en := strings.Contains(message, "Serveur privé"), strings.Contains(message, "Private server")
+	say := func(f, e string) string {
+		switch {
+		case fr && en:
+			return f + " / " + e
+		case en:
+			return e
+		}
+		return f
+	}
+	return map[string]string{
+		"devhub.intro": say("Ce serveur est protégé par DevHub. Connecte-toi pour y entrer.", "This server is protected by DevHub. Sign in to join it."),
+		"devhub.link":  link,
+		"devhub.step1": say("Ouvre ce lien, ou scanne le QR code", "Open this link, or scan the QR code"),
+		"devhub.step2": say("Connecte-toi et ouvre l'accès", "Sign in and open access"),
+		"devhub.step3": say("Reviens et rejoins le serveur", "Come back and join the server"),
+		"devhub.foot":  say("Protégé par DevHub", "Protected by DevHub"),
+	}
+}
+
+// packLanguages get the form's texts whatever language the game is in.
+var packLanguages = []string{"en_US", "en_GB", "fr_FR", "fr_CA", "de_DE", "es_ES", "es_MX", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL", "ru_RU", "uk_UA", "tr_TR", "sv_SE", "da_DK", "nb_NO", "fi_FI", "cs_CZ", "sk_SK", "hu_HU", "el_GR", "bg_BG", "ja_JP", "ko_KR", "zh_CN", "zh_TW", "id_ID"}
+
+func qrPack(message string) (*resource.Pack, error) {
+	rows := qrModules(message)
 	n := len(rows)
 	if n == 0 {
 		return nil, errors.New("no QR code")
@@ -486,12 +523,24 @@ func qrPack(rows [][]bool) (*resource.Pack, error) {
 	} {
 		lang.WriteString(kv[0] + "=" + kv[1] + "\t#\n")
 	}
+	texts := formLang(message)
+	keys := make([]string, 0, len(texts))
+	for k := range texts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		// One line each: a new line would end the value.
+		lang.WriteString(k + "=" + strings.NewReplacer("\n", " ", "\r", " ").Replace(texts[k]) + "\t#\n")
+	}
+	languages, _ := json.Marshal(packLanguages)
 	files := map[string][]byte{
 		"manifest.json":          []byte(manifest),
 		"textures/devhub/qr.png": img.Bytes(),
-		"texts/languages.json":   []byte(`["en_US","fr_FR"]`),
-		"texts/en_US.lang":       []byte(lang.String()),
-		"texts/fr_FR.lang":       []byte(lang.String()),
+		"texts/languages.json":   languages,
+	}
+	for _, l := range packLanguages {
+		files["texts/"+l+".lang"] = []byte(lang.String())
 	}
 	err := fs.WalkDir(packFiles, "pack", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -548,7 +597,7 @@ func (h *packHook) prepare(networkID string) {
 		l.RemoveResourcePack(h.last)
 		h.last = ""
 	}
-	pack, err := qrPack(qrModules(h.msgs.peek(networkID)))
+	pack, err := qrPack(h.msgs.peek(networkID))
 	if err != nil {
 		return
 	}

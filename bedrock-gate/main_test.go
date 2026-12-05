@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -51,11 +53,11 @@ func TestTheQRCodeIsReadFromTheMessage(t *testing.T) {
 
 // The pack the game downloads: the QR code texture and the form that shows it.
 func TestTheQRPack(t *testing.T) {
-	a, err := qrPack(qrModules(qrMessage))
+	a, err := qrPack(qrMessage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := qrPack(qrModules(qrMessage))
+	b, _ := qrPack(qrMessage)
 	if !a.HasTextures() || a.UUID() == b.UUID() {
 		t.Fatal("each player needs a pack of its own")
 	}
@@ -76,7 +78,21 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil || !json.Valid(ui) {
 		t.Fatal("ui/server_form.json isn't JSON")
 	}
-	if _, err := qrPack(nil); err == nil {
+	// Every image the form names is in the pack (a missing one shows as nothing).
+	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé")), -1) {
+		if _, err := z.Open(m + ".png"); err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
+	}
+	f, err := z.Open("texts/de_DE.lang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang, _ := io.ReadAll(f)
+	if !strings.Contains(string(lang), "devhub.link=") || !strings.Contains(string(lang), "devhub.step1=Ouvre ce lien") {
+		t.Fatalf("%s", lang)
+	}
+	if _, err := qrPack("no QR code here"); err == nil {
 		t.Fatal("a pack without a code")
 	}
 }
@@ -119,5 +135,24 @@ func TestTheFirstButtonIsTheOneThatSendsBack(t *testing.T) {
 	r.ResponseData = protocol.Option([]byte("1"))
 	if pressed(&r) != 1 {
 		t.Fatal("button 1")
+	}
+}
+
+// The form's own labels: the link in its box and the steps, in the message's language.
+func TestTheFormTexts(t *testing.T) {
+	fr := formLang("Serveur privé\n\nPour entrer, connecte-toi à DevHub sur :\ndev.example.com/a/K7F3QZ\n\nPuis reviens.\n\nOu scanne ce QR code :\n\uE903")
+	if fr["devhub.link"] != "dev.example.com/a/K7F3QZ" || fr["devhub.step2"] != "Connecte-toi et ouvre l'accès" {
+		t.Fatalf("%v", fr)
+	}
+	en := formLang("Private server\n\nTo join, sign in to DevHub at:\ndev.example.com/a/K7F3QZ")
+	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" {
+		t.Fatalf("%v", en)
+	}
+	both := formLang("Serveur privé / Private server\n\nx / y\ndev.example.com/a/K7F3QZ")
+	if both["devhub.foot"] != "Protégé par DevHub / Protected by DevHub" {
+		t.Fatalf("%v", both)
+	}
+	if b := formButtons("Serveur privé"); b[0]["image"].(map[string]any)["data"] != "textures/devhub/btn" {
+		t.Fatalf("the first button is DevHub's orange one: %v", b)
 	}
 }
