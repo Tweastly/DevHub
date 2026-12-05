@@ -272,10 +272,21 @@ pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
 /// WebRTC handshake). `protocol` is the one of the servers of that time, the list only uses it
 /// to say whether the versions match.
 pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
+    nethernet_status_at(r, crate::db::now())
+}
+
+/// The list asks again every few seconds while it's open: the name shows the link two
+/// times out of three, and in between what to do with it.
+fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
+    // About 33 characters of the name are shown: a word in red (the game's font has no
+    // padlock), then the link in blue, short enough not to be cut.
+    let name = if (now / 4) % 3 == 2 {
+        format!("§e§l{}", r.say("Connecte-toi sur ce lien !", "Sign in at this link!"))
+    } else {
+        format!("§c§l{}§r §b{}", if r.lang == Lang::En { "PRIVATE" } else { "PRIVÉ" }, r.short())
+    };
     let body = serde_json::json!({
-        // The list shows about 33 characters of it: a word in red (the game's font has no
-        // padlock), then the link in blue, short enough not to be cut.
-        "name": format!("§c§l{}§r §b{}", if r.lang == Lang::En { "PRIVATE" } else { "PRIVÉ" }, r.short()),
+        "name": name,
         "protocol": 2225,
         "version": "1.26.66",
         "level": r.say("Connecte-toi à DevHub", "Sign in to DevHub"),
@@ -451,7 +462,9 @@ mod tests {
             let legacy: Vec<u16> = legacy_kick(&r)[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
             [minecraft_status(&r, 767), minecraft_disconnect(&r), bedrock, String::from_utf16_lossy(&legacy), text(&r), r.sentence()]
         };
-        let nethernet = |lang: Lang| String::from_utf8(nethernet_status(&Refusal { lang, ..refusal() })).unwrap();
+        let nethernet = |lang: Lang| String::from_utf8(nethernet_status_at(&Refusal { lang, ..refusal() }, 0)).unwrap();
+        let hint = String::from_utf8(nethernet_status_at(&refusal(), 8)).unwrap();
+        assert!(hint.contains("Connecte-toi sur ce lien !") && !hint.contains("/a/K7F3QZ2M"), "{hint}");
         assert!(nethernet(Lang::Fr).starts_with("HTTP/1.1 200 OK\r\n") && nethernet(Lang::Fr).contains("dev.example.com/a/K7F3QZ2M"));
         let (head, body) = nethernet(Lang::En).split_once("\r\n\r\n").map(|(h, b)| (h.to_string(), b.to_string())).unwrap();
         assert!(head.contains(&format!("Content-Length: {}", body.len())));
