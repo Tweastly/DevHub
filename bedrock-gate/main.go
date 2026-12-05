@@ -11,7 +11,7 @@
 // server's public address (-public-ip).
 //
 // The game protocol is the bare minimum: answer RequestNetworkSettings with
-// NetworkSettings (no compression), wait for the next batch (the Login), and send a
+// NetworkSettings (flate, above 65535 bytes: never used), wait for the next batch (the Login), and send a
 // Disconnect with the message. NetherNet needs no Minecraft encryption (DTLS already
 // encrypts the channel), so nothing about the player's account is checked or kept.
 package main
@@ -49,10 +49,12 @@ const (
 	idNetworkSettings        = 0x8f
 	idRequestNetworkSettings = 0xc1
 	disconnectReasonKicked   = 55
-	compressionNone          = 0xffff
-	defaultMessage           = "§6Serveur privé§r\nConnecte-toi à DevHub pour entrer."
-	messageTTL               = 2 * time.Minute
-	maxMessage               = 2048
+	compressionFlate         = 0
+	// Every batch of ours is below it, so none is compressed: each starts with 0xff.
+	compressionThreshold = 0xffff
+	defaultMessage       = "§6Serveur privé§r\nConnecte-toi à DevHub pour entrer."
+	messageTTL           = 2 * time.Minute
+	maxMessage           = 2048
 )
 
 func main() {
@@ -256,8 +258,9 @@ func batch(pk []byte) []byte {
 
 func networkSettings() []byte {
 	b := binary.AppendUvarint(nil, idNetworkSettings)
-	b = binary.LittleEndian.AppendUint16(b, 0) // threshold
-	b = binary.LittleEndian.AppendUint16(b, compressionNone)
+	// "No compression" (0xffff) isn't an algorithm the game knows: flate, never used.
+	b = binary.LittleEndian.AppendUint16(b, compressionThreshold)
+	b = binary.LittleEndian.AppendUint16(b, compressionFlate)
 	b = append(b, 0, 0) // client throttle: off, threshold 0
 	return binary.LittleEndian.AppendUint32(b, math.Float32bits(0))
 }
