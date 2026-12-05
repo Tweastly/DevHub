@@ -352,10 +352,12 @@ fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
 }
 
 /// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole, in
-/// plain text (it writes "§" codes as they are there, so there are none). No QR code: its
-/// blocks are shorter than a line, and the stripes left between lines stop phones reading it.
+/// plain text (it writes "§" codes as they are there, so there are none). The QR code uses the
+/// glyphs of the font pack the gate sends (`Qr::glyphs`), not the screen's blocks: those are
+/// shorter than a line, and the stripes left between lines stop phones reading it. Without the
+/// pack, the glyphs show as empty boxes under the text.
 pub fn bedrock_disconnect(r: &Refusal) -> String {
-    format!(
+    let mut out = format!(
         "{}\n\n{}\n{}\n\n{}",
         r.say("Serveur privé", "Private server"),
         r.say(
@@ -367,7 +369,15 @@ pub fn bedrock_disconnect(r: &Refusal) -> String {
             "Puis reviens et rejoins le serveur.",
             "Then come back and join the server."
         )
-    )
+    );
+    if let Some(q) = Qr::new(&r.qr, 2) {
+        out.push_str(&format!(
+            "\n\n{}\n{}",
+            r.say("Ou scanne ce QR code :", "Or scan this QR code:"),
+            q.glyphs()
+        ));
+    }
+    out
 }
 
 /// A refused TCP connection that isn't answered here: a Bedrock join, for the gate.
@@ -599,10 +609,11 @@ mod tests {
                 && !screen.contains("Private"),
             "{screen}"
         );
-        // No QR code: the screen's blocks are 35 px tall for 50 px lines (1.26.65), and no
-        // glyph is taller, so a code drawn there has a dark stripe under each line and
-        // doesn't scan (tried with a phone).
+        // The QR code is drawn with the gate's font pack glyphs (U+E900–E903), not with the
+        // screen's blocks: those are 35 px tall for 50 px lines (1.26.65) and leave a dark
+        // stripe under each line (tried with a phone).
         assert!(!screen.contains(['█', '▀', '▄']));
+        assert!(screen.contains("Ou scanne ce QR code :\n\u{E900}"));
         assert_eq!(v["level"], "Sign in to DevHub");
         for out in all(Lang::Fr) {
             assert!(
