@@ -2387,3 +2387,9 @@ indique pour qui est l'invitation	say who the invitation is for
 tu ne peux pas retirer cette invitation	you can't take back this invitation
 Invitation retirée.	Invitation taken back.
 invité « 	guest « 
+Le message « connecte-toi sur … » s'affiche dans cette langue pour tous les joueurs de ce projet : le jeu ne dit pas la langue du joueur avant que DevHub réponde.	The “sign in at …” message shows in this language for all the players of this project: the game doesn't tell the player's language before DevHub answers.
+seule une personne qui gère ce projet peut changer la langue	only someone who manages this project can change the language
+Langue des messages enregistrée.	Message language saved.
+ce que voit un joueur refusé	what a refused player sees
+Langue des messages	Message language
+Français et anglais	French and English

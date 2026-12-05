@@ -1906,6 +1906,11 @@ pub fn port_access_retarget(c: &Connection, old: &str, new: Option<&str>) {
         Some(n) => c.execute("UPDATE port_invites SET project = ?2 WHERE project = ?1", params![old, n]),
         None => c.execute("DELETE FROM port_invites WHERE project = ?1", [old]),
     };
+    // The language of its refusals (`portguard::lang_key`).
+    let _ = match new {
+        Some(n) => c.execute("UPDATE OR REPLACE settings SET key = ?2 WHERE key = ?1", params![format!("port_lang:{old}"), format!("port_lang:{n}")]),
+        None => c.execute("DELETE FROM settings WHERE key = ?1", [format!("port_lang:{old}")]),
+    };
 }
 
 /// An invitation to open a project's private ports without a DevHub profile.

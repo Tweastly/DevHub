@@ -176,6 +176,7 @@ fn body(st: &AppState, ctx: &Ctx, unit: &str, ip: &str, shown: &str, code: Optio
             }
         }
         @if manages {
+            (lang_card(st, unit, &back))
             (invitations(st, unit, &back, q.get("invite_link").map(String::as_str)))
         }
         @if !refused.is_empty() {
@@ -467,4 +468,52 @@ pub async fn invite_revoke(State(st): State<AppState>, jar: CookieJar, Path(id):
     db::port_invite_revoke(&c, id);
     db::audit(&c, &who.actor(), "port-invite-revoke", &format!("{} → {}", i.project, i.label));
     Ok(Redirect::to(&crate::with_param(&back, "ok", "Invitation retirée.")))
+}
+
+// ---------- Language of the refusals ----------
+
+/// The language the game shows a refused player (who manages the project): the games don't
+/// say the player's before DevHub answers.
+fn lang_card(st: &AppState, unit: &str, back: &str) -> Markup {
+    let now = portguard::lang_of(st, unit);
+    html! {
+        div.card style="margin-top:20px" #lang {
+            div.card-h { h3 { "Langue des messages" } span.sub { "ce que voit un joueur refusé" } }
+            div.card-b {
+                form.acc-inv method="post" action="/access/lang" {
+                    input type="hidden" name="project" value=(unit);
+                    input type="hidden" name="back" value=(back);
+                    select name="lang" aria-label="Langue des messages" {
+                        @for (l, code, label) in portguard::reply::Lang::ALL { option value=(code) selected[l == now] { (label) } }
+                    }
+                    button.btn { "Enregistrer" }
+                }
+                p.help { "Le message « connecte-toi sur … » s'affiche dans cette langue pour tous les joueurs de ce projet : le jeu ne dit pas la langue du joueur avant que DevHub réponde." }
+            }
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct SetLang {
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    lang: String,
+    #[serde(default)]
+    back: String,
+}
+
+pub async fn set_lang(State(st): State<AppState>, jar: CookieJar, Form(f): Form<SetLang>) -> Result<Redirect, Response> {
+    let back = Some(f.back.clone()).filter(|b| b.starts_with("/access") && !b.contains('\\')).unwrap_or_else(|| format!("/access?project={}", f.project));
+    let Some(who) = crate::auth::current_profile(&st, &jar) else { return Err(sign_in(&st, &back)) };
+    if !who.manages(&f.project) {
+        return Ok(Redirect::to(&crate::with_param(&back, "err", "seule une personne qui gère ce projet peut changer la langue")));
+    }
+    let lang = portguard::reply::Lang::of(Some(f.lang.as_str()));
+    let c = st.db.lock().unwrap();
+    let stored = (lang != portguard::reply::Lang::Fr).then_some(lang.code());
+    db::set_setting(&c, &portguard::lang_key(&f.project), stored).map_err(|e| Redirect::to(&crate::with_param(&back, "err", &format!("{e:#}"))).into_response())?;
+    db::audit(&c, &who.actor(), "port-lang", &format!("{} → {}", f.project, lang.code()));
+    Ok(Redirect::to(&crate::with_param(&back, "ok", "Langue des messages enregistrée.")))
 }
