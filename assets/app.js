@@ -285,6 +285,13 @@
     el.popover = 'manual';
     try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch { /* not in the page */ }
   }
+  // A window opened while the message shows goes under it, not over it.
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    showModal.call(this);
+    const t = $('#toast');
+    if (t && !t.hidden) onTop(t);
+  };
   document.addEventListener('submit', async e => {
     const f = e.target;
     if (e.defaultPrevented || fMethod(f) !== 'post' || native(f)) return;
