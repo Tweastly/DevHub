@@ -352,10 +352,29 @@ func fontPack() (*resource.Pack, error) {
 	}
 	// The game keeps a pack by its UUID and version: change the version whenever the
 	// sheet changes, or players keep the old one.
-	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,1],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,1]}]}`, packUUID, moduleUUID)
+	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,2],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,2]}]}`, packUUID, moduleUUID)
 	var zipped bytes.Buffer
 	z := zip.NewWriter(&zipped)
-	for name, data := range map[string][]byte{"manifest.json": []byte(manifest), "font/glyph_E9.png": img.Bytes()} {
+	// Texts of the loading and disconnect screens, changed so a player can see the pack
+	// applied (they are shown once the pack is loaded).
+	var lang strings.Builder
+	for _, kv := range [][2]string{
+		{"progressScreen.message.building", "DevHub : pack appliqué !"},
+		{"progressScreen.loading", "DevHub : pack appliqué !"},
+		{"progressScreen.title.loading", "DevHub%1"},
+		{"progressScreen.message.done", "DevHub : pack appliqué !"},
+		{"disconnectionScreen.disconnected", "DevHub : pack appliqué"},
+	} {
+		lang.WriteString(kv[0] + "=" + kv[1] + "\t#\n")
+	}
+	files := map[string][]byte{
+		"manifest.json":        []byte(manifest),
+		"font/glyph_E9.png":    img.Bytes(),
+		"texts/languages.json": []byte(`["en_US","fr_FR"]`),
+		"texts/en_US.lang":     []byte(lang.String()),
+		"texts/fr_FR.lang":     []byte(lang.String()),
+	}
+	for name, data := range files {
 		w, err := z.Create(name)
 		if err != nil {
 			return nil, err
