@@ -22,6 +22,8 @@ const DATA = arg('data', process.env.DEVHUB_DATA || '');
 const OUT = path.resolve(arg('out', 'demo-site'));
 const MAX_PAGES = +arg('max-pages', 700);
 const HERE = __dirname;
+// Appended to the demo's own files (?v=): a new build never runs with yesterday's scripts.
+const VER = (process.env.GITHUB_SHA || Date.now().toString(36)).slice(0, 10);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log('[demo]', ...a);
 
@@ -378,7 +380,7 @@ function build(statsByLang) {
     });
     // External addresses of the projects (they don't exist): "localhost" links say so.
     html = html.replace(/(<a\b[^>]*?\s)href="https?:\/\/(localhost|127\.0\.0\.1|[a-z0-9.-]*example\.com)[^"]*"/g, '$1href="#" data-demo-off');
-    const head = `<script>window.DEMO_SELF=${JSON.stringify(self)}</script><script src="demo-map.js"></script><script src="demo.js"></script><script src="demo-ready.js" defer></script><link rel="stylesheet" href="demo.css">`;
+    const head = `<script>window.DEMO_SELF=${JSON.stringify(self)}</script><script src="demo-map.js?v=${VER}"></script><script src="demo.js?v=${VER}"></script><script src="demo-ready.js?v=${VER}" defer></script><link rel="stylesheet" href="demo.css?v=${VER}">`;
     html = html.replace(/<head>/i, m => m + head);
     return scrub(html);
   };
@@ -404,6 +406,9 @@ function build(statsByLang) {
   fs.mkdirSync(path.join(OUT, 'data', 'fonts'), { recursive: true });
   for (const f of fs.readdirSync(fonts)) if (f.endsWith('.woff2')) fs.copyFileSync(path.join(fonts, f), path.join(OUT, 'data', 'fonts', f));
   fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
+  // Cloudflare Pages: browsers check every file again (a new build shows at once), the fonts
+  // excepted.
+  fs.writeFileSync(path.join(OUT, '_headers'), '/*\n  Cache-Control: no-cache\n/data/fonts/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n');
   fs.writeFileSync(path.join(OUT, '404.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${'./'}"><title>DevHub · démo</title><a href="./">Démo de DevHub</a>\n`);
   return map;
 }
