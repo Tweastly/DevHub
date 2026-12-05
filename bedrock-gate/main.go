@@ -12,7 +12,8 @@
 //
 // The game protocol is gophertunnel's: the login (nothing about the player's account is
 // checked or kept), the font pack (`fontPack`: square glyphs DevHub draws a QR code with,
-// since the game's own blocks are shorter than a line), then a Disconnect with the message.
+// since the game's own blocks are shorter than a line), the message in a form, then back to the
+// menu (or the message on the disconnection screen if the world can't be opened).
 package main
 
 import (
@@ -273,8 +274,9 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 			return
 		}
 	}
-	log.Info("joueur renvoyé avec le message", "formulaire", answered)
-	_ = l.Disconnect(conn, text)
+	// The form showed the message: back to the menu, without the game's disconnection screen.
+	log.Info("joueur renvoyé au menu", "formulaire", answered)
+	_ = l.Disconnect(conn, "")
 }
 
 // formWait is how long the form stays before the player is sent away anyway.

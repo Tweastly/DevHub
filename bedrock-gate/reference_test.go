@@ -59,8 +59,8 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 	if err := conn.DoSpawn(); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-	// In the world: the message comes in a form, then, once it is closed, on the
-	// disconnect screen.
+	// In the world: the message comes in a form; once it is closed, the player is sent
+	// back to the menu.
 	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 	sawForm := false
 	for {
@@ -69,9 +69,12 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 			if !sawForm {
 				t.Fatalf("no form before the end: %v", err)
 			}
-			if !strings.Contains(err.Error(), "Serveur privé\nlien") || strings.ContainsFunc(err.Error(), isQRGlyph) {
-				t.Fatalf("the message isn't shown: %v", err)
+			// The form showed the message: the player goes back to the menu, without the
+			// game's disconnection screen and its text.
+			if strings.Contains(err.Error(), "Serveur privé") {
+				t.Fatalf("the disconnection screen is shown again: %v", err)
 			}
+			t.Logf("end: %v", err)
 			return
 		}
 		if f, ok := pk.(*packet.ModalFormRequest); ok && !sawForm {
