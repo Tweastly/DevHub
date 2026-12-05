@@ -3,6 +3,7 @@
 //! Shared by the web panel and the admin MCP server, like `ops`.
 
 use crate::{db, docker, ops, AppState};
+use std::collections::BTreeMap;
 
 type R<T> = Result<T, String>;
 
@@ -139,6 +140,7 @@ pub async fn regroup(st: &AppState, input: &str, members: &[String], actor: &str
             .unwrap_or_default(),
         // Only projects are pinned: a pinned container pins the project it joins.
         pinned: chosen.iter().any(|p| p.pinned),
+        env: Default::default(),
     };
     let names: Vec<String> = chosen.iter().map(|p| p.name.clone()).collect();
     {
@@ -187,6 +189,10 @@ pub async fn ungroup(st: &AppState, name: &str, actor: &str) -> R<()> {
                 p.alias = Some(p.short_name().to_string());
             }
             p.stack = None;
+            // The project's variables become each container's own: nothing changes inside.
+            for (k, v) in &stack.env {
+                p.env.entry(k.clone()).or_insert_with(|| v.clone());
+            }
             p.pinned = keep_pin.as_deref() == Some(p.name.as_str());
             for o in names.iter().filter(|o| **o != p.name) {
                 if !p.links.contains(o) {
@@ -291,6 +297,115 @@ pub async fn delete(st: &AppState, name: &str, keep_data: bool, actor: &str) -> 
     db::forget_color(&c, name);
     db::audit(&c, actor, "stack.delete", name);
     Ok(())
+}
+
+/// Variables given to all the project's containers (a container's own win on a same name).
+/// Each container that exists is recreated to get them; their files are kept.
+pub async fn set_env(st: &AppState, name: &str, env: BTreeMap<String, String>, actor: &str) -> R<()> {
+    if let Some(k) = env.keys().find(|k| !ops::valid_env_key(k)) {
+        return Err(format!("Nom de variable invalide : {k} (lettres, chiffres et _, sans commencer par un chiffre)."));
+    }
+    let (mut s, _) = load(st, name)?;
+    if s.env == env {
+        return Ok(());
+    }
+    s.env = env;
+    db::save_stack(&st.db.lock().unwrap(), &s).map_err(internal)?;
+    let (_, members) = load(st, name)?;
+    let mut failed = Vec::new();
+    for m in &members {
+        if docker::state(&st.docker, &m.name).await == "absent" {
+            continue; // still building, or failed: the next build reads them
+        }
+        if let Err(e) = docker::create(&st.docker, m, &st.limits()).await {
+            failed.push(format!("{} : {e:#}", m.name));
+        }
+    }
+    db::audit(&st.db.lock().unwrap(), actor, "stack.env", &format!("{name} ({} vars)", s.env.len()));
+    if failed.is_empty() { Ok(()) } else { Err(failed.join(" · ")) }
+}
+
+/// Starts all the project's containers again when the server or Docker restarts, or none.
+pub async fn set_autostart(st: &AppState, name: &str, on: bool, actor: &str) -> R<()> {
+    let (_, members) = load(st, name)?;
+    let mut failed = Vec::new();
+    for m in members.iter().filter(|m| m.autostart != on) {
+        if let Err(e) = ops::apply(st, &m.name, ops::Change::Autostart(on), actor).await {
+            failed.push(format!("{} : {e}", m.name));
+        }
+    }
+    if failed.is_empty() { Ok(()) } else { Err(failed.join(" · ")) }
+}
+
+/// The containers whose access the project's switch sets: those with a web address.
+pub fn web_members(members: &[db::Project]) -> Vec<&db::Project> {
+    members.iter().filter(|m| m.first_http().is_some()).collect()
+}
+
+/// Public (anyone) or private (DevHub profiles signed in) for all the project's web containers.
+pub async fn set_public(st: &AppState, name: &str, public: bool, actor: &str) -> R<usize> {
+    let (_, members) = load(st, name)?;
+    let web = web_members(&members);
+    if web.is_empty() {
+        return Err("aucun conteneur du projet n'a d'adresse web".into());
+    }
+    let mut failed = Vec::new();
+    for m in web.iter().filter(|m| m.public != public) {
+        if let Err(e) = ops::apply(st, &m.name, ops::Change::SetPublic(public), actor).await {
+            failed.push(format!("{} : {e}", m.name));
+        }
+    }
+    if failed.is_empty() { Ok(web.len()) } else { Err(failed.join(" · ")) }
+}
+
+/// The project's colour (avatar, charts), under its identifier like a project of one container.
+pub fn set_color(st: &AppState, name: &str, hue: i64) -> R<()> {
+    load(st, name)?;
+    db::set_color(&st.db.lock().unwrap(), name, hue).map_err(internal)
+}
+
+/// New limits for some of the project's containers, at once: (container, RAM in MB, CPUs),
+/// None = the server-wide default. Checked against the project's ceilings as a whole, then
+/// applied lowest first, so that no step goes above them on the way.
+pub async fn set_limits(st: &AppState, name: &str, wanted: Vec<(String, Option<i64>, Option<f64>)>, actor: &str) -> R<usize> {
+    let (s, members) = load(st, name)?;
+    let mut changes = Vec::new();
+    for (c, mem, cpu) in wanted {
+        let Some(m) = members.iter().find(|m| m.name == c) else {
+            return Err(format!("{c} n'est pas un conteneur de {name}"));
+        };
+        if m.memory_mb != mem || m.cpus != cpu {
+            changes.push((m, mem, cpu));
+        }
+    }
+    if changes.is_empty() {
+        return Ok(0);
+    }
+    let after: Vec<db::Project> = members
+        .iter()
+        .map(|m| match changes.iter().find(|(c, ..)| c.name == m.name) {
+            Some((_, mem, cpu)) => db::Project { memory_mb: *mem, cpus: *cpu, ..m.clone() },
+            None => m.clone(),
+        })
+        .collect();
+    let (mem, cpu) = allotted(st, &after);
+    if let Some(cap) = s.memory_mb.filter(|cap| mem > *cap) {
+        return Err(format!("plafond du projet {name} dépassé : {mem} Mo de RAM pour {cap} Mo. Baisse une limite ou relève le plafond."));
+    }
+    if let Some(cap) = s.cpus.filter(|cap| cpu > *cap + 1e-9) {
+        return Err(format!("plafond du projet {name} dépassé : {cpu} vCPU pour {cap}. Baisse une limite ou relève le plafond."));
+    }
+    changes.sort_by(|a, b| {
+        let d = |(m, mem, cpu): &(&db::Project, Option<i64>, Option<f64>)| {
+            (mem.unwrap_or_else(|| st.default_mb()) - mem_of(st, m)) as f64 + (cpu.unwrap_or_else(|| st.default_cpus()) - cpus_of(st, m)) * 1024.0
+        };
+        d(a).total_cmp(&d(b))
+    });
+    let n = changes.len();
+    for (m, mem, cpu) in changes {
+        ops::apply(st, &m.name, ops::Change::Resources { memory_mb: mem, cpus: cpu }, actor).await.map_err(|e| format!("{} : {e}", m.short_label()))?;
+    }
+    Ok(n)
 }
 
 /// Ceilings for the whole project (None = none). Refused below what its containers already have.
@@ -427,6 +542,7 @@ pub fn former_piles(projects: &[db::Project], taken: &dyn Fn(&str) -> bool) -> V
 #[cfg(test)]
 mod tests {
     use crate::db::{self, Project};
+    use std::collections::BTreeMap;
 
     fn proj(name: &str, alias: Option<&str>, template: &str) -> Project {
         Project {
@@ -459,6 +575,7 @@ mod tests {
             networks: Vec::new(),
             taken_from: None,
             title: String::new(),
+            stack_env: Default::default(),
         }
     }
 
@@ -591,6 +708,52 @@ mod tests {
         let c = st.db.lock().unwrap();
         assert!(db::get_project(&c, "shop-web").unwrap().unwrap().pinned, "the container that served the project keeps the pin");
         assert!(!db::get_project(&c, "shop-api").unwrap().unwrap().pinned);
+    }
+
+    #[tokio::test]
+    async fn the_projects_variables_reach_its_containers_and_stay_when_taken_apart() {
+        let st = crate::compose::tests::state(":memory:");
+        let mut web = proj("shop-web", None, "custom");
+        web.env.insert("LOG_LEVEL".into(), "info".into());
+        let api = proj("shop-api", None, "custom");
+        for p in [&web, &api] {
+            db::save_project(&st.db.lock().unwrap(), p).unwrap();
+        }
+        super::regroup(&st, "shop", &["shop-web".into(), "shop-api".into()], "test").await.unwrap();
+        let env = BTreeMap::from([("APP_ENV".to_string(), "production".to_string()), ("LOG_LEVEL".to_string(), "debug".to_string())]);
+        // Containers absent from Docker: only the record changes, the next build reads it.
+        super::set_env(&st, "shop", env.clone(), "test").await.unwrap();
+        assert!(super::set_env(&st, "shop", BTreeMap::from([("1BAD".to_string(), String::new())]), "test").await.is_err());
+        {
+            let c = st.db.lock().unwrap();
+            assert_eq!(db::get_stack(&c, "shop").unwrap().env, env);
+            let web = db::get_project(&c, "shop-web").unwrap().unwrap();
+            assert_eq!(web.stack_env, env, "read with the container");
+            assert_eq!(web.effective_env().get("LOG_LEVEL").map(String::as_str), Some("info"), "its own wins");
+            assert_eq!(web.effective_env().get("APP_ENV").map(String::as_str), Some("production"));
+            assert!(!web.env.contains_key("APP_ENV"), "never saved with the container");
+            let api = db::get_project(&c, "shop-api").unwrap().unwrap();
+            assert_eq!(api.effective_env().get("LOG_LEVEL").map(String::as_str), Some("debug"));
+        }
+        super::ungroup(&st, "shop", "test").await.unwrap();
+        let c = st.db.lock().unwrap();
+        let web = db::get_project(&c, "shop-web").unwrap().unwrap();
+        let api = db::get_project(&c, "shop-api").unwrap().unwrap();
+        assert!(web.stack_env.is_empty() && api.stack_env.is_empty());
+        assert_eq!(web.env.get("LOG_LEVEL").map(String::as_str), Some("info"));
+        assert_eq!(web.env.get("APP_ENV").map(String::as_str), Some("production"), "the project's become its own");
+        assert_eq!(api.env, env);
+    }
+
+    #[test]
+    fn the_access_switch_counts_web_containers_only() {
+        let mut web = proj("s-web", None, "custom");
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        let worker = proj("s-worker", None, "custom");
+        let members = [web, worker];
+        let w = super::web_members(&members);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].name, "s-web");
     }
 
     #[test]
@@ -898,6 +1061,7 @@ mod add_tests {
             networks: vec![],
             taken_from: None,
             title: String::new(),
+            stack_env: Default::default(),
         }
     }
 

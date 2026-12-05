@@ -2208,3 +2208,58 @@ Le conteneur est recréé, les fichiers sont gardés.	The container is recreated
 Il le joindra par son nom, sur le réseau privé de l'autre projet. L'autre ne le joint pas en retour.	It will reach it by its name, on the other project's private network. The other one doesn't reach it back.
 Conteneur qui joint	Container that reaches
 chaque cadre est le réseau privé d'un projet	each box is a project's private network
+Adresse et accès	Address and access
+nom, apparence et place dans la barre latérale	name, look and place in the sidebar
+ce que sert l'adresse du projet, et pour qui	what the project's address serves, and to whom
+Celui que sert 	The one served on 
+Ouvert à tous. Sinon, réservé aux profils DevHub connectés. Vaut pour 	Open to anyone. Otherwise, only for signed-in DevHub profiles. Applies to 
+son conteneur web	its web container
+ conteneurs web	 web containers
+ Aujourd'hui : 	 Right now: 
+Chemins et domaines	Paths and domains
+Ouvrir l'onglet Réseau	Open the Network tab
+Mener un chemin de l'adresse vers un autre conteneur, ajouter un nom de domaine.	Send a path of the address to another container, add a domain name.
+limite de chaque conteneur, plafond du projet	each container's limit, the project's ceiling
+>Réservé	Reserved
+Sans plafond.	No ceiling.
+Plafond du projet.	Project ceiling.
+ Mo utilisés	 MB used
+Laisse vide pour le défaut (	Leave empty for the default (
+Vide = pas de plafond. Les limites des conteneurs, additionnées, ne le dépassent pas.	Empty = no ceiling. The containers' limits, added up, stay below it.
+RAM max de 	Max RAM of 
+CPU max de 	Max CPU of 
+quand et dans quel ordre ses conteneurs démarrent	when and in which order its containers start
+Relance tous ses conteneurs quand le serveur ou Docker redémarre.	Starts all its containers again when the server or Docker restarts.
+Ordre de démarrage	Start order
+Bases et caches d'abord, le conteneur d'entrée en dernier. « Tout arrêter » suit l'ordre inverse.	Databases and caches first, the entry container last. "Stop all" goes the other way.
+Le mode de lancement (service ou environnement de dev) se règle dans les Paramètres de chaque conteneur.	The launch mode (service or dev environment) is set in each container's Settings.
+communes à tous les conteneurs du projet	shared by all the project's containers
+remplacée dans 	overridden in 
+Recréer les conteneurs ?	Recreate the containers?
+Tous les conteneurs du projet sont recréés pour recevoir la variable. Fichiers et volumes sont gardés.	All the project's containers are recreated to get the variable. Files and volumes are kept.
+Chaque conteneur les reçoit en plus des siennes ; une variable du conteneur du même nom garde la priorité. Chaque changement recrée les conteneurs (fichiers et volumes gardés).	Each container gets them on top of its own; a container's variable with the same name wins. Each change recreates the containers (files and volumes kept).
+Appliquer les variables du projet ?	Apply the project's variables?
+Tous les conteneurs du projet sont recréés pour les prendre en compte, les fichiers sont gardés.	All the project's containers are recreated to use them, the files are kept.
+Remplacer toutes les variables du projet	Replace all the project's variables
+Les conteneurs sont recréés sans cette variable (sauf ceux qui ont la leur). Si l'app en a besoin, elle peut ne plus démarrer.	The containers are recreated without this variable (except those that have their own). If the app needs it, it may no longer start.
+ports, volumes et réglages propres : dans les Paramètres de chacun	ports, volumes and their own settings: in each one's Settings
+Reçues du projet	From the project
+Modifier dans le projet	Edit in the project
+remplacée par la variable du conteneur	overridden by the container's variable
+Rendre le projet privé ?	Make the project private?
+Rendre le projet public ?	Make the project public?
+Seuls les profils DevHub connectés pourront ouvrir ses adresses.	Only signed-in DevHub profiles will be able to open its addresses.
+Tout le monde pourra ouvrir ses adresses, sans connexion à DevHub.	Anyone will be able to open its addresses, without signing in to DevHub.
+Le projet est public.	The project is public.
+Le projet est privé.	The project is private.
+Rien n'a changé.	Nothing changed.
+Limites enregistrées, appliquées sans redémarrage.	Limits saved, applied without a restart.
+Variables du projet enregistrées, conteneurs recréés.	Project variables saved, containers recreated.
+Démarrage automatique activé pour tout le projet.	Automatic start turned on for the whole project.
+Démarrage automatique désactivé pour tout le projet.	Automatic start turned off for the whole project.
+aucun conteneur du projet n'a d'adresse web	no container of the project has a web address
+teinte invalide	invalid hue
+Nom de variable invalide : 	Invalid variable name: 
+ (lettres, chiffres et _, sans commencer par un chiffre).	 (letters, digits and _, not starting with a digit).
+ Mo. Baisse une limite ou relève le plafond.	 MB. Lower a limit or raise the ceiling.
+. Baisse une limite ou relève le plafond.	. Lower a limit or raise the ceiling.

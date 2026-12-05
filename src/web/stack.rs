@@ -1421,7 +1421,8 @@ pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     picker(st, jar, name, Tab::Terminal).await
 }
 
-/// GET /stacks/{name}/settings.
+/// GET /stacks/{name}/settings: like a container's, a menu « Sur cette page » beside the
+/// cards, with what is set for the whole project (its containers' own settings stay theirs).
 pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
     let ctx = ctx(&st, &jar)?;
@@ -1429,83 +1430,256 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let n = &v.stack.name;
     let base = format!("/stacks/{n}");
     let here = format!("{base}/settings");
+    let members = v.members();
     let web: Vec<&Row> = v.rows.iter().filter(|r| r.p.first_http().is_some()).collect();
+    let public_n = web.iter().filter(|r| r.p.public).count();
+    let all_public = !web.is_empty() && public_n == web.len();
+    let auto_n = members.iter().filter(|p| p.autostart).count();
+    let all_auto = !members.is_empty() && auto_n == members.len();
+    let order = stacks::start_order(&members, v.entry_name());
+    let by_name = |c: &str| v.rows.iter().find(|r| r.p.name == c);
+    let env = &v.stack.env;
+    let env_text: String = env.iter().map(|(k, val)| format!("{k}={val}\n")).collect();
+    let def_mb = ctx.default_mb();
+    let def_cpu = ctx.default_cpus();
+    let (mem, cpus) = stacks::allotted(&ctx.st, &members);
+    let used: u64 = v.rows.iter().map(|r| mb(r.s.mem_used)).sum();
+    let fmt_cpu = |c: f64| format!("{c:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+    let gen = format!("{here}#general");
     let body = html! {
         (flash(&q))
-        div.stack.sset {
-            section.card #general {
-                div.card-h { h3 { "Général" } span.sub { "ce que la liste des projets affiche" } }
-                form.card-b method="post" action={(base) "/describe"} {
-                    (back_field(&here))
-                    label.field {
-                        span.lbl { "Nom" }
-                        input name="title" required maxlength="60" value=(v.stack.label()) placeholder="La Boutique";
-                        p.help { "Affiché partout. Identifiant : " code { (n) } " (adresse, conteneurs, MCP), il ne change pas." }
-                    }
-                    label.field style="margin-top:12px" { span.lbl { "Description" } input name="description" maxlength="140" value=(v.stack.description) placeholder="Boutique en ligne : front, API, cache et base"; }
-                    button.btn style="margin-top:12px" { "Enregistrer" }
-                }
-                div.card-b.gen style="border-top:1px solid var(--border)" {
-                    // Same storage and routes as a project of one container: under its identifier.
-                    (super::project::logo_row(&ctx, n, &format!("/projects/{n}")))
-                    form.gen-row method="post" action={(base) (if v.stack.pinned { "/unpin" } else { "/pin" })} {
-                        (back_field(&format!("{here}#general")))
-                        div.gen-l { b { "Épinglé" } p.help { "Affiché en haut de la barre latérale." } }
-                        div.gen-r { button.switch role="switch" aria-checked=(v.stack.pinned) aria-label="Épingler" { span {} } }
-                    }
-                }
+        div style="display:grid;grid-template-columns:180px minmax(0,1fr);gap:26px;align-items:start" class="settings-grid" {
+            nav.nav.hide-m style="position:sticky;top:84px" {
+                div.nav-label style="padding-top:0" { "Sur cette page" }
+                a href="#general" { "Général" }
+                a href="#address" { "Adresse et accès" }
+                a href="#resources" { "Ressources" }
+                a href="#launch" { "Lancement" }
+                a href="#env" { "Variables d'environnement" span.count { (env.len()) } }
+                a href="#containers" { "Conteneurs" span.count { (v.rows.len()) } }
+                @if ctx.profile.admin { a href="#danger" style="color:var(--err)" { "Zone dangereuse" } }
             }
-            section.card #entry {
-                div.card-h { h3 { "Conteneur d'entrée" } span.sub { "celui que sert l'adresse du projet" } }
-                form.card-b method="post" action={(base) "/entry"} {
-                    (back_field(&here))
-                    @if web.is_empty() {
-                        p.muted { "Aucun conteneur n'a de port web : le projet n'a pas d'adresse." }
-                    } @else {
-                        label.field {
-                            span.lbl { "Servi sur " @if let Some(u) = &v.url { span.mono { (host_of(u)) } } @else { "l'adresse du projet" } }
-                            select.sel name="entry" style="max-width:360px" {
-                                option value="" selected[v.stack.entry.is_none()] { "Automatique (" (v.entry.as_ref().map(|e| e.short_name()).unwrap_or("—")) ")" }
-                                @for r in &web { option value=(r.p.name) selected[v.stack.entry.as_deref() == Some(r.p.name.as_str())] { (r.p.short_name()) " · port " (r.p.first_http().map(|m| m.container).unwrap_or(0)) } }
+            div.stack.sset {
+                section.card #general {
+                    div.card-h { h3 { "Général" } span.sub { "nom, apparence et place dans la barre latérale" } }
+                    div.card-b.gen {
+                        // Same storage and routes as a project of one container: under its identifier.
+                        (super::project::logo_row(&ctx, n, &format!("/projects/{n}")))
+                        (super::project::hue_row(ctx.hue(n), &format!("{base}/color"), &gen))
+                        form.gen-row method="post" action={(base) "/describe"} {
+                            (back_field(&gen))
+                            div.gen-l { b { "Nom" } p.help { "Affiché partout. Identifiant : " code { (n) } " (adresse, conteneurs, MCP), il ne change pas." } }
+                            div.gen-r.row {
+                                input name="title" required maxlength="60" value=(v.stack.label()) placeholder="La Boutique" autocomplete="off" style="flex:1;min-width:0";
+                                button.btn.sm { "Enregistrer" }
                             }
                         }
-                        button.btn style="margin-top:12px" { "Enregistrer" }
-                    }
-                }
-            }
-            section.card #caps {
-                div.card-h { h3 { "Plafond du projet" } span.sub { "les limites de ses conteneurs, additionnées, ne le dépassent pas" } }
-                div.card-b { (caps_form(&v, &here)) p.help { "Vide = pas de plafond. Les limites de chaque conteneur se règlent dans ses propres Paramètres." } }
-            }
-            section.card #containers {
-                div.card-h { h3 { "Conteneurs" } span.sub { "variables, ports et limites : dans les Paramètres de chacun" } }
-                @for r in &v.rows {
-                    @let role = Role::of(&r.p, v.entry_name());
-                    a.list-row href={"/projects/" (r.p.name) "/settings"} {
-                        span.cic { (icon(container_icon(&ctx, &r.p, role))) }
-                        span.t { b.mono { (r.p.short_name()) } " " span.mono.dim { (r.p.name) } }
-                        (icon_c("arrow-right", "sm"))
-                    }
-                }
-            }
-            @if ctx.profile.admin {
-                div.card.danger #danger {
-                    div.card-h { (icon("alert")) h3 { "Zone dangereuse" } }
-                    div.card-b {
-                        b { "Séparer le projet" }
-                        p.muted style="margin:4px 0 14px" { "Chaque conteneur redevient un projet à part, lié aux autres : ils se joignent toujours par leur nom. Rien n'est supprimé." }
-                        form method="post" action={(base) "/ungroup"} data-confirm={"Séparer " (n) " ?"} data-confirm-body="Chaque conteneur redevient un projet à part. L'adresse du projet et ses chemins disparaissent ; les conteneurs gardent leurs propres adresses." data-tone="warn" data-confirm-ok="Séparer" {
-                            (back_field(&here))
-                            button.btn { "Séparer le projet" }
+                        form.gen-row method="post" action={(base) "/describe"} {
+                            (back_field(&gen))
+                            div.gen-l { b { "Description" } p.help { "Une phrase, affichée sous le nom (140 caractères)." } }
+                            div.gen-r.row {
+                                input name="description" maxlength="140" value=(v.stack.description) placeholder="Boutique en ligne : front, API, cache et base" style="flex:1;min-width:0";
+                                button.btn.sm { "Enregistrer" }
+                            }
                         }
-                        hr style="margin:22px 0;border:0;border-top:1px solid var(--line)";
-                        b { "Supprimer " (n) }
-                        p.muted style="margin:4px 0 14px" { "Tous ses conteneurs (" (v.rows.len()) "), leurs ports et leurs adresses sont supprimés. Cette action est définitive." }
-                        form method="post" action={(base) "/delete"} data-confirm={"Supprimer définitivement " (n) " ?"} data-confirm-body="Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus." data-tone="danger" data-confirm-ok="Supprimer le projet" {
-                            (back_field(&here))
-                            label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder les volumes de données" }
-                            label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required placeholder=(n) autocomplete="off"; }
-                            button.btn.danger style="margin-top:14px" { (icon("trash")) "Supprimer le projet" }
+                        form.gen-row method="post" action={(base) (if v.stack.pinned { "/unpin" } else { "/pin" })} {
+                            (back_field(&gen))
+                            div.gen-l { b { "Épinglé" } p.help { "Affiché en haut de la barre latérale." } }
+                            div.gen-r { button.switch role="switch" aria-checked=(v.stack.pinned) aria-label="Épingler" { span {} } }
+                        }
+                    }
+                }
+                section.card #address {
+                    div.card-h { h3 { "Adresse et accès" } span.sub { "ce que sert l'adresse du projet, et pour qui" } }
+                    div.card-b.gen {
+                        form.gen-row method="post" action={(base) "/entry"} {
+                            (back_field(&format!("{here}#address")))
+                            div.gen-l {
+                                b { "Conteneur d'entrée" }
+                                p.help { "Celui que sert " @if let Some(u) = &v.url { span.mono { (host_of(u)) } } @else { "l'adresse du projet" } "." }
+                            }
+                            div.gen-r {
+                                @if web.is_empty() {
+                                    p.muted style="margin:0" { "Aucun conteneur n'a de port web : le projet n'a pas d'adresse." }
+                                } @else {
+                                    div.row {
+                                        select.sel name="entry" style="flex:1;min-width:0" {
+                                            option value="" selected[v.stack.entry.is_none()] { "Automatique (" (v.entry.as_ref().map(|e| e.short_name()).unwrap_or("—")) ")" }
+                                            @for r in &web { option value=(r.p.name) selected[v.stack.entry.as_deref() == Some(r.p.name.as_str())] { (r.p.short_name()) " · port " (r.p.first_http().map(|m| m.container).unwrap_or(0)) } }
+                                        }
+                                        button.btn.sm { "Enregistrer" }
+                                    }
+                                }
+                            }
+                        }
+                        @if !web.is_empty() {
+                            form.gen-row method="post" action={(base) "/public"}
+                                data-confirm=(if all_public { "Rendre le projet privé ?" } else { "Rendre le projet public ?" })
+                                data-confirm-body=(if all_public { "Seuls les profils DevHub connectés pourront ouvrir ses adresses." } else { "Tout le monde pourra ouvrir ses adresses, sans connexion à DevHub." })
+                                data-tone="warn" data-confirm-ok=(if all_public { "Rendre privé" } else { "Rendre public" }) {
+                                (back_field(&format!("{here}#address")))
+                                input type="hidden" name="on" value=(if all_public { "0" } else { "1" });
+                                div.gen-l {
+                                    b { "Public" }
+                                    p.help {
+                                        "Ouvert à tous. Sinon, réservé aux profils DevHub connectés. Vaut pour "
+                                        @if web.len() == 1 { "son conteneur web" } @else { "ses " (web.len()) " conteneurs web" } "."
+                                        @if public_n > 0 && !all_public { " Aujourd'hui : " (public_n) " sur " (web.len()) "." }
+                                    }
+                                }
+                                div.gen-r { button.switch role="switch" aria-checked=(all_public) aria-label="Public" { span {} } }
+                            }
+                        }
+                        div.gen-row {
+                            div.gen-l { b { "Chemins et domaines" } p.help { "Mener un chemin de l'adresse vers un autre conteneur, ajouter un nom de domaine." } }
+                            div.gen-r { a.btn.sm href={(base) "/network"} { "Ouvrir l'onglet Réseau" (icon_c("arrow-right", "sm")) } }
+                        }
+                    }
+                }
+                section.card #resources {
+                    div.card-h { h3 { "Ressources" } span.sub { "limite de chaque conteneur, plafond du projet" } }
+                    div.card-b {
+                        div.grid2 {
+                            div {
+                                div.row style="justify-content:space-between;margin-bottom:8px" { span.muted { "RAM utilisée" } b.mono style="font-size:12.5px" { span data-live=(live_key(n, "mem")) { (used) } " Mo / " (mem) " Mo" } }
+                                (bar(pct(used as f64, mem as f64), Some(live_key(n, "membar")), ""))
+                            }
+                            div {
+                                div.row style="justify-content:space-between;margin-bottom:8px" { span.muted { "Réservé" } b.mono style="font-size:12.5px" { (mem) @if let Some(c) = v.stack.memory_mb { " / " (c) } " Mo · " (fmt_cpu(cpus)) @if let Some(c) = v.stack.cpus { " / " (fmt_cpu(c)) } " vCPU" } }
+                                (bar(v.stack.memory_mb.map(|c| pct(mem as f64, c as f64)).unwrap_or(0.0), None, ""))
+                                p.help { @if v.stack.memory_mb.is_none() && v.stack.cpus.is_none() { "Sans plafond." } @else { "Plafond du projet." } }
+                            }
+                        }
+                        form.slimits method="post" action={(base) "/limits"} style="margin-top:18px" {
+                            (back_field(&format!("{here}#resources")))
+                            div.slim-h { span { "Conteneur" } span { "RAM max (Mo)" } span { "CPU max (cœurs)" } }
+                            @for r in &v.rows {
+                                @let role = Role::of(&r.p, v.entry_name());
+                                div.slim-r {
+                                    span.slim-n {
+                                        span.cic { (icon(container_icon(&ctx, &r.p, role))) }
+                                        span { b { (r.p.short_label()) } span.dim.mono style="display:block;font-size:12px" { span data-live={(r.p.name) ":mem"} { (mb(r.s.mem_used)) } " Mo utilisés" } }
+                                    }
+                                    input.mono-input name={"mem:" (r.p.name)} type="number" min="64" max=(ctx.host.mem_total_mb) step="64" value=[r.p.memory_mb] placeholder=(def_mb) aria-label={"RAM max de " (r.p.short_label())};
+                                    input.mono-input name={"cpu:" (r.p.name)} inputmode="decimal" value=[r.p.cpus] placeholder=(def_cpu) aria-label={"CPU max de " (r.p.short_label())};
+                                }
+                            }
+                            div.row style="margin-top:14px" { span.muted { "Laisse vide pour le défaut (" (def_mb) " Mo, " (def_cpu) " vCPU)." } span.spacer {} button.btn.primary { "Appliquer (sans redémarrage)" } }
+                        }
+                        div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)" {
+                            (caps_form(&v, &format!("{here}#resources")))
+                            p.help { "Vide = pas de plafond. Les limites des conteneurs, additionnées, ne le dépassent pas." }
+                        }
+                    }
+                }
+                section.card #launch {
+                    div.card-h { h3 { "Lancement" } span.sub { "quand et dans quel ordre ses conteneurs démarrent" } }
+                    div.card-b.gen {
+                        form.gen-row method="post" action={(base) "/autostart"} {
+                            (back_field(&format!("{here}#launch")))
+                            input type="hidden" name="on" value=(if all_auto { "0" } else { "1" });
+                            div.gen-l {
+                                b { "Démarrage automatique" }
+                                p.help {
+                                    "Relance tous ses conteneurs quand le serveur ou Docker redémarre."
+                                    @if auto_n > 0 && !all_auto { " Aujourd'hui : " (auto_n) " sur " (members.len()) "." }
+                                }
+                            }
+                            div.gen-r { button.switch role="switch" aria-checked=(all_auto) aria-label="Démarrage automatique" { span {} } }
+                        }
+                        div.gen-row {
+                            div.gen-l { b { "Ordre de démarrage" } p.help { "Bases et caches d'abord, le conteneur d'entrée en dernier. « Tout arrêter » suit l'ordre inverse." } }
+                            div.gen-r.row.tight style="flex-wrap:wrap" {
+                                @for (i, c) in order.iter().enumerate() {
+                                    @if i > 0 { (icon_c("arrow-right", "sm")) }
+                                    span.chip { @if let Some(r) = by_name(c) { (r.p.short_label()) } @else { (c) } }
+                                }
+                            }
+                        }
+                        p.help style="margin:14px 0 0" { "Le mode de lancement (service ou environnement de dev) se règle dans les Paramètres de chaque conteneur." }
+                    }
+                }
+                div.card #env {
+                    div.card-h { h3 { "Variables d'environnement" } span.sub { "communes à tous les conteneurs du projet" } }
+                    @if !env.is_empty() {
+                        div.envlist {
+                            @for (k, val) in env {
+                                @let own: Vec<&str> = v.rows.iter().filter(|r| r.p.env.contains_key(k)).map(|r| r.p.short_label()).collect();
+                                div.envrow {
+                                    span.k {
+                                        (k)
+                                        @if super::project::is_secret(k) { " " span.tag { "secret" } }
+                                        @if !own.is_empty() { span.envover { "remplacée dans " (own.join(", ")) } }
+                                    }
+                                    span.v {
+                                        @if super::project::is_secret(k) {
+                                            details { summary { span.dim { (super::project::mask(val)) } " " span.link { "Afficher" } } (val) }
+                                        } @else { (val) }
+                                    }
+                                    span.acts {
+                                        button.btn.sm.ghost type="button" data-env-edit=(k) data-env-value=[(!super::project::is_secret(k)).then_some(val.as_str())] { "Modifier" }
+                                        form.inline method="post" action={(base) "/env-remove"} data-confirm={"Supprimer " (k) " ?"} data-confirm-body="Les conteneurs sont recréés sans cette variable (sauf ceux qui ont la leur). Si l'app en a besoin, elle peut ne plus démarrer." data-tone="warn" data-confirm-ok="Supprimer la variable" {
+                                            (back_field(&format!("{here}#env")))
+                                            input type="hidden" name="key" value=(k);
+                                            button.btn.sm.ghost style="color:var(--err)" { "Supprimer" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    form.envadd #envadd method="post" action={(base) "/env-set"} data-confirm="Recréer les conteneurs ?" data-confirm-body="Tous les conteneurs du projet sont recréés pour recevoir la variable. Fichiers et volumes sont gardés." data-tone="warn" data-confirm-ok="Enregistrer" {
+                        (back_field(&format!("{here}#env")))
+                        label.field { span.lbl { "Nom" } input.mono-input #envkey name="key" required placeholder="APP_ENV" autocomplete="off" spellcheck="false" pattern="[A-Za-z_][A-Za-z0-9_]*" title="Lettres, chiffres et _"; }
+                        label.field { span.lbl { "Valeur" } input.mono-input #envval name="value" placeholder="production" autocomplete="off" spellcheck="false"; }
+                        button.btn.primary #envbtn { "Ajouter" }
+                    }
+                    div.card-f {
+                        span.help style="margin:0" { "Chaque conteneur les reçoit en plus des siennes ; une variable du conteneur du même nom garde la priorité. Chaque changement recrée les conteneurs (fichiers et volumes gardés)." }
+                        form method="post" action={(base) "/env"} data-confirm="Appliquer les variables du projet ?" data-confirm-body="Tous les conteneurs du projet sont recréés pour les prendre en compte, les fichiers sont gardés." data-tone="warn" data-confirm-ok="Appliquer" {
+                            (back_field(&format!("{here}#env")))
+                            details #envraw style="margin-top:12px" {
+                                summary style="cursor:pointer;font-weight:500;font-size:13px;margin-bottom:10px" { "Modifier en texte brut (coller un .env entier)" }
+                                textarea name="env" spellcheck="false" placeholder="APP_ENV=production\nTZ=Europe/Paris" { (env_text) }
+                                p.help { "Une variable par ligne : " code { "CLE=valeur" } ". Les clés contenant SECRET, KEY, TOKEN ou PASSWORD sont masquées à l'affichage." }
+                                button.btn style="margin-top:12px" { "Remplacer toutes les variables du projet" }
+                            }
+                        }
+                    }
+                }
+                section.card #containers {
+                    div.card-h { h3 { "Conteneurs" } span.sub { "ports, volumes et réglages propres : dans les Paramètres de chacun" } }
+                    @for r in &v.rows {
+                        @let role = Role::of(&r.p, v.entry_name());
+                        a.list-row href={"/projects/" (r.p.name) "/settings"} {
+                            span.cic { (icon(container_icon(&ctx, &r.p, role))) }
+                            span.t { b { (r.p.short_label()) } " " span.role { (role.label()) } span.mono.dim style="display:block;font-size:12px" { (r.p.name) " · " (image_short(&r.p.image)) } }
+                            (icon_c("arrow-right", "sm"))
+                        }
+                    }
+                    @if ctx.profile.admin {
+                        div.card-f { a.btn href={(base) "/add"} { (icon("plus")) "Ajouter un conteneur" } }
+                    }
+                }
+                @if ctx.profile.admin {
+                    div.card.danger #danger {
+                        div.card-h { (icon("alert")) h3 { "Zone dangereuse" } }
+                        div.card-b {
+                            b { "Séparer le projet" }
+                            p.muted style="margin:4px 0 14px" { "Chaque conteneur redevient un projet à part, lié aux autres : ils se joignent toujours par leur nom. Rien n'est supprimé." }
+                            form method="post" action={(base) "/ungroup"} data-confirm={"Séparer " (n) " ?"} data-confirm-body="Chaque conteneur redevient un projet à part. L'adresse du projet et ses chemins disparaissent ; les conteneurs gardent leurs propres adresses." data-tone="warn" data-confirm-ok="Séparer" {
+                                (back_field(&here))
+                                button.btn { "Séparer le projet" }
+                            }
+                            hr style="margin:22px 0;border:0;border-top:1px solid var(--line)";
+                            b { "Supprimer " (n) }
+                            p.muted style="margin:4px 0 14px" { "Tous ses conteneurs (" (v.rows.len()) "), leurs ports et leurs adresses sont supprimés. Cette action est définitive." }
+                            form method="post" action={(base) "/delete"} data-confirm={"Supprimer définitivement " (n) " ?"} data-confirm-body="Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus." data-tone="danger" data-confirm-ok="Supprimer le projet" {
+                                (back_field(&here))
+                                label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder les volumes de données" }
+                                label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required placeholder=(n) autocomplete="off"; }
+                                button.btn.danger style="margin-top:14px" { (icon("trash")) "Supprimer le projet" }
+                            }
                         }
                     }
                 }
@@ -1625,6 +1799,7 @@ mod tests {
             networks: vec![],
             taken_from: None,
             title: String::new(),
+            stack_env: Default::default(),
         }
     }
     fn http(mut p: Project, port: u16) -> Project {

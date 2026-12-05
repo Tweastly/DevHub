@@ -48,12 +48,20 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
         "start" => stacks::action(&st, &name, stacks::Action::Start, &actor).await.map(|_| format!("{name} démarré.")),
         "stop" => stacks::action(&st, &name, stacks::Action::Stop, &actor).await.map(|_| format!("{name} arrêté.")),
         "restart" => stacks::action(&st, &name, stacks::Action::Restart, &actor).await.map(|_| format!("{name} redémarré.")),
+        // The name and the description have a form each: only what the form holds changes.
         "describe" => match form.get("title") {
             Some(t) => stacks::set_title(&st, &name, t),
             None => Ok(()),
         }
-        .and_then(|_| stacks::describe(&st, &name, &field("description")))
-        .map(|_| "Nom et description enregistrés.".to_string()),
+        .and_then(|_| match form.get("description") {
+            Some(d) => stacks::describe(&st, &name, d),
+            None => Ok(()),
+        })
+        .map(|_| match (form.contains_key("title"), form.contains_key("description")) {
+            (true, false) => "Nom enregistré.".to_string(),
+            (false, true) => "Description enregistrée.".to_string(),
+            _ => "Nom et description enregistrés.".to_string(),
+        }),
         "pin" => stacks::set_pinned(&st, &name, true).map(|_| format!("{name} épinglé.")),
         "unpin" => stacks::set_pinned(&st, &name, false).map(|_| format!("{name} retiré des épinglés.")),
         "entry" => {
@@ -66,6 +74,64 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
             match (mem, cpus) {
                 (Ok(m), Ok(c)) => stacks::set_caps(&st, &name, m, c, &actor).map(|_| "Plafond du projet enregistré.".to_string()),
                 (Err(e), _) | (_, Err(e)) => Err(e),
+            }
+        }
+        "color" => {
+            let hue = field("hue").parse::<i64>().or_else(|_| field("preset").parse::<i64>()).map_err(|_| "teinte invalide".to_string());
+            hue.and_then(|h| stacks::set_color(&st, &name, h)).map(|_| "Couleur enregistrée.".to_string())
+        }
+        "autostart" => {
+            let on = field("on") == "1";
+            stacks::set_autostart(&st, &name, on, &actor).await.map(|_| {
+                if on { "Démarrage automatique activé pour tout le projet.".to_string() } else { "Démarrage automatique désactivé pour tout le projet.".to_string() }
+            })
+        }
+        "public" => {
+            let on = field("on") == "1";
+            stacks::set_public(&st, &name, on, &actor).await.map(|_| if on { "Le projet est public.".to_string() } else { "Le projet est privé.".to_string() })
+        }
+        "limits" => {
+            // One RAM and one CPU field per container: "mem:<container>", "cpu:<container>".
+            let members = stacks::load(&st, &name).map(|(_, m)| m).unwrap_or_default();
+            let mut wanted = Vec::new();
+            let mut bad = None;
+            for m in &members {
+                let (Some(mem), Some(cpu)) = (form.get(&format!("mem:{}", m.name)), form.get(&format!("cpu:{}", m.name))) else { continue };
+                match (crate::opt_num(mem.trim()), crate::opt_num(&cpu.trim().replace(',', "."))) {
+                    (Ok(a), Ok(b)) => wanted.push((m.name.clone(), a, b)),
+                    (Err(e), _) | (_, Err(e)) => bad = Some(format!("{} : {e}", m.short_label())),
+                }
+            }
+            match bad {
+                Some(e) => Err(e),
+                None => stacks::set_limits(&st, &name, wanted, &actor).await.map(|n| match n {
+                    0 => "Rien n'a changé.".to_string(),
+                    _ => "Limites enregistrées, appliquées sans redémarrage.".to_string(),
+                }),
+            }
+        }
+        "env" | "env-set" | "env-remove" => {
+            let current = stacks::load(&st, &name).map(|(s, _)| s.env).unwrap_or_default();
+            let env = match action.as_str() {
+                "env" => Ok(crate::ops::parse_env(form.get("env").map(String::as_str).unwrap_or(""))),
+                _ => {
+                    let key = field("key");
+                    if !crate::ops::valid_env_key(&key) {
+                        Err("Nom de variable invalide : lettres, chiffres et _ (sans commencer par un chiffre).".to_string())
+                    } else {
+                        let mut env = current;
+                        if action == "env-set" {
+                            env.insert(key, form.get("value").cloned().unwrap_or_default());
+                        } else {
+                            env.remove(&key);
+                        }
+                        Ok(env)
+                    }
+                }
+            };
+            match env {
+                Ok(env) => stacks::set_env(&st, &name, env, &actor).await.map(|_| "Variables du projet enregistrées, conteneurs recréés.".to_string()),
+                Err(e) => Err(e),
             }
         }
         "route-add" => stacks::add_route(&st, &name, &field("path"), &field("container"), field("port").parse().ok(), field("strip") != "0", &actor)

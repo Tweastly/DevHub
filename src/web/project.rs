@@ -268,6 +268,30 @@ pub fn logo_row(ctx: &Ctx, n: &str, base: &str) -> Markup {
 }
 
 /// Name, description, logo (icon for a container), colour, start on boot and pin: the project's identity.
+/// The colour row of Paramètres → Général (a project of one container, or of several).
+pub(super) fn hue_row(hue: i64, action: &str, back: &str) -> Markup {
+    html! {
+        form.gen-row method="post" action=(action) {
+            (back_field(back))
+            div.gen-l { b { "Couleur" } p.help { "Pour l'avatar et les graphiques du projet." } }
+            div.gen-r {
+                div.hues role="radiogroup" aria-label="Couleur du projet" {
+                    @for h in HUES {
+                        label.hue style={"--h:" (h)} title={"Teinte " (h)} {
+                            input type="radio" name="preset" value=(h) checked[h == hue] data-hue=(h);
+                            span {}
+                        }
+                    }
+                }
+                div.row style="margin-top:12px" {
+                    input.hue-range type="range" name="hue" min="0" max="359" value=(hue) aria-label="Teinte libre";
+                    button.btn.sm { "Enregistrer" }
+                }
+            }
+        }
+    }
+}
+
 fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) -> Markup {
     let n = &x.p.name;
     let hue = ctx.hue(n);
@@ -284,24 +308,7 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
                 } @else {
                     (logo_row(ctx, n, base))
                 }
-                form.gen-row method="post" action={(base) "/color"} {
-                    (back_field(&back))
-                    div.gen-l { b { "Couleur" } p.help { "Pour l'avatar et les graphiques du projet." } }
-                    div.gen-r {
-                        div.hues role="radiogroup" aria-label="Couleur du projet" {
-                            @for h in HUES {
-                                label.hue style={"--h:" (h)} title={"Teinte " (h)} {
-                                    input type="radio" name="preset" value=(h) checked[h == hue] data-hue=(h);
-                                    span {}
-                                }
-                            }
-                        }
-                        div.row style="margin-top:12px" {
-                            input.hue-range type="range" name="hue" min="0" max="359" value=(hue) aria-label="Teinte libre";
-                            button.btn.sm { "Enregistrer" }
-                        }
-                    }
-                }
+                (hue_row(hue, &format!("{base}/color"), &back))
                 form.gen-row method="post" action={(base) "/title"} {
                     (back_field(&format!("{here}#general")))
                     div.gen-l { b { "Nom" } p.help { "Affiché partout. Majuscules, espaces et accents permis." } }
@@ -1075,12 +1082,12 @@ if(location.hash==='#shell'){det.open=true}
 
 // ---------- Paramètres ----------
 
-fn is_secret(key: &str) -> bool {
+pub(super) fn is_secret(key: &str) -> bool {
     let k = key.to_ascii_uppercase();
     ["SECRET", "KEY", "TOKEN", "PASSWORD", "PASS", "PRIVATE"].iter().any(|w| k.contains(w)) || k.ends_with("_URL") && k.contains("DATABASE")
 }
 
-fn mask(v: &str) -> String {
+pub(super) fn mask(v: &str) -> String {
     if let Some((scheme, _)) = v.split_once("://") {
         format!("{scheme}://••••••••••••")
     } else {
@@ -1185,6 +1192,27 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                                             button.btn.sm.ghost style="color:var(--err)" { "Supprimer" }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                    @if let (Some(stack), false) = (&x.p.stack, x.p.stack_env.is_empty()) {
+                        div.envinh {
+                            div.envinh-h {
+                                span { "Reçues du projet" }
+                                a.link href={"/stacks/" (stack) "/settings#env"} { "Modifier dans le projet" }
+                            }
+                            @for (k, v) in &x.p.stack_env {
+                                div.envrow {
+                                    span.k { (k) " " span.tag { "projet" } @if is_secret(k) { " " span.tag { "secret" } } }
+                                    span.v {
+                                        @if x.p.env.contains_key(k) {
+                                            span.dim { "remplacée par la variable du conteneur" }
+                                        } @else if is_secret(k) {
+                                            details { summary { span.dim { (mask(v)) } " " span.link { "Afficher" } } (v) }
+                                        } @else { (v) }
+                                    }
+                                    span.acts {}
                                 }
                             }
                         }

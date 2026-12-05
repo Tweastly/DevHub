@@ -90,6 +90,9 @@ pub struct Project {
     /// (projects made before names were free). `name` stays the identifier: Docker names,
     /// subdomains, links, MCP.
     pub title: String,
+    /// The variables its project of several containers gives all its containers
+    /// (`Stack.env`), read with it, never saved with it. Its own `env` wins on a same name.
+    pub stack_env: BTreeMap<String, String>,
 }
 
 /// A network made outside DevHub (a compose project's) and the names the container has on it.
@@ -118,6 +121,8 @@ pub struct Stack {
     /// Shown in the sidebar's « Épinglés ». Only projects are pinned, never one of their
     /// containers (see `move_container_pins`).
     pub pinned: bool,
+    /// Variables given to all its containers (`Project.stack_env`); a container's own win.
+    pub env: BTreeMap<String, String>,
 }
 
 impl Stack {
@@ -138,6 +143,12 @@ impl Project {
     /// The name shown: its own (« Le Fournil »), else its identifier.
     pub fn label(&self) -> &str {
         if self.title.trim().is_empty() { &self.name } else { &self.title }
+    }
+    /// The variables the container gets: its project's (`stack_env`), then its own, which win.
+    pub fn effective_env(&self) -> BTreeMap<String, String> {
+        let mut env = self.stack_env.clone();
+        env.extend(self.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        env
     }
     /// The name shown inside its project: its own, else its short name ("api").
     pub fn short_label(&self) -> &str {
@@ -281,6 +292,8 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     // Only projects are pinned: a container of a project of several containers gives its pin
     // to its project (pins made before, containers that joined a project).
     let _ = c.execute("ALTER TABLE stacks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", []);
+    // Variables given to all the containers of a project (`Stack.env`).
+    let _ = c.execute("ALTER TABLE stacks ADD COLUMN env TEXT NOT NULL DEFAULT '{}'", []);
     move_container_pins(&c)?;
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
@@ -569,10 +582,12 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         networks: serde_json::from_str(&r.get::<_, String>(26)?).unwrap_or_default(),
         taken_from: r.get(27)?,
         title: r.get(28)?,
+        stack_env: serde_json::from_str(&r.get::<_, String>(29)?).unwrap_or_default(),
     })
 }
 
-const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from, title";
+const COLS: &str = "name, template, image, git_url, ports, env, mcp_token, created_at, public, memory_mb, cpus, pinned, mcp_last_used, service, mounts, description, volume, autostart, auto_domain, docker_access, links, alias, command, entrypoint, build, stack, networks, taken_from, title, \
+    COALESCE((SELECT s.env FROM stacks s WHERE s.name = projects.stack), '{}')";
 
 pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
     let mut s = c.prepare(&format!("SELECT {COLS} FROM projects ORDER BY name"))?;
@@ -691,10 +706,11 @@ fn row_to_stack(r: &rusqlite::Row) -> rusqlite::Result<Stack> {
         created_at: r.get(5)?,
         title: r.get(6)?,
         pinned: r.get::<_, i64>(7)? != 0,
+        env: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
     })
 }
 
-const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at, title, pinned";
+const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at, title, pinned, env";
 
 pub fn list_stacks(c: &Connection) -> Vec<Stack> {
     let Ok(mut s) = c.prepare(&format!("SELECT {STACK_COLS} FROM stacks ORDER BY name")) else { return Vec::new() };
@@ -707,8 +723,8 @@ pub fn get_stack(c: &Connection, name: &str) -> Option<Stack> {
 
 pub fn save_stack(c: &Connection, s: &Stack) -> anyhow::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at, title, pinned) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at, s.title, s.pinned as i64],
+        "INSERT OR REPLACE INTO stacks(name, description, entry, memory_mb, cpus, created_at, title, pinned, env) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![s.name, s.description, s.entry, s.memory_mb, s.cpus, s.created_at, s.title, s.pinned as i64, serde_json::to_string(&s.env)?],
     )?;
     Ok(())
 }
