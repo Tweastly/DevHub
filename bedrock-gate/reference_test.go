@@ -62,7 +62,7 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 	// In the world: the message comes in a form; once it is closed, the player is sent
 	// back to the menu.
 	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-	sawForm := false
+	sawForm, hidden := false, 0
 	for {
 		pk, err := conn.ReadPacket()
 		if err != nil {
@@ -77,7 +77,22 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 			t.Logf("end: %v", err)
 			return
 		}
+		switch pk := pk.(type) {
+		case *packet.SetHud:
+			if pk.Visibility == packet.HudVisibilityHide && len(pk.Elements) > packet.HudElementHotBar {
+				hidden++
+			}
+		case *packet.CameraInstruction:
+			if f, ok := pk.Fade.Value(); ok {
+				if _, timed := f.TimeData.Value(); timed {
+					hidden++
+				}
+			}
+		}
 		if f, ok := pk.(*packet.ModalFormRequest); ok && !sawForm {
+			if hidden != 2 {
+				t.Fatalf("the world shows behind the form (HUD and black fade: %d of 2)", hidden)
+			}
 			var form struct{ Title, Content string }
 			if err := json.Unmarshal(f.FormData, &form); err != nil {
 				t.Fatal(err)
