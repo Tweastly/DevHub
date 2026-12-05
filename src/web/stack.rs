@@ -1703,7 +1703,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                             form method="post" action={(base) "/delete"} data-confirm={"Supprimer définitivement " (n) " ?"} data-confirm-body="Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus." data-tone="danger" data-confirm-ok="Supprimer le projet" {
                                 (back_field(&here))
                                 label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder les volumes de données" }
-                                label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required placeholder=(n) autocomplete="off"; }
+                                label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required pattern=(exact_pattern(n)) placeholder=(n) autocomplete="off"; }
                                 button.btn.danger style="margin-top:14px" { (icon("trash")) "Supprimer le projet" }
                             }
                         }
