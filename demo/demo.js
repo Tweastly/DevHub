@@ -358,6 +358,11 @@
     }
     el.textContent = text;
     el.classList.add('on');
+    // Above an open <dialog> too (the top layer), shown again on top of what opened last.
+    if (el.showPopover) {
+      el.popover = 'manual';
+      try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch { /* not in the page */ }
+    }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
   }

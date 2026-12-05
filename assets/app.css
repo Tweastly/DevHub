@@ -996,6 +996,9 @@ img.avatar { object-fit: cover; padding: 0; background: var(--card-2); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; max-width: min(560px, calc(100vw - 32px)); padding: 11px 16px; border-radius: 10px;
   background: var(--text); color: var(--bg); font-size: 13.5px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); }
 .toast[hidden] { display: none; }
+/* Shown as a popover (app.js onTop): the browser's popover box is undone. */
+.toast[popover] { inset: auto auto 24px 50%; margin: 0; border: 0; overflow: visible; }
+@media (max-width: 900px) { .toast[popover] { bottom: calc(80px + env(safe-area-inset-bottom)); } }
 .toast.err { background: var(--err); color: #fff; }
 @media (max-width: 900px) { .toast { bottom: calc(80px + env(safe-area-inset-bottom)); } }
 /* DevHub restarting (app.js): over the whole page, shown before it stops; same look as the
