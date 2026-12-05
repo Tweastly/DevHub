@@ -488,7 +488,7 @@ pub fn lang_of(st: &AppState, unit: &str) -> reply::Lang {
 /// The link as the QR code writes it: in capitals (a denser mode) and, on a domain name in
 /// https, without "https://" (phones open it as a link all the same): a code of 21 modules
 /// instead of 25 for an address like "dev.example.com/A/K7F3QZ".
-fn qr_text(origin: &str, code: &str) -> String {
+pub fn qr_text(origin: &str, code: &str) -> String {
     let bare = origin.strip_prefix("https://").filter(|h| {
         !h.starts_with('[')
             && h.split(':')

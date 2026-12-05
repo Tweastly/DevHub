@@ -48,6 +48,27 @@ pub async fn short(Path(code): Path<String>) -> Redirect {
     Redirect::to(&format!("/access/{code}"))
 }
 
+/// `/a/<code>/pack.zip`: the resource pack a refused Minecraft Java player downloads, with
+/// that link's QR code as a picture (`portguard::reply::java`). Only while the code is valid.
+pub async fn java_pack(State(st): State<AppState>, Path(code): Path<String>) -> Response {
+    let Some(code) = Some(code.to_ascii_uppercase()).filter(|c| portguard::lookup(c).is_some())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let origin = st.cfg.origin.trim_end_matches('/');
+    match portguard::reply::java::pack(&portguard::qr_text(origin, &code)) {
+        Some(zip) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "application/zip"),
+                (axum::http::header::CACHE_CONTROL, "no-store"),
+            ],
+            zip,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 /// Signed out, back here once signed in.
 fn sign_in(st: &AppState, path: &str) -> Response {
     let next = format!("{}{path}", st.cfg.origin.trim_end_matches('/'));

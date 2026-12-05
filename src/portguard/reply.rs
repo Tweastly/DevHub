@@ -10,6 +10,8 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 /// Where the refused person goes, and how to write it.
+pub mod java;
+
 pub struct Refusal {
     /// The access page for this address ("https://dev.example.com/a/K7F3QZ2M").
     pub link: String,
@@ -84,7 +86,7 @@ impl Refusal {
 #[derive(Debug, PartialEq)]
 pub enum Proto {
     MinecraftStatus { protocol: i32 },
-    MinecraftLogin,
+    MinecraftLogin { protocol: i32 },
     MinecraftLegacy,
     Http,
     Postgres,
@@ -135,7 +137,7 @@ pub fn sniff(b: &[u8]) -> Proto {
         return if next == 1 {
             Proto::MinecraftStatus { protocol }
         } else {
-            Proto::MinecraftLogin
+            Proto::MinecraftLogin { protocol }
         };
     }
     Proto::Other
@@ -408,6 +410,13 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<Option<Handof
             first: first.to_vec(),
         }));
     }
+    if let Proto::MinecraftLogin { protocol } = sniff(first) {
+        if protocol >= java::FIRST && java::pack_url(r).is_some() {
+            let first = first.to_vec();
+            java::serve(s, &first, r).await;
+            return Ok(None);
+        }
+    }
     let out: Vec<u8> = if n == 0 {
         if r.mysql {
             mysql_error(&r.sentence())
@@ -416,7 +425,7 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<Option<Handof
         }
     } else {
         match sniff(first) {
-            Proto::MinecraftLogin => packet(0, &mc_string(&minecraft_disconnect(r))),
+            Proto::MinecraftLogin { .. } => packet(0, &mc_string(&minecraft_disconnect(r))),
             Proto::MinecraftStatus { protocol } => {
                 s.write_all(&packet(0, &mc_string(&minecraft_status(r, protocol))))
                     .await?;
@@ -648,7 +657,7 @@ mod tests {
         hs.extend(25565u16.to_be_bytes());
         varint(&mut hs, 2);
         let login = packet(0, &hs);
-        assert_eq!(sniff(&login), Proto::MinecraftLogin);
+        assert_eq!(sniff(&login), Proto::MinecraftLogin { protocol: 767 });
         *hs.last_mut().unwrap() = 1;
         assert_eq!(
             sniff(&packet(0, &hs)),
