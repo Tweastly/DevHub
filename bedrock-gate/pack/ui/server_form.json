@@ -147,7 +147,7 @@
       {
         "devhub_title": {
           "type": "label",
-          "text": "#title_text",
+          "text": "devhub.title",
           "font_type": "default",
           "color": [
             0.95,
@@ -159,16 +159,11 @@
             "100%",
             "default"
           ],
-          "bindings": [
-            {
-              "binding_name": "#title_text"
-            }
-          ],
           "controls": [
             {
               "devhub_title_bold": {
                 "type": "label",
-                "text": "#title_text",
+                "text": "devhub.title",
                 "font_type": "default",
                 "color": [
                   0.95,
@@ -179,11 +174,6 @@
                 "size": [
                   "100%",
                   "100%"
-                ],
-                "bindings": [
-                  {
-                    "binding_name": "#title_text"
-                  }
                 ],
                 "offset": [
                   0.7,
@@ -785,7 +775,7 @@
                   {
                     "devhub_t_title": {
                       "type": "label",
-                      "text": "#title_text",
+                      "text": "devhub.transfer.title",
                       "font_type": "default",
                       "color": [
                         0.95,
@@ -798,16 +788,11 @@
                         "default"
                       ],
                       "text_alignment": "center",
-                      "bindings": [
-                        {
-                          "binding_name": "#title_text"
-                        }
-                      ],
                       "controls": [
                         {
                           "devhub_t_title_bold": {
                             "type": "label",
-                            "text": "#title_text",
+                            "text": "devhub.transfer.title",
                             "font_type": "default",
                             "color": [
                               0.95,
@@ -820,11 +805,6 @@
                               "100%"
                             ],
                             "text_alignment": "center",
-                            "bindings": [
-                              {
-                                "binding_name": "#title_text"
-                              }
-                            ],
                             "offset": [
                               0.7,
                               0

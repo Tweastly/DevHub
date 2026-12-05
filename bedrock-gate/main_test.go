@@ -159,7 +159,7 @@ func TestTheFormTexts(t *testing.T) {
 	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" || en["devhub.open"] != "I've opened access" {
 		t.Fatalf("%v", en)
 	}
-	if b := formButtons(msg); b[0]["text"] != `{"rawtext":[{"translate":"devhub.open"}]}` {
+	if b := formButtons(msg); b[0]["text"] != "devhub.open" {
 		t.Fatalf("with the pack, the buttons are the pack's texts: %v", b)
 	}
 	if b := formButtons("Private server"); b[0]["text"] != "I've opened access" {
