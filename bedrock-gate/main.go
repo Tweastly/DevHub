@@ -321,6 +321,17 @@ func formButtons(message string) []map[string]any {
 	return []map[string]any{{"text": "J'ai ouvert l'accès", "image": first}, {"text": "Fermer", "image": other}}
 }
 
+// bold writes a text with the pack's bold letters (`font/glyph_E8.png`: U+E800 + the Latin-1
+// code of a letter); a letter past Latin-1 stays as it is.
+func bold(text string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= 0x20 && r < 0x7F) || (r >= 0xA0 && r <= 0xFF) {
+			return 0xE800 + r
+		}
+		return r
+	}, text)
+}
+
 // formID names the gate's only form.
 const formID = 1
 
@@ -330,6 +341,9 @@ const formID = 1
 // seconds until it is answered.
 func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 	title, body, _ := strings.Cut(formText(message), "\n")
+	if len(qrModules(message)) > 0 {
+		title = bold(title) // the pack (made from the QR code) draws these letters
+	}
 	data, _ := json.Marshal(map[string]any{
 		"type":    "form",
 		"title":   title,

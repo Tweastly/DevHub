@@ -79,7 +79,7 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 			if err := json.Unmarshal(f.FormData, &form); err != nil {
 				t.Fatal(err)
 			}
-			if form.Title+"\n"+form.Content != formText(qrMessage) {
+			if form.Title+"\n"+form.Content != bold("Serveur privé")+"\n"+strings.SplitN(formText(qrMessage), "\n", 2)[1] {
 				t.Fatalf("form: %q / %q", form.Title, form.Content)
 			}
 			sawForm = true
