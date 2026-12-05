@@ -44,7 +44,7 @@ C'est tout. Cette commande installe DevHub sur ton serveur, puis le reste se fai
 
 ## 🖼️ Aperçu
 
-> **[▶ Essayer la démo](https://demo.dev.tweastly.com/)** : le vrai panel, en lecture seule, avec de faux projets. Navigue partout, sur ordinateur ou sur téléphone ; aucune action n'est envoyée.
+> **[▶ Essayer la démo](https://demo.dev.tweastly.com/)** : le vrai panel avec de faux projets. Navigue partout, crée un projet, arrête-le, supprime-le, déconnecte-toi, sur ordinateur ou sur téléphone : tout se joue dans ton navigateur, rien n'est envoyé.
 
 <table>
 <tr>

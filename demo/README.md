@@ -1,4 +1,4 @@
-# Démo en lecture seule
+# Démo de DevHub
 
 La démo publiée sur Cloudflare Pages est faite de vraies pages de DevHub, enregistrées depuis un DevHub lancé à part avec de faux projets. Elle ne touche aucun serveur réel : aucune adresse IP, aucun domaine ni secret d'une installation en service ne peut s'y retrouver.
 
@@ -14,12 +14,19 @@ Le workflow `.github/workflows/demo.yml` tourne après chaque image publiée de 
 
 ## Ce que fait la démo
 
-`demo.js` est chargé avant `app.js` sur chaque page :
+`demo.js` est chargé avant `app.js` sur chaque page (et `demo-ready.js`, différé, juste avant lui) :
 
 - la navigation, les onglets, le thème et la langue marchent comme dans DevHub ;
-- aucun formulaire n'est envoyé : chaque action affiche « Démo en lecture seule » ;
-- les chiffres en direct rejouent quelques mesures enregistrées ;
+- rien n'est jamais envoyé : quelques actions sont jouées dans le navigateur, avec un état gardé dans `localStorage` (clé `devhub-demo`) d'où chaque page est redessinée :
+  - créer un projet (« Nouveau projet ») : sa carte apparaît dans les listes et sa page est celle d'un projet enregistré du même genre (site, service ou base), renommée (`projects~vitrine.html?as=<projet>`) ;
+  - démarrer, arrêter, redémarrer un projet ou tous les conteneurs d'un projet, changer son nom affiché ou sa description, le supprimer ;
+  - se déconnecter : la page de connexion (enregistrée déconnecté) accepte n'importe quel mot de passe ;
+- les autres formulaires affichent « cette action n'est pas simulée » ;
+- le badge « Démo » ouvre un menu : remettre la démo à zéro, voir la page de connexion, installer DevHub ;
+- les chiffres en direct rejouent quelques mesures enregistrées, corrigées par l'état de la démo (projet arrêté à zéro, projet créé comme son modèle) ;
 - le terminal est un faux shell qui ne lance rien.
+
+Les projets créés reprennent les pages de `vitrine`, `bot-discord` et `analytique` : `TPL` dans `demo.js` doit suivre ce que `seed()` crée dans `build.js`.
 
 ## La régénérer à la main
 

@@ -1,19 +1,31 @@
-/* The demo's badge and messages (demo/demo.js), in DevHub's own colours. */
-#demo-badge { position: fixed; right: 16px; bottom: 16px; z-index: 55; display: flex; align-items: center; gap: 10px;
-  padding: 8px 12px 8px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--border-2);
-  color: var(--text); text-decoration: none; font: 500 12.5px/1.2 var(--sans); box-shadow: 0 6px 24px rgba(0, 0, 0, .12); }
+/* The demo's badge, its menu and messages (demo/demo.js), in DevHub's own colours. */
+#demo-badge { position: fixed; right: 16px; bottom: 16px; z-index: 55; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  font: 500 12.5px/1.2 var(--sans); color: var(--text); }
+#demo-badge .demo-main { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 999px; cursor: pointer;
+  background: var(--card); border: 1px solid var(--border-2); color: inherit; font: inherit; text-align: left; box-shadow: 0 6px 24px rgba(0, 0, 0, .12); }
+#demo-badge .demo-main:hover { border-color: var(--accent); }
 #demo-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 #demo-badge b { display: block; font-weight: 600; }
 #demo-badge small { display: block; color: var(--text-3); font-size: 11.5px; }
-#demo-badge .go { margin-left: 4px; padding: 5px 10px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; white-space: nowrap; }
-#demo-badge:hover .go { background: var(--accent-hover); }
+#demo-badge .chev { color: var(--text-3); font-size: 11px; transition: transform .15s; }
+#demo-badge .demo-main[aria-expanded=true] .chev { transform: rotate(180deg); }
+#demo-badge .demo-menu { display: flex; flex-direction: column; min-width: 230px; padding: 6px; border-radius: 12px; background: var(--card);
+  border: 1px solid var(--border-2); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+#demo-badge .demo-menu[hidden] { display: none; }
+#demo-badge .demo-menu button, #demo-badge .demo-menu a { display: block; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text);
+  font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+#demo-badge .demo-menu button:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
+#demo-badge .demo-menu .go { margin-top: 4px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-align: center; }
+#demo-badge .demo-menu .go:hover { background: var(--accent-hover); }
+.demo-hint { margin-top: 12px; color: var(--text-3); font-size: 13px; }
 #demo-toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 12px); z-index: 70; max-width: min(520px, calc(100vw - 32px));
   padding: 11px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font: 13.5px/1.4 var(--sans);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .25); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
 #demo-toast.on { opacity: 1; transform: translate(-50%, 0); }
 @media (max-width: 900px) {
-  #demo-badge { right: 10px; bottom: calc(72px + env(safe-area-inset-bottom)); gap: 7px; padding: 5px 10px; font-size: 11.5px; }
-  #demo-badge small, #demo-badge .go { display: none; }
+  #demo-badge { right: 10px; bottom: calc(72px + env(safe-area-inset-bottom)); font-size: 11.5px; }
+  #demo-badge .demo-main { gap: 7px; padding: 5px 10px; }
+  #demo-badge small { display: none; }
   #demo-toast { bottom: calc(80px + env(safe-area-inset-bottom)); }
 }
 @media print { #demo-badge, #demo-toast { display: none; } }
