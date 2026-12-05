@@ -1459,6 +1459,22 @@
     e.stopImmediatePropagation();
     grab(el, false);
   }, true);
+  // ---------- Volumes (volmap.rs): the folder a dropped volume goes in ----------
+  // The gestures are the generic ones ([data-dnd]) ; this only guesses the folder of the
+  // window #vm-mount: the one the piece is mounted on elsewhere, else the folder the
+  // container's image declares. Changing the container or the volume guesses again.
+  const vmGuess = (d, piece) => {
+    const c = $('[name=container]', d), v = $('[name=volume]', d), p = $('[name=path]', d);
+    if (!c || !v || !p) return;
+    p.value = piece?.dataset.vmPath || v.selectedOptions[0]?.dataset.vmPath || c.selectedOptions[0]?.dataset.vmSuggest || '';
+  };
+  // Sent on the window itself (no bubbling): caught on the way down.
+  document.addEventListener('dnd:fill', e => { if (e.target.id === 'vm-mount') vmGuess(e.target, e.detail?.piece); }, true);
+  document.addEventListener('click', e => { if (e.target.closest('[data-dialog="vm-mount"]')) { const d = $('#vm-mount'); if (d && !$('[name=path]', d).value) vmGuess(d); } });
+  document.addEventListener('change', e => {
+    const d = e.target.closest?.('#vm-mount');
+    if (d && e.target.matches('[name=container], [name=volume]')) vmGuess(d);
+  });
 
   // A form sent back with an error opens its window again, with what was typed.
   const windows = () => $$('dialog.fdlg[data-open-now]').forEach(d => { d.removeAttribute('data-open-now'); if (!d.open) d.showModal(); });

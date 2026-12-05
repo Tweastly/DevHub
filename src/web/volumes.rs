@@ -8,6 +8,7 @@ use crate::docker;
 use axum::extract::{Path, Query, State};
 use axum::response::Redirect;
 use bollard::volume::ListVolumesOptions;
+use std::collections::HashSet;
 
 pub(crate) struct Vol {
     pub name: String,
@@ -97,27 +98,124 @@ pub(crate) fn editor(value: &str, vols: &[Vol], projects: &[Project], this: Opti
     }
 }
 
+/// A size in words (the JSON of /volumes/sizes isn't translated afterwards: in both languages here).
 fn human(bytes: i64) -> String {
+    let en = crate::i18n::en();
+    let (k, m, g) = if en { ("KB", "MB", "GB") } else { ("Ko", "Mo", "Go") };
     match bytes {
         b if b < 0 => "—".into(),
+        0 if en => "empty".into(),
         0 => "vide".into(),
-        b if b < 1024 * 1024 => format!("{} Ko", (b + 1023) / 1024),
-        b if b < 1024 * 1024 * 1024 => format!("{:.0} Mo", b as f64 / 1_048_576.0),
-        b => format!("{:.1} Go", b as f64 / 1_073_741_824.0),
+        b if b < 1024 * 1024 => format!("{} {k}", (b + 1023) / 1024),
+        b if b < 1024 * 1024 * 1024 => format!("{:.0} {m}", b as f64 / 1_048_576.0),
+        b => format!("{:.1} {g}", b as f64 / 1_073_741_824.0),
     }
 }
 
+/// Where a list entry leads: a project's sheet, or every volume of the server (`?tab=all`).
+fn here(project: Option<&str>) -> String {
+    match project {
+        Some(p) => format!("/volumes?project={}", url::form_urlencoded::byte_serialize(p.as_bytes()).collect::<String>()),
+        None => "/volumes?tab=all".into(),
+    }
+}
+
+/// GET /volumes: one project at a time, like Réseau. The projects on the left, with how
+/// many volumes each keeps; on the right, the picture of where the chosen project's data is
+/// kept (volmap), to change by dragging. The table of every volume, orphans included, is
+/// one entry of the list (`?tab=all`).
 pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let vols = list(&st).await;
     let used: Vec<Vec<(&str, String)>> = vols.iter().map(|v| uses(&ctx.projects, &v.name)).collect();
     let orphans = used.iter().filter(|u| u.is_empty()).count();
+    let say = crate::lan::say;
+    let all = q.get("tab").is_some_and(|t| t == "all");
+    let mut owners: Vec<String> = Vec::new();
+    for p in &ctx.projects {
+        let o = p.stack.clone().unwrap_or_else(|| p.name.clone());
+        if !owners.contains(&o) {
+            owners.push(o);
+        }
+    }
+    let asked = q.get("project").filter(|n| owners.contains(n)).cloned();
+    let sel: Option<String> = if all { None } else { asked.clone().or_else(|| owners.first().cloned()) };
+    // In the list: how many volumes the project keeps, and whether one is shared.
+    let count = |o: &str| -> (usize, bool) {
+        let members: Vec<&Project> = ctx.projects.iter().filter(|p| p.stack.as_deref().unwrap_or(&p.name) == o).collect();
+        let mut v: Vec<String> = Vec::new();
+        for p in &members {
+            for x in std::iter::once(p.main_volume()).chain(p.mounts.iter().map(|m| m.volume.clone())) {
+                if !v.contains(&x) {
+                    v.push(x);
+                }
+            }
+        }
+        let shared = v.iter().any(|x| uses(&ctx.projects, x).iter().map(|(n, _)| *n).collect::<HashSet<_>>().len() > 1);
+        (v.len(), shared)
+    };
+    let sheet = match &sel {
+        Some(o) => {
+            let map = super::volmap::section(&ctx, o, &vols, &here(Some(o))).await;
+            let is_stack = ctx.stacks.iter().any(|s| &s.name == o);
+            html! {
+                div.card.r2-sh {
+                    div.h {
+                        (ctx.avatar(o, "sm", None))
+                        span.n { b { (ctx.label(o)) } span.muted { "où sont gardées ses données" } }
+                        a.btn.sm.ghost.end href=(if is_stack { format!("/stacks/{o}/volumes") } else { format!("/projects/{o}/volumes") }) { "Page du projet →" }
+                    }
+                    section.sec.rs-sec { (map) }
+                }
+            }
+        }
+        None => html! {},
+    };
+    let side = html! {
+        nav.card.r2-sidebar aria-label="Projets" {
+            @for o in &owners {
+                @let (n, shared) = count(o);
+                a class={"r2-side" (if sel.as_deref() == Some(o.as_str()) { " on" } else { "" })} href=(here(Some(o))) aria-current=[(sel.as_deref() == Some(o.as_str())).then_some("true")] {
+                    (ctx.avatar(o, "sm", None))
+                    b { (ctx.label(o)) }
+                    span.s { (icon_c("disk", "sm")) (say(format!("{n} volume{}", if n > 1 { "s" } else { "" }), format!("{n} volume{}", if n > 1 { "s" } else { "" }))) @if shared { " · " (say("partagé".into(), "shared".into())) } }
+                }
+            }
+            a class={"r2-side" (if all { " on" } else { "" })} href=(here(None)) aria-current=[all.then_some("true")] {
+                span.avatar.sm.r2-out { (icon_c("layers", "sm")) }
+                b { "Tous les volumes" }
+                span.s { (say(format!("{} en tout", vols.len()), format!("{} in all", vols.len()))) @if orphans > 0 { " · " (say(format!("{orphans} orphelin{}", if orphans > 1 { "s" } else { "" }), format!("{orphans} orphan{}", if orphans > 1 { "s" } else { "" }))) } }
+            }
+        }
+    };
+    if !all {
+        let body = html! {
+            div.page-head { div {
+                h1 { "Volumes" }
+                p.lead { "Choisis un projet : quels dossiers de ses conteneurs sont gardés, et dans quels volumes du serveur. Glisse un volume sur un conteneur pour l'y monter ou le partager." }
+            } }
+            (flash(&q))
+            div class={"r2-two" (if asked.is_some() { " picked" } else { "" })} {
+                (side)
+                div.r2-sheet {
+                    a.r2-back.only-m href="/volumes" { (icon_c("chevron-left", "sm")) "Tous les projets" }
+                    @if owners.is_empty() { div.card { div.card-b.muted { "Aucun projet pour l'instant." } } }
+                    (sheet)
+                }
+            }
+        };
+        return Ok(render(&ctx, Shell { title: "Volumes", nav: Nav::Volumes, crumbs: vec![("DevHub".into(), Some("/".into())), ("Volumes".into(), None)], actions: html! {} }, body));
+    }
     let body = html! {
         div.page-head { div {
             h1 { "Volumes" }
             p.lead { "Les données des projets : " code { "/workspace" } " (" code { "/data" } " pour un serveur de jeu), plus les volumes ajoutés à la création ou dans Paramètres. Elles survivent aux redémarrages et aux recréations du conteneur." }
         } }
         (flash(&q))
+        div.r2-two.picked {
+        (side)
+        div.r2-sheet {
+        a.r2-back.only-m href="/volumes" { (icon_c("chevron-left", "sm")) "Tous les projets" }
         div.card data-volume-sizes="/volumes/sizes" {
             div.card-h {
                 h3 { "Volumes des projets" }
@@ -166,9 +264,11 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                     }
                 }
                 @if orphans > 0 {
-                    div.card-f.help { "Un volume orphelin n'est monté par aucun projet (projet supprimé en gardant ses données, volume retiré). Pour retrouver ses données, choisis-le dans « Volumes » en créant un projet, ou dans les Paramètres d'un projet. Recréer un projet du même nom réutilise aussi son volume principal." }
+                    div.card-f.help { "Un volume orphelin n'est monté par aucun projet (projet supprimé en gardant ses données, volume retiré). Pour retrouver ses données, glisse-le sur un conteneur dans la fiche d'un projet, ou choisis-le dans « Volumes » en créant un projet. Recréer un projet du même nom réutilise aussi son volume principal." }
                 }
             }
+        }
+        }
         }
     };
     Ok(render(&ctx, Shell { title: "Volumes", nav: Nav::Volumes, crumbs: vec![("DevHub".into(), Some("/".into())), ("Paramètres".into(), None), ("Volumes".into(), None)], actions: html! {} }, body))
@@ -190,7 +290,7 @@ pub async fn sizes(State(st): State<AppState>, jar: CookieJar) -> Result<axum::J
         out.insert(format!("{}#b", v.name), size.max(0).to_string());
         out.insert(v.name, human(size));
     }
-    out.insert("_total".into(), format!("{} en tout", human(total)));
+    out.insert("_total".into(), crate::lan::say(format!("{} en tout", human(total)), format!("{} in all", human(total))));
     Ok(axum::Json(out))
 }
 
@@ -201,9 +301,9 @@ pub async fn delete(State(st): State<AppState>, jar: CookieJar, Path(volume): Pa
     Ok(Redirect::to(&match remove(&st, &volume).await {
         Ok(()) => {
             db::audit(&st.db.lock().unwrap(), &who.actor(), "volume.delete", &volume);
-            crate::with_param("/volumes", "ok", &format!("Volume « {short} » supprimé."))
+            crate::with_param("/volumes?tab=all", "ok", &format!("Volume « {short} » supprimé."))
         }
-        Err(e) => crate::with_param("/volumes", "err", &e),
+        Err(e) => crate::with_param("/volumes?tab=all", "err", &e),
     }))
 }
 
@@ -222,9 +322,9 @@ pub async fn prune(State(st): State<AppState>, jar: CookieJar) -> Result<Redirec
         db::audit(&st.db.lock().unwrap(), &who.actor(), "volume.delete", &done.join(", "));
     }
     Ok(Redirect::to(&if failed.is_empty() {
-        crate::with_param("/volumes", "ok", &format!("{} volume(s) orphelin(s) supprimé(s).", done.len()))
+        crate::with_param("/volumes?tab=all", "ok", &format!("{} volume(s) orphelin(s) supprimé(s).", done.len()))
     } else {
-        crate::with_param("/volumes", "err", &failed.join(" · "))
+        crate::with_param("/volumes?tab=all", "err", &failed.join(" · "))
     }))
 }
 
