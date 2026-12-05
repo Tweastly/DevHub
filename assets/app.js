@@ -194,6 +194,20 @@
   document.addEventListener('click', e => { $$('details.upd-pop[open], details.pmore[open], details.rme-menu[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('details.upd-pop[open], details.pmore[open], details.rme-menu[open]').forEach(d => { d.open = false; }); });
 
+  // ---------- The "Assistants IA" button: its animation goes on from page to page ----------
+  // The menu is put in place again with each page (or the whole page loads again), which
+  // would start its gradient, sheen and halo over. They follow the clock instead: every
+  // cl-* animation (app.css) counts from the same moment, a multiple of all their
+  // durations (7 s, 4 s and 4.5 s: 252 s), so a new button picks up where the old one was.
+  const CL_ROUND = 252000;
+  const clStart = () => -(performance.timeOrigin % CL_ROUND);
+  const clSync = a => { if (a.animationName?.startsWith('cl-') && a.startTime !== clStart()) a.startTime = clStart(); };
+  const claudeClock = () => $$('.ritem.rclaude').forEach(el => el.getAnimations?.({ subtree: true }).forEach(clSync));
+  claudeClock();
+  document.addEventListener('devhub:load', claudeClock);
+  // A button shown later (hidden menu opened, or after its styles changed).
+  document.addEventListener('animationstart', e => { if (e.animationName.startsWith('cl-')) claudeClock(); });
+
   // ---------- Confirmations: DevHub's own dialog instead of the browser's ----------
   // A form (or its submit button) declares it: data-confirm (title), data-confirm-body,
   // data-tone (neutral | warn | danger), data-confirm-ok (button label), and optionally
