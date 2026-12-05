@@ -18,6 +18,7 @@ WORKDIR /src
 COPY bedrock-gate/go.mod bedrock-gate/go.sum ./
 RUN go mod download
 COPY bedrock-gate/*.go ./
+COPY bedrock-gate/pack ./pack
 RUN go vet ./... && go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /devhub-bedrock-gate .
 FROM scratch AS gate
 COPY --from=gate-build /devhub-bedrock-gate /devhub-bedrock-gate

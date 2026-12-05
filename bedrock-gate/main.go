@@ -23,6 +23,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -32,6 +33,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -247,6 +249,14 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 // formWait is how long the form stays before the player is sent away anyway.
 var formWait = 5 * time.Minute
 
+// formButtons are the form's two buttons (both close it), in the message's language.
+func formButtons(message string) []map[string]any {
+	if !strings.Contains(message, "Serveur privé") {
+		return []map[string]any{{"text": "I've opened access"}, {"text": "Close"}}
+	}
+	return []map[string]any{{"text": "J'ai ouvert l'accès"}, {"text": "Fermer"}}
+}
+
 // formID names the gate's only form.
 const formID = 1
 
@@ -260,7 +270,7 @@ func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 		"type":    "form",
 		"title":   title,
 		"content": body,
-		"buttons": []map[string]any{{"text": "OK"}},
+		"buttons": formButtons(message),
 	})
 	answers := make(chan string, 1)
 	go func() {
@@ -339,33 +349,12 @@ func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 // each pack has its own UUID.
 const moduleSize = 8 // pixels per module of the texture, drawn without smoothing
 
-// formUI adds the image after the form's text.
-const formUI = `{
-  "namespace": "server_form",
-  "long_form_scrolling_content": {
-    "modifications": [{
-      "array_name": "controls",
-      "operation": "insert_after",
-      "control_name": "label_offset_panel",
-      "value": [{
-        "devhub_qr_panel": {
-          "type": "panel",
-          "size": ["100%", "100%c + 8px"],
-          "controls": [{
-            "devhub_qr": {
-              "type": "image",
-              "texture": "textures/devhub/qr",
-              "size": ["60%", "100%x"],
-              "offset": [0, 4],
-              "anchor_from": "top_middle",
-              "anchor_to": "top_middle"
-            }
-          }]
-        }
-      }]
-    }]
-  }
-}`
+// packFiles are the files every QR code pack shares: the full-screen form in DevHub's look
+// (`ui/server_form.json`: dark background, text and buttons on the left, the QR code on a
+// white card on the right) and its images (rounded nine-slices, logo).
+//
+//go:embed pack
+var packFiles embed.FS
 
 // qrModules reads the QR code DevHub wrote in the message, with the glyphs U+E900 to U+E903
 // (two modules per character: top, bottom), as rows of dark modules.
@@ -438,10 +427,20 @@ func qrPack(rows [][]bool) (*resource.Pack, error) {
 	files := map[string][]byte{
 		"manifest.json":          []byte(manifest),
 		"textures/devhub/qr.png": img.Bytes(),
-		"ui/server_form.json":    []byte(formUI),
 		"texts/languages.json":   []byte(`["en_US","fr_FR"]`),
 		"texts/en_US.lang":       []byte(lang.String()),
 		"texts/fr_FR.lang":       []byte(lang.String()),
+	}
+	err := fs.WalkDir(packFiles, "pack", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := packFiles.ReadFile(path)
+		files[strings.TrimPrefix(path, "pack/")] = data
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	var zipped bytes.Buffer
 	z := zip.NewWriter(&zipped)
