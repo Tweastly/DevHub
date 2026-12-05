@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🔺 DevHub
+<h1><img src="docs/images/logo.svg" alt="" width="44" height="44" align="top"> DevHub</h1>
 
 **Your own project host, on your own VPS, in one command.**
 

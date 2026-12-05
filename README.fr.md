@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🔺 DevHub
+<h1><img src="docs/images/logo.svg" alt="" width="44" height="44" align="top"> DevHub</h1>
 
 **Ton propre hébergeur de projets, sur ton VPS, en une commande.**
 
