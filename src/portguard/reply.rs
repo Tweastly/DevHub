@@ -354,6 +354,36 @@ fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
 /// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole, in
 /// plain text (it writes "§" codes as they are there, so there are none).
 pub fn bedrock_disconnect(r: &Refusal) -> String {
+    let mut out = bedrock_screen(r);
+    out.push_str(&qr_calibration());
+    out
+}
+
+/// TEMPORARY: lines to see, on a real Bedrock client, which blank is as wide as a block on
+/// the disconnect screen (it has no colours, and its font isn't monospaced), and whether
+/// leading spaces stay (to center a QR code). Removed once the QR code is drawn.
+fn qr_calibration() -> String {
+    let blanks = [
+        ('a', ' '),
+        ('b', '\u{a0}'),
+        ('c', '\u{2007}'),
+        ('d', '\u{2002}'),
+        ('e', '\u{2003}'),
+        ('f', '\u{3000}'),
+        ('g', '\u{2800}'),
+    ];
+    let mut out = String::from("\n\n------ essai QR ------\n███████ r\n");
+    for (name, b) in blanks {
+        out.push_str(&format!("█{b}█{b}█{b}█ {name}\n"));
+    }
+    out.push_str("▀▄▀▄▀▄▀ h\n");
+    out.push_str("▀▀▀▀▀▀▀ i\n");
+    out.push_str("          █ j\n");
+    out.push_str("\u{3000}\u{3000}\u{3000}\u{3000}\u{3000}█ k");
+    out
+}
+
+fn bedrock_screen(r: &Refusal) -> String {
     format!(
         "{}\n\n{}\n{}\n\n{}",
         r.say("Serveur privé", "Private server"),
