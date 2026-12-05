@@ -2263,3 +2263,15 @@ Nom de variable invalide : 	Invalid variable name:
  (lettres, chiffres et _, sans commencer par un chiffre).	 (letters, digits and _, not starting with a digit).
  Mo. Baisse une limite ou relève le plafond.	 MB. Lower a limit or raise the ceiling.
 . Baisse une limite ou relève le plafond.	. Lower a limit or raise the ceiling.
+DevHub est libre et open source (AGPL-3.0). Une étoile sur GitHub aide à le faire connaître.	DevHub is free and open source (AGPL-3.0). A star on GitHub helps more people find it.
+Une étoile sur GitHub	Star on GitHub
+ projets	 projects
+ domaines	 domains
+ domaine	 domain
+ Ko	 KB
+ o	 B
+ éléments	 items
+Tout le monde	Everyone
+Voir le projet	View the project
+Gérer le projet	Manage the project
+Terminal et fichiers du projet	The project's terminal and files

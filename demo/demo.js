@@ -114,6 +114,9 @@
           const answers = {
             '': '', pwd: '/workspace', whoami: 'root', ls: 'README.md  package.json  src  start.sh',
             'uname -a': 'Linux demo 6.8.0 x86_64 GNU/Linux', date: new Date().toString(),
+            'ls -la': 'total 24\r\ndrwxr-xr-x  4 root root 4096 .\r\ndrwxr-xr-x  1 root root 4096 ..\r\n-rw-r--r--  1 root root   42 README.md\r\n-rw-r--r--  1 root root  312 package.json\r\ndrwxr-xr-x  2 root root 4096 src\r\n-rwxr-xr-x  1 root root  356 start.sh',
+            ps: '  PID USER     TIME  COMMAND\r\n    1 root      0:00 /sbin/docker-init -- sh /workspace/start.sh\r\n    7 root      0:02 sh /workspace/start.sh\r\n   42 root      0:00 bash',
+            'df -h /workspace': 'Filesystem      Size  Used Avail Use% Mounted on\r\n/dev/sda1       252G  194G   58G  77% /workspace',
           };
           const out = cmd in answers ? answers[cmd] : (en() ? `demo: '${cmd}' was not run (read-only)` : `démo : « ${cmd} » n'a pas été lancé (lecture seule)`);
           this.out('\r\n' + (out ? out + '\r\n' : '') + this.prompt);
@@ -162,7 +165,8 @@
     if (document.getElementById('demo-badge')) return;
     const b = document.createElement('a');
     b.id = 'demo-badge';
-    b.href = 'https://github.com/Tweastly/DevHub#-installation';
+    // The README is in English, its French version beside it.
+    b.href = en() ? 'https://github.com/Tweastly/DevHub#-install' : 'https://github.com/Tweastly/DevHub/blob/main/README.fr.md#-installation';
     b.target = '_blank';
     b.rel = 'noopener';
     b.innerHTML = '<span class="dot"></span><span><b></b><small></small></span><span class="go"></span>';

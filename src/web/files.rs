@@ -128,7 +128,7 @@ fn listing(project: &str, dir: &str, b: &fs::Browse, selected: Option<&str>, kep
     let recent = db::now() - 600;
     html! {
         div class={"card" (if fs::outside(dir) && kept.can { " flist-out" } else { "" })} {
-            div.card-h { (path_crumbs(project, dir, root)) span.sub style="margin-left:auto" { (entries.len()) " élément" @if entries.len() > 1 { "s" } } }
+            div.card-h { (path_crumbs(project, dir, root)) span.sub style="margin-left:auto" { (entries.len()) " élément" @if entries.len() > 1 || (entries.is_empty() && crate::i18n::en()) { "s" } } }
             div {
                 @if !dir.is_empty() && dir != "/" {
                     div.frow { (icon("back")) span.n { a href=(fs::files_url(project, fs::parent(dir))) { ".." } } }

@@ -70,6 +70,37 @@ while true; do
 done
 `;
 
+const SITE = {
+  'index.html': `<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atelier Lumen</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header>
+    <h1>Atelier Lumen</h1>
+    <nav><a href="#travaux">Travaux</a> <a href="#contact">Contact</a></nav>
+  </header>
+  <main id="travaux"></main>
+  <script src="assets/app.js"></script>
+</body>
+</html>
+`,
+  'assets/style.css': `body { margin: 0; font: 16px/1.6 system-ui, sans-serif; color: #1a1917; }
+header { display: flex; justify-content: space-between; padding: 24px 48px; }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 24px; padding: 48px; }
+`,
+  'assets/app.js': `fetch('travaux.json').then(r => r.json()).then(list => {
+  document.querySelector('main').innerHTML = list.map(t => \`<article><h2>\${t.titre}</h2><p>\${t.annee}</p></article>\`).join('');
+});
+`,
+  'travaux.json': '[{ "titre": "Identité visuelle", "annee": 2026 }, { "titre": "Site e-commerce", "annee": 2025 }]\n',
+  'README.md': '# Atelier Lumen\n\nLe site vitrine, servi par nginx.\n',
+};
+
 // ---------- Talking to DevHub ----------
 
 let mcpToken = '';
@@ -155,6 +186,8 @@ async function seed(page) {
   await tryMcp('set_resources', { project: 'bot-discord', memory_mb: 512, cpus: 0.5 });
   await tryMcp('write_file', { project: 'bot-discord', path: '/workspace/start.sh', content: BOT });
   await tryMcp('write_file', { project: 'vitrine', path: '/usr/share/nginx/html/index.html', content: '<!doctype html><h1>Bienvenue</h1>\n' });
+  // Its sources in /workspace, for the Files tab.
+  for (const [name, content] of Object.entries(SITE)) await tryMcp('write_file', { project: 'vitrine', path: '/workspace/' + name, content });
   await tryMcp('project_action', { project: 'bot-discord', action: 'restart' });
   await tryMcp('project_action', { project: 'archives', action: 'stop' });
   // Some traffic for the logs, straight through Docker (not an action of the journal).
@@ -264,7 +297,10 @@ async function crawl(ctx, lang, start) {
       const nv = u.pathname + u.search;
       if (SKIP.test(u.pathname) || queued.has(nv)) continue;
       // The file browser: the projects' own folders, never the system's (/proc, /sys…).
-      const p = u.searchParams.get('path');
+      // A path without "/" in front is in /workspace; a database's files stay out.
+      const q = u.searchParams.get('path');
+      if (q !== null && /^(base|global|pg_\w+)(\/|$)/.test(q)) continue;
+      const p = q === null || q.startsWith('/') ? q : '/workspace/' + q;
       if (p !== null && p !== '/' && !(FILES.test(p) && p.split('/').filter(Boolean).length <= 5)) continue;
       queued.add(nv);
       queue.push(nv);
@@ -383,7 +419,8 @@ function leakCheck() {
     const f = path.join(d, e.name);
     if (e.isDirectory()) return walk(f);
     if (!/\.(html|js|json|css|txt|svg)$/.test(f)) return;
-    const s = fs.readFileSync(f, 'utf8');
+    // The drawings' path data (the GitHub icon has "1.1 2.9.8.1") is numbers, not addresses.
+    const s = fs.readFileSync(f, 'utf8').replace(/(\sd=)(["'])[^"']*\2/g, '$1$2$2');
     for (const m of s.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])/g)) {
       const ip = m[1];
       if (ip.split('.').some(n => +n > 255) || isPrivate(ip)) continue;
