@@ -12,7 +12,8 @@
 //
 // The game protocol is gophertunnel's: the login (nothing about the player's account is
 // checked or kept), the font pack (`fontPack`: square glyphs DevHub draws a QR code with,
-// since the game's own blocks are shorter than a line), then a Disconnect with the message.
+// since the game's own blocks are shorter than a line), the message in a form, then back to the
+// menu (or the message on the disconnection screen if the world can't be opened).
 package main
 
 import (
@@ -52,6 +53,7 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
@@ -262,6 +264,7 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 		_ = l.Disconnect(conn, text)
 		return
 	}
+	hideWorld(conn)
 	log.Info("joueur dans le monde, formulaire envoyé")
 	answered := showForm(conn, message, formWait)
 	if answered == opened && server != "" {
@@ -273,8 +276,24 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 			return
 		}
 	}
-	log.Info("joueur renvoyé avec le message", "formulaire", answered)
-	_ = l.Disconnect(conn, text)
+	// The form showed the message: back to the menu, without the game's disconnection screen.
+	log.Info("joueur renvoyé au menu", "formulaire", answered)
+	_ = l.Disconnect(conn, "")
+}
+
+// hideWorld keeps the empty world out of sight while forms come and go: no HUD (hotbar,
+// crosshair…) and the screen faded to black for as long as the player stays.
+func hideWorld(conn *minecraft.Conn) {
+	var all []int32
+	for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {
+		all = append(all, e)
+	}
+	_ = conn.WritePacket(&packet.SetHud{Elements: all, Visibility: packet.HudVisibilityHide})
+	_ = conn.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
+		TimeData: protocol.Option(protocol.CameraFadeTimeData{WaitDuration: float32(2 * formWait / time.Second)}),
+		Colour:   protocol.Option(color.RGBA{A: 255}),
+	})})
+	_ = conn.Flush()
 }
 
 // formWait is how long the form stays before the player is sent away anyway.
