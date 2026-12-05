@@ -63,13 +63,14 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json"} {
+	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if !json.Valid([]byte(formUI)) {
-		t.Fatal("formUI isn't JSON")
+	ui, err := packFiles.ReadFile("pack/ui/server_form.json")
+	if err != nil || !json.Valid(ui) {
+		t.Fatal("ui/server_form.json isn't JSON")
 	}
 	if _, err := qrPack(nil); err == nil {
 		t.Fatal("a pack without a code")
