@@ -374,10 +374,9 @@ func formButtons(message string) []map[string]any {
 }
 
 // tr is a form text the game reads from the pack's language files (`texts/<langue>.lang`), in
-// its own language: the rawtext of the game's script forms.
+// its own language. The pack's labels for the titles are its own keys too.
 func tr(key string) string {
-	b, _ := json.Marshal(map[string]any{"rawtext": []map[string]string{{"translate": key}}})
-	return string(b)
+	return key // the game reads a form text that is a key in the language files (rawtext is shown as it is)
 }
 
 // formID names the gate's only form.
