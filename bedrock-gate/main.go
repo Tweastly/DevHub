@@ -325,6 +325,9 @@ func showTransfer(conn *minecraft.Conn, message string) {
 	if !strings.Contains(message, "Serveur privé") {
 		title = "Connecting to the server…"
 	}
+	if len(qrModules(message)) > 0 {
+		title = tr("devhub.transfer.title") // the pack's text, in the game's language
+	}
 	data, _ := json.Marshal(map[string]any{
 		"type":    "custom_form",
 		"title":   title,
@@ -360,10 +363,21 @@ func formButtons(message string) []map[string]any {
 	// Their images are the pack's: DevHub's orange for the first, dark for the other.
 	first := map[string]any{"type": "path", "data": "textures/devhub/btn"}
 	other := map[string]any{"type": "path", "data": "textures/devhub/btn2"}
+	if len(qrModules(message)) > 0 {
+		// The pack's texts, in the game's language.
+		return []map[string]any{{"text": tr("devhub.open"), "image": first}, {"text": tr("devhub.close"), "image": other}}
+	}
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
 	}
 	return []map[string]any{{"text": "J'ai ouvert l'accès", "image": first}, {"text": "Fermer", "image": other}}
+}
+
+// tr is a form text the game reads from the pack's language files (`texts/<langue>.lang`), in
+// its own language: the rawtext of the game's script forms.
+func tr(key string) string {
+	b, _ := json.Marshal(map[string]any{"rawtext": []map[string]string{{"translate": key}}})
+	return string(b)
 }
 
 // formID names the gate's only form.
@@ -375,6 +389,9 @@ const formID = 1
 // seconds until it is answered.
 func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 	title, body, _ := strings.Cut(formText(message), "\n")
+	if len(qrModules(message)) > 0 {
+		title = tr("devhub.title") // the pack's text, in the game's language
+	}
 	data, _ := json.Marshal(map[string]any{
 		"type":    "form",
 		"title":   title,
@@ -507,39 +524,57 @@ func formText(message string) string {
 	return strings.TrimRight(strings.Join(out, "\n"), "\n")
 }
 
-// formLang are the texts of the form's own labels (`devhub.*` in `ui/server_form.json`), in
-// the message's language: the link, read from the message, and the steps around it.
-func formLang(message, server string) map[string]string {
+// formLang are the texts of the pack's form (`devhub.*`: title, buttons, and the labels of
+// `ui/server_form.json`), in French or in English: the pack has a language file for each
+// language of the game, so each player reads them in their game's language. The link is read
+// from the message.
+func formLang(message, server string, french bool) map[string]string {
 	link := ""
 	for _, line := range strings.Split(formText(message), "\n") {
 		if l := strings.TrimSpace(line); link == "" && !strings.Contains(l, " ") && strings.Contains(l, "/") {
 			link = l
 		}
 	}
-	fr, en := strings.Contains(message, "Serveur privé"), strings.Contains(message, "Private server")
 	say := func(f, e string) string {
-		switch {
-		case fr && en:
-			return f + " / " + e
-		case en:
-			return e
+		if french {
+			return f
 		}
-		return f
+		return e
 	}
 	return map[string]string{
+		"devhub.title": say("Serveur privé", "Private server"),
 		"devhub.intro": say("Ce serveur est protégé par DevHub. Connecte-toi pour y entrer.", "This server is protected by DevHub. Sign in to join it."),
 		"devhub.link":  link,
 		"devhub.step1": say("Ouvre ce lien, ou scanne le QR code", "Open this link, or scan the QR code"),
 		"devhub.step2": say("Connecte-toi et ouvre l'accès", "Sign in and open access"),
 		"devhub.step3": say("Reviens et rejoins le serveur", "Come back and join the server"),
+		"devhub.open":  say("J'ai ouvert l'accès", "I've opened access"),
+		"devhub.close": say("Fermer", "Close"),
 		"devhub.foot":  say("Protégé par DevHub", "Protected by DevHub"),
 		// The transfer screen, after « J'ai ouvert l'accès ».
+		"devhub.transfer.title":  say("Connexion au serveur…", "Connecting to the server…"),
 		"devhub.transfer.text":   say("Tu vas être renvoyé sur le serveur. Si ton accès est ouvert, tu entres directement dans le monde.", "You're being sent back to the server. If your access is open, you'll go straight into the world."),
 		"devhub.transfer.server": server,
 	}
 }
 
-// packLanguages get the form's texts whatever language the game is in.
+// langFile is a pack language file with the form's texts.
+func langFile(texts map[string]string) []byte {
+	keys := make([]string, 0, len(texts))
+	for k := range texts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		// One line each: a new line would end the value.
+		b.WriteString(k + "=" + strings.NewReplacer("\n", " ", "\r", " ").Replace(texts[k]) + "\t#\n")
+	}
+	return []byte(b.String())
+}
+
+// packLanguages are the game's languages the pack has a file for: French for French, English
+// for the others.
 var packLanguages = []string{"en_US", "en_GB", "fr_FR", "fr_CA", "de_DE", "es_ES", "es_MX", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL", "ru_RU", "uk_UA", "tr_TR", "sv_SE", "da_DK", "nb_NO", "fi_FI", "cs_CZ", "sk_SK", "hu_HU", "el_GR", "bg_BG", "ja_JP", "ko_KR", "zh_CN", "zh_TW", "id_ID"}
 
 func qrPack(message, server string) (*resource.Pack, error) {
@@ -564,25 +599,7 @@ func qrPack(message, server string) (*resource.Pack, error) {
 		return nil, err
 	}
 	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, newUUID(), newUUID())
-	// Texts of the loading screens, changed so a player can see the pack applied.
-	var lang strings.Builder
-	for _, kv := range [][2]string{
-		{"progressScreen.message.building", "DevHub : pack appliqué !"},
-		{"progressScreen.loading", "DevHub : pack appliqué !"},
-		{"progressScreen.message.done", "DevHub : pack appliqué !"},
-	} {
-		lang.WriteString(kv[0] + "=" + kv[1] + "\t#\n")
-	}
-	texts := formLang(message, server)
-	keys := make([]string, 0, len(texts))
-	for k := range texts {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		// One line each: a new line would end the value.
-		lang.WriteString(k + "=" + strings.NewReplacer("\n", " ", "\r", " ").Replace(texts[k]) + "\t#\n")
-	}
+	fr, en := langFile(formLang(message, server, true)), langFile(formLang(message, server, false))
 	languages, _ := json.Marshal(packLanguages)
 	files := map[string][]byte{
 		"manifest.json":          []byte(manifest),
@@ -590,7 +607,10 @@ func qrPack(message, server string) (*resource.Pack, error) {
 		"texts/languages.json":   languages,
 	}
 	for _, l := range packLanguages {
-		files["texts/"+l+".lang"] = []byte(lang.String())
+		files["texts/"+l+".lang"] = en
+		if strings.HasPrefix(l, "fr_") {
+			files["texts/"+l+".lang"] = fr
+		}
 	}
 	err := fs.WalkDir(packFiles, "pack", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

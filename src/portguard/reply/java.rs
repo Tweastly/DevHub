@@ -55,11 +55,55 @@ pub fn pack(qr_text: &str) -> Option<Vec<u8>> {
         "min_format": 15,
         "max_format": 1000,
     }});
+    let (fr, en) = (lang_file(true), lang_file(false));
     Some(zip(&[
         ("pack.mcmeta", meta.to_string().into_bytes()),
         ("assets/devhub/font/qr.json", font.to_string().into_bytes()),
         ("assets/devhub/textures/font/qr.png", q.png_rgba(scale)),
+        // The game reads the dialog's texts in its own language: French for French, English
+        // (the game's fallback) for the others.
+        ("assets/devhub/lang/en_us.json", en),
+        ("assets/devhub/lang/fr_fr.json", fr.clone()),
+        ("assets/devhub/lang/fr_ca.json", fr.clone()),
+        ("assets/devhub/lang/fr_be.json", fr.clone()),
+        ("assets/devhub/lang/fr_ch.json", fr),
     ]))
+}
+
+/// The dialog's texts (`devhub.*`), in French or in English.
+const TEXTS: [(&str, &str, &str); 5] = [
+    ("devhub.title", "Serveur privé", "Private server"),
+    (
+        "devhub.sign_in",
+        "Connecte-toi à DevHub :",
+        "Sign in to DevHub:",
+    ),
+    (
+        "devhub.scan",
+        "ou scanne ce QR code avec ton téléphone :",
+        "or scan this QR code with your phone:",
+    ),
+    ("devhub.close", "Fermer", "Close"),
+    (
+        "devhub.back",
+        "Puis reviens et rejoins le serveur.",
+        "Then come back and join the server.",
+    ),
+];
+
+fn lang_file(french: bool) -> Vec<u8> {
+    let m: serde_json::Map<String, serde_json::Value> = TEXTS
+        .iter()
+        .map(|(k, f, e)| (k.to_string(), (if french { *f } else { *e }).into()))
+        .collect();
+    serde_json::Value::Object(m).to_string().into_bytes()
+}
+
+/// A text of the pack's language files, in the game's language; the project's language
+/// (`fallback`) when the pack isn't loaded.
+fn tr(key: &str, r: &Refusal) -> serde_json::Value {
+    let (_, f, e) = TEXTS.iter().find(|t| t.0 == key).expect("a known text");
+    serde_json::json!({ "translate": key, "fallback": r.say(f, e) })
 }
 
 /// A zip of stored (uncompressed) files.
@@ -184,12 +228,12 @@ fn mutf8(out: &mut Vec<u8>, s: &str) {
 pub fn dialog(r: &Refusal) -> serde_json::Value {
     serde_json::json!({
         "type": "minecraft:notice",
-        "title": { "text": r.say("Serveur privé", "Private server"), "color": "gold", "bold": true },
+        "title": { "text": "", "extra": [tr("devhub.title", r)], "color": "gold", "bold": true },
         "body": [
             { "type": "minecraft:plain_message", "width": 300, "contents": { "text": "", "extra": [
-                { "text": format!("{}\n", r.say("Connecte-toi à DevHub :", "Sign in to DevHub:")), "color": "white" },
+                { "text": "", "extra": [tr("devhub.sign_in", r), { "text": "\n" }], "color": "white" },
                 { "text": r.short(), "color": "aqua" },
-                { "text": format!("\n\n{}", r.say("ou scanne ce QR code avec ton téléphone :", "or scan this QR code with your phone:")), "color": "gray" },
+                { "text": "\n\n", "extra": [tr("devhub.scan", r)], "color": "gray" },
             ]}},
             // The character rises from its baseline: blank lines above make room for it.
             { "type": "minecraft:plain_message", "width": 300, "contents": {
@@ -200,7 +244,7 @@ pub fn dialog(r: &Refusal) -> serde_json::Value {
         "can_close_with_escape": false,
         "pause": false,
         "action": {
-            "label": { "text": r.say("Fermer", "Close") },
+            "label": { "text": "", "extra": [tr("devhub.close", r)] },
             "action": { "type": "minecraft:custom", "id": "devhub:close" },
         },
     })
@@ -209,10 +253,10 @@ pub fn dialog(r: &Refusal) -> serde_json::Value {
 /// The disconnect screen after the dialog: the text and the link, without the QR code.
 pub fn farewell(r: &Refusal) -> serde_json::Value {
     serde_json::json!({ "text": "", "extra": [
-        { "text": format!("{}\n", r.say("Serveur privé", "Private server")), "color": "gold", "bold": true },
-        { "text": format!("{} ", r.say("Connecte-toi à DevHub :", "Sign in to DevHub:")), "color": "white" },
+        { "text": "", "extra": [tr("devhub.title", r), { "text": "\n" }], "color": "gold", "bold": true },
+        { "text": "", "extra": [tr("devhub.sign_in", r), { "text": " " }], "color": "white" },
         { "text": format!("{}\n", r.short()), "color": "aqua" },
-        { "text": r.say("Puis reviens et rejoins le serveur.", "Then come back and join the server."), "color": "gray" },
+        { "text": "", "extra": [tr("devhub.back", r)], "color": "gray" },
     ]})
 }
 
@@ -401,10 +445,10 @@ mod tests {
             );
         }
         assert!(z.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"));
-        // End of central directory: three files.
+        // End of central directory: the font, its texture, the meta and five language files.
         let end = z.len() - 22;
         assert_eq!(&z[end..end + 4], b"PK\x05\x06");
-        assert_eq!(z[end + 10], 3);
+        assert_eq!(z[end + 10], 8);
     }
 
     #[test]
@@ -426,6 +470,26 @@ mod tests {
             "https://dev.example.com/a/K7F3QZ/pack.zip"
         );
         assert!(!farewell(&r).to_string().contains('\u{E000}'));
+        // Texts in the game's language, from the pack, with the project's as fallback.
+        assert!(
+            d.contains(r#""translate":"devhub.title""#)
+                && d.contains(r#""fallback":"Serveur privé""#)
+        );
+        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        for (name, text) in [
+            ("assets/devhub/lang/fr_fr.json", "Serveur privé"),
+            ("assets/devhub/lang/en_us.json", "Private server"),
+        ] {
+            let at = z
+                .windows(name.len())
+                .position(|w| w == name.as_bytes())
+                .expect(name);
+            let rest = &z[at..(at + 600).min(z.len())];
+            assert!(
+                rest.windows(text.len()).any(|w| w == text.as_bytes()),
+                "{name}"
+            );
+        }
     }
 
     /// A game client's side of the whole exchange, packet by packet: login, pack, dialog,

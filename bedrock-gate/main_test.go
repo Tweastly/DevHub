@@ -88,13 +88,16 @@ func TestTheQRPack(t *testing.T) {
 			t.Fatalf("%s: %v", m, err)
 		}
 	}
-	f, err := z.Open("texts/de_DE.lang")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lang, _ := io.ReadAll(f)
-	if !strings.Contains(string(lang), "devhub.link=") || !strings.Contains(string(lang), "devhub.step1=Ouvre ce lien") {
-		t.Fatalf("%s", lang)
+	// Each game reads the texts in its language: French for French, English otherwise.
+	for file, want := range map[string]string{"texts/fr_FR.lang": "devhub.title=Serveur privé", "texts/fr_CA.lang": "devhub.step1=Ouvre ce lien", "texts/en_US.lang": "devhub.title=Private server", "texts/de_DE.lang": "devhub.close=Close"} {
+		f, err := z.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lang, _ := io.ReadAll(f)
+		if !strings.Contains(string(lang), "devhub.link=") || !strings.Contains(string(lang), want) {
+			t.Fatalf("%s: %s", file, lang)
+		}
 	}
 	if _, err := qrPack("no QR code here", ""); err == nil {
 		t.Fatal("a pack without a code")
@@ -142,22 +145,25 @@ func TestTheFirstButtonIsTheOneThatSendsBack(t *testing.T) {
 	}
 }
 
-// The form's own labels: the link in its box and the steps, in the message's language.
+// The pack's texts, in French and in English, and the link read from the message.
 func TestTheFormTexts(t *testing.T) {
-	fr := formLang("Serveur privé\n\nPour entrer, connecte-toi à DevHub sur :\ndev.example.com/a/K7F3QZ\n\nPuis reviens.\n\nOu scanne ce QR code :\n\uE903", "play.example.com:19132")
+	msg := "Serveur privé\n\nPour entrer, connecte-toi à DevHub sur :\ndev.example.com/a/K7F3QZ\n\nPuis reviens.\n\nOu scanne ce QR code :\n\uE903"
+	fr := formLang(msg, "play.example.com:19132", true)
 	if fr["devhub.transfer.server"] != "play.example.com:19132" {
 		t.Fatalf("%v", fr)
 	}
-	if fr["devhub.link"] != "dev.example.com/a/K7F3QZ" || fr["devhub.step2"] != "Connecte-toi et ouvre l'accès" {
+	if fr["devhub.link"] != "dev.example.com/a/K7F3QZ" || fr["devhub.step2"] != "Connecte-toi et ouvre l'accès" || fr["devhub.title"] != "Serveur privé" {
 		t.Fatalf("%v", fr)
 	}
-	en := formLang("Private server\n\nTo join, sign in to DevHub at:\ndev.example.com/a/K7F3QZ", "")
-	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" {
+	en := formLang(msg, "", false)
+	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" || en["devhub.open"] != "I've opened access" {
 		t.Fatalf("%v", en)
 	}
-	both := formLang("Serveur privé / Private server\n\nx / y\ndev.example.com/a/K7F3QZ", "")
-	if both["devhub.foot"] != "Protégé par DevHub / Protected by DevHub" {
-		t.Fatalf("%v", both)
+	if b := formButtons(msg); b[0]["text"] != `{"rawtext":[{"translate":"devhub.open"}]}` {
+		t.Fatalf("with the pack, the buttons are the pack's texts: %v", b)
+	}
+	if b := formButtons("Private server"); b[0]["text"] != "I've opened access" {
+		t.Fatalf("without the pack, plain text: %v", b)
 	}
 	if b := formButtons("Serveur privé"); b[0]["image"].(map[string]any)["data"] != "textures/devhub/btn" {
 		t.Fatalf("the first button is DevHub's orange one: %v", b)
