@@ -1,0 +1,394 @@
+package main
+
+// The gate as a proxy, for a game server in offline mode (online-mode=false in its
+// server.properties) that only the gate reaches. The gate checks each player's Xbox account
+// at its own door (verifyXbox), then logs in to the game server for them with their name
+// and XUID, and relays the game both ways:
+//
+//   - a player whose address is open (DevHub says so: `check`) goes straight in, through
+//     the gate, with the game server's own world data;
+//   - a refused player first enters the gate's world, built from the game server's data (a
+//     short login without spawning, `probe`), sees the form, and once their access is open
+//     the gate logs in to the game server and switches them to its world in the same
+//     connection: no transfer, so the game shows no loading screen of its own.
+//
+// Nothing runs on the game server: only that one setting.
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"image/color"
+	"log/slog"
+	"net"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// control is DevHub's loopback address the gate asks about a player's access (-devhub).
+var control string
+
+// verifyXbox makes the gate check each player's Xbox account (tests turn it off: their
+// clients sign their own login).
+var verifyXbox = true
+
+// xboxChecked is set once the gate's listener checks Xbox accounts: only then does it log in
+// to a game server for a player (a name and XUID it hasn't checked could be anyone's).
+var xboxChecked bool
+
+// recheck is how often a proxied player's access is asked again: closed, the game ends.
+var recheck = 10 * time.Second
+
+// check asks DevHub whether the address behind token may come in now, and where the game
+// server answers. One line each way: "CHECK <token>", then "OPEN <host:port>",
+// "CLOSED <host:port>" (refused, the game server is behind the gate) or "CLOSED" (not a
+// game server the gate fronts: the player gets the message and the transfer, as before).
+func check(token string) (upstream string, open bool, err error) {
+	if control == "" || token == "" {
+		return "", false, errors.New("no DevHub to ask")
+	}
+	c, err := net.DialTimeout("tcp", control, 3*time.Second)
+	if err != nil {
+		return "", false, err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintf(c, "CHECK %s\n", token); err != nil {
+		return "", false, err
+	}
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return "", false, err
+	}
+	word, addr, _ := strings.Cut(strings.TrimSpace(line), " ")
+	if addr != "" {
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			return "", false, fmt.Errorf("bad address %q", addr)
+		}
+	}
+	switch word {
+	case "OPEN":
+		if addr == "" {
+			return "", false, errors.New("no address")
+		}
+		return addr, true, nil
+	case "CLOSED":
+		return addr, false, nil
+	}
+	return "", false, fmt.Errorf("bad answer %q", word)
+}
+
+// dialServer logs in to the game server (NetherNet, its own signaling on host:port) as the
+// player: their name and XUID, signed by the gate (the game server, in offline mode, takes
+// them as they are; the gate checked them).
+func dialServer(ctx context.Context, upstream string, player *minecraft.Conn) (*minecraft.Conn, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	id, err := nethernet.SelfSignedIdentity(key, player.IdentityData().DisplayName)
+	if err != nil {
+		return nil, err
+	}
+	network := minecraft.NetherNet{Signaling: endpoint.NewClient(), Dialer: nethernet.Dialer{Identity: id}}
+	return minecraft.Dialer{
+		IdentityData:         player.IdentityData(),
+		ClientData:           player.ClientData(),
+		DisablePortFollowing: true,
+		KeepXBLIdentityData:  true, // the game server gets the player's XUID, checked by the gate
+	}.DialContextNetwork(ctx, network, "http://"+upstream)
+}
+
+// probe reads the game server's world data for the player (their position, dimension, the
+// server's items and rules) by logging in without spawning: the gate's world is built from
+// it, so that the switch only has to move the player.
+func probe(upstream string, player *minecraft.Conn) (minecraft.GameData, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := dialServer(ctx, upstream, player)
+	if err != nil {
+		return minecraft.GameData{}, err
+	}
+	data := c.GameData()
+	_ = c.Close()
+	return data, nil
+}
+
+// proxyDirect lets an open player straight into the game server, through the gate.
+func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, upstream, token string) {
+	defer player.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	server, err := dialServer(ctx, upstream, player)
+	if err != nil {
+		log.Warn("serveur de jeu injoignable", "err", err)
+		goodbye(player, "Le serveur ne répond pas. / The server isn't answering.")
+		return
+	}
+	defer server.Close()
+	var g sync.WaitGroup
+	var startErr, spawnErr error
+	g.Add(2)
+	go func() { defer g.Done(); startErr = player.StartGameContext(ctx, server.GameData()) }()
+	go func() { defer g.Done(); spawnErr = server.DoSpawnContext(ctx) }()
+	g.Wait()
+	if startErr != nil || spawnErr != nil {
+		log.Warn("entrée impossible", "joueur", startErr, "serveur", spawnErr)
+		return
+	}
+	log.Info("joueur relayé vers le serveur de jeu", "joueur", player.IdentityData().DisplayName)
+	relay(log, l, player, server, swap{}, token, nil)
+}
+
+// turnAwayThenSwitch is a refused player's way in when the gate is the game server's
+// proxy: the gate's world (the game server's data), the form, then, once their access is
+// open, the game server's world in the same connection.
+func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token string, data minecraft.GameData) {
+	defer player.Close()
+	world := data
+	world.WorldName = "DevHub"
+	if err := player.StartGameTimeout(world, 15*time.Second); err != nil {
+		log.Warn("monde non ouvert", "err", err)
+		goodbye(player, textOnly(message))
+		return
+	}
+	hideWorld(player)
+	log.Info("joueur dans le monde de la porte, formulaire envoyé")
+	for {
+		answered := showForm(player, message, formWait)
+		if answered != opened {
+			log.Info("joueur renvoyé au menu", "formulaire", answered)
+			goodbye(player, "")
+			return
+		}
+		upstream, open, err := check(token)
+		if err != nil {
+			log.Warn("DevHub ne répond pas", "err", err)
+		}
+		if !open {
+			log.Info("accès pas encore ouvert : formulaire remontré")
+			continue
+		}
+		showTransfer(player, message)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		server, err := dialServer(ctx, upstream, player)
+		if err == nil {
+			err = server.DoSpawnContext(ctx)
+		}
+		cancel()
+		if err != nil {
+			log.Warn("serveur de jeu injoignable", "err", err)
+			goodbye(player, "Le serveur ne répond pas. / The server isn't answering.")
+			return
+		}
+		defer server.Close()
+		real := server.GameData()
+		ids := swap{
+			runtime: [2]uint64{real.EntityRuntimeID, world.EntityRuntimeID},
+			unique:  [2]int64{real.EntityUniqueID, world.EntityUniqueID},
+		}
+		switchWorld(player, world, real)
+		log.Info("joueur passé dans le monde du serveur de jeu, sans transfert", "joueur", player.IdentityData().DisplayName)
+		relay(log, l, player, server, ids, token, revealWhenLoaded(player))
+		return
+	}
+}
+
+// switchWorld moves the player, still in the gate's world, to where the game server put
+// them, with its rules: the game server's chunks then arrive through the relay.
+func switchWorld(player *minecraft.Conn, gate, real minecraft.GameData) {
+	if real.Dimension != gate.Dimension {
+		_ = player.WritePacket(&packet.ChangeDimension{Dimension: real.Dimension, Position: real.PlayerPosition})
+	}
+	_ = player.WritePacket(&packet.SetPlayerGameType{GameType: real.PlayerGameMode})
+	_ = player.WritePacket(&packet.SetDifficulty{Difficulty: uint32(real.Difficulty)})
+	_ = player.WritePacket(&packet.SetTime{Time: int32(real.Time)})
+	if len(real.GameRules) > 0 {
+		_ = player.WritePacket(&packet.GameRulesChanged{GameRules: real.GameRules})
+	}
+	_ = player.WritePacket(&packet.MovePlayer{
+		EntityRuntimeID: gate.EntityRuntimeID,
+		Position:        real.PlayerPosition.Add([3]float32{0, 1.62, 0}),
+		Pitch:           real.Pitch,
+		Yaw:             real.Yaw,
+		HeadYaw:         real.Yaw,
+		Mode:            packet.MoveModeTeleport,
+		TeleportData:    protocol.Option(protocol.TeleportData{}),
+	})
+	_ = player.Flush()
+}
+
+// revealWhenLoaded closes the gate's screen and shows the world once the game server has
+// sent its first chunks and a moment has passed for the game to draw them (8 s at most).
+func revealWhenLoaded(player *minecraft.Conn) func(pk packet.Packet) {
+	var once sync.Once
+	reveal := func() {
+		once.Do(func() {
+			_ = player.WritePacket(&packet.ClientBoundCloseForm{})
+			_ = player.WritePacket(&packet.CameraInstruction{Clear: protocol.Option(true)})
+			_ = player.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
+				TimeData: protocol.Option(protocol.CameraFadeTimeData{FadeOutDuration: 0.5}),
+				Colour:   protocol.Option(color.RGBA{A: 255}),
+			})})
+			var all []int32
+			for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {
+				all = append(all, e)
+			}
+			_ = player.WritePacket(&packet.SetHud{Elements: all, Visibility: packet.HudVisibilityReset})
+			_ = player.Flush()
+		})
+	}
+	time.AfterFunc(8*time.Second, reveal)
+	var first sync.Once
+	return func(pk packet.Packet) {
+		switch pk.(type) {
+		case *packet.LevelChunk, *packet.SubChunk:
+			first.Do(func() { time.AfterFunc(1500*time.Millisecond, reveal) })
+		}
+	}
+}
+
+// relay carries the game both ways until either side ends, or the access ends (asked every
+// `recheck`). `seen` (optional) looks at what the game server sends.
+func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token string, seen func(packet.Packet)) {
+	done := make(chan string, 3)
+	go func() {
+		for {
+			pk, err := server.ReadPacket()
+			if err != nil {
+				var d minecraft.DisconnectError
+				if errors.As(err, &d) {
+					done <- d.Error()
+				} else {
+					done <- ""
+				}
+				return
+			}
+			if seen != nil {
+				seen(pk)
+			}
+			ids.apply(pk)
+			if err := player.WritePacket(pk); err != nil {
+				done <- ""
+				return
+			}
+		}
+	}()
+	go func() {
+		for {
+			pk, err := player.ReadPacket()
+			if err != nil {
+				done <- ""
+				return
+			}
+			if r, ok := pk.(*packet.ModalFormResponse); ok && (r.FormID == formID || r.FormID == transferID) {
+				continue // the gate's own forms, closed by the switch
+			}
+			ids.apply(pk)
+			if err := server.WritePacket(pk); err != nil {
+				done <- ""
+				return
+			}
+		}
+	}()
+	go func() {
+		for {
+			time.Sleep(recheck)
+			if _, open, err := check(token); err == nil && !open {
+				done <- "closed"
+				return
+			}
+		}
+	}()
+	why := <-done
+	switch why {
+	case "closed":
+		log.Info("accès terminé : partie coupée", "joueur", player.IdentityData().DisplayName)
+		_ = player.Close()
+	case "":
+		log.Info("partie terminée", "joueur", player.IdentityData().DisplayName)
+	default:
+		goodbye(player, strings.TrimPrefix(why, "disconnected: "))
+	}
+	_ = server.Close()
+}
+
+// swap exchanges the player's own entity IDs between the game server's (index 0) and the
+// gate's world (1), in every packet field that names an entity, both ways: the player keeps
+// the IDs of the gate's world, the game server keeps its own. Empty: nothing to swap.
+type swap struct {
+	runtime [2]uint64
+	unique  [2]int64
+}
+
+func (s swap) apply(pk packet.Packet) {
+	if s.runtime[0] == s.runtime[1] && s.unique[0] == s.unique[1] {
+		return
+	}
+	s.walk(reflect.ValueOf(pk), "", 0)
+}
+
+func (s swap) walk(v reflect.Value, name string, depth int) {
+	if depth > 6 {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			s.walk(v.Elem(), name, depth+1)
+		}
+	case reflect.Struct:
+		t := v.Type()
+		for i := 0; i < v.NumField(); i++ {
+			if f := t.Field(i); f.IsExported() {
+				s.walk(v.Field(i), f.Name, depth+1)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return // raw bytes (chunks…)
+		}
+		for i := 0; i < v.Len(); i++ {
+			s.walk(v.Index(i), name, depth+1)
+		}
+	case reflect.Uint64:
+		if v.CanSet() && entityField(name) {
+			switch v.Uint() {
+			case s.runtime[0]:
+				v.SetUint(s.runtime[1])
+			case s.runtime[1]:
+				v.SetUint(s.runtime[0])
+			}
+		}
+	case reflect.Int64:
+		if v.CanSet() && entityField(name) {
+			switch v.Int() {
+			case s.unique[0]:
+				v.SetInt(s.unique[1])
+			case s.unique[1]:
+				v.SetInt(s.unique[0])
+			}
+		}
+	}
+}
+
+// entityField says if a field (by its name in gophertunnel) holds an entity's ID.
+func entityField(name string) bool {
+	if strings.Contains(name, "Block") || strings.Contains(name, "Item") {
+		return false
+	}
+	return strings.Contains(name, "RuntimeID") || strings.Contains(name, "UniqueID") ||
+		strings.HasSuffix(name, "EntityID") || strings.HasSuffix(name, "ActorID")
+}

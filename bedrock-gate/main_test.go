@@ -18,6 +18,7 @@ import (
 )
 
 func TestTheMessageComesFromDevHubsHeader(t *testing.T) {
+	signalLog = nil
 	msgs := &messages{m: map[string]entry{}}
 	h := withMessage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), msgs)
 	r := httptest.NewRequest(http.MethodPost, "/v1/join/12345", nil)
@@ -29,11 +30,11 @@ func TestTheMessageComesFromDevHubsHeader(t *testing.T) {
 	if rec.Header().Get("Connection") != "close" {
 		t.Fatal("a join must close its connection: the next one goes through DevHub again")
 	}
-	if got, server := msgs.take("12345"); got != "Va sur dev.example.com/a/K7F3QZ" || server != "play.example.com:19132" {
-		t.Fatalf("got %q, %q", got, server)
+	if e := msgs.take("12345"); e.text != "Va sur dev.example.com/a/K7F3QZ" || e.server != "play.example.com:19132" || e.token != "" {
+		t.Fatalf("got %+v", e)
 	}
-	if got, _ := msgs.take("12345"); got != defaultMessage {
-		t.Fatalf("taken once, got %q", got)
+	if e := msgs.take("12345"); e.text != defaultMessage {
+		t.Fatalf("taken once, got %q", e.text)
 	}
 }
 
@@ -57,11 +58,11 @@ func TestTheQRCodeIsReadFromTheMessage(t *testing.T) {
 
 // The pack the game downloads: the QR code texture and the form that shows it.
 func TestTheQRPack(t *testing.T) {
-	a, err := qrPack(qrMessage, "play.example.com:19132")
+	a, err := qrPack(qrMessage, "play.example.com:19132", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := qrPack(qrMessage, "play.example.com:19132")
+	b, _ := qrPack(qrMessage, "play.example.com:19132", false)
 	if !a.HasTextures() || a.UUID() == b.UUID() {
 		t.Fatal("each player needs a pack of its own")
 	}
@@ -99,7 +100,7 @@ func TestTheQRPack(t *testing.T) {
 			t.Fatalf("%s: %s", file, lang)
 		}
 	}
-	if _, err := qrPack("no QR code here", ""); err == nil {
+	if _, err := qrPack("no QR code here", "", false); err == nil {
 		t.Fatal("a pack without a code")
 	}
 }

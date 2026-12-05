@@ -10,10 +10,14 @@ overflowed the screen.
     python3 tools/font.py   # from bedrock-gate/
 
 The page is the game's 16 x 16 grid, in the order of its characters (Java's old ascii.png
-order: accented capitals, then ASCII, then code page 437). Each cell is 64 px for 8 font
-units. The game takes a glyph's width from its rightmost drawn column and adds one unit
-(8 px) between letters, whatever the letters' size: the letters are drawn as large as a cell
-allows (capitals 46 px, baseline at 50 px), so that this gap is close to the font's own. A
+order: accented capitals, then ASCII, then code page 437). Each cell is 24 px for 8 font
+units: the game draws the font without smoothing (each screen pixel takes the nearest pixel
+of the page), so a larger page only gets jagged when the game shrinks it. At 24 px, a pixel
+of the page is a pixel of the screen at the game's interface scale 3 (Mathéo's choice: the
+font set to his screen), and the letters keep their anti-aliasing there. The game takes a
+glyph's width from its rightmost drawn column and adds one unit (3 px) between letters,
+whatever the letters' size: the letters are drawn as large as a cell allows (capitals 17 px,
+baseline at 19 px), so that this gap is close to the font's own. A
 glyph that would not fit (accented capitals, W) is shrunk to fit. The space, otherwise as
 wide as the game's own, gets an invisible pixel that gives it Instrument Sans' width.
 """
@@ -36,9 +40,9 @@ CHARS = (
 )
 assert len(CHARS) == 256, len(CHARS)
 
-CELL = 64
-BASE = 50  # baseline, from the top of a cell
-CAP = 46  # height of a capital
+CELL = 24
+BASE = 19  # baseline, from the top of a cell
+CAP = 17  # height of a capital
 
 
 def font(name, weight):

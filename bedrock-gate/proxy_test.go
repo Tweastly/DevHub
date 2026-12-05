@@ -1,0 +1,426 @@
+package main
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/pion/webrtc/v4"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+func TestMain(m *testing.M) {
+	// Test clients sign their own login: no Xbox account to check.
+	verifyXbox = false
+	// One DevHub for every gate the tests start (gates keep running until the end).
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	go devhub.serve(l)
+	control = l.Addr().String()
+	recheck = 500 * time.Millisecond
+	os.Exit(m.Run())
+}
+
+// gameData is the fake game server's world: the player somewhere else than in the gate's
+// default world, with their own entity IDs.
+var gameData = minecraft.GameData{
+	WorldName:       "Le jeu",
+	EntityRuntimeID: 77,
+	EntityUniqueID:  77,
+	PlayerPosition:  mgl32.Vec3{10, 70, 20},
+	PlayerGameMode:  1,
+	WorldGameMode:   1,
+	Difficulty:      2,
+	Time:            6000,
+}
+
+// joined is who the fake game server saw come in.
+type joined struct {
+	name, xuid string
+	spawned    bool
+}
+
+// fakeGame is a game server in offline mode (gophertunnel, NetherNet), as BDS with
+// online-mode=false: it takes the name and XUID it is given, and sends, once the player is
+// in, a packet naming the player's entity.
+func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
+	t.Helper()
+	handler := endpoint.HandlerConfig{}.New()
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: handler}
+	go func() { _ = srv.Serve(tcp) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	var se webrtc.SettingEngine
+	se.SetIncludeLoopbackCandidate(true)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	network := minecraft.NetherNet{Signaling: handler, ListenConfig: nethernet.ListenConfig{
+		API: webrtc.NewAPI(webrtc.WithSettingEngine(se)),
+		IssueServerIdentity: func(context.Context) (*nethernet.Identity, error) {
+			return nethernet.ServerIdentity(key, "self")
+		},
+	}}
+	l, err := minecraft.ListenConfig{AuthenticationDisabled: true}.ListenNetwork(anonymous{network, nil}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	ch := make(chan joined, 8)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn *minecraft.Conn) {
+				defer conn.Close()
+				id := conn.IdentityData()
+				if err := conn.StartGameTimeout(gameData, 10*time.Second); err != nil {
+					ch <- joined{id.DisplayName, id.XUID, false}
+					return
+				}
+				ch <- joined{id.DisplayName, id.XUID, true}
+				_ = conn.WritePacket(&packet.SetActorData{EntityRuntimeID: gameData.EntityRuntimeID, Tick: 1})
+				_ = conn.WritePacket(&packet.LevelChunk{Position: protocol.ChunkPos{0, 1}, SubChunkCount: 0, RawPayload: []byte{0}})
+				_ = conn.WritePacket(&packet.Text{TextType: packet.TextTypeRaw, Message: "bienvenue sur le jeu"})
+				_ = conn.Flush()
+				for {
+					pk, err := conn.ReadPacket()
+					if err != nil {
+						return
+					}
+					// The player's own moves name their entity by the game server's ID.
+					if m, ok := pk.(*packet.Animate); ok {
+						reply := "mauvais identifiant"
+						if m.EntityRuntimeID == gameData.EntityRuntimeID {
+							reply = "identifiant du jeu"
+						}
+						_ = conn.WritePacket(&packet.Text{TextType: packet.TextTypeRaw, Message: reply})
+						_ = conn.Flush()
+					}
+				}
+			}(c.(*minecraft.Conn))
+		}
+	}()
+	return tcp.Addr().String(), ch
+}
+
+// fakeDevHub answers the gate's CHECK with the access it is told.
+type fakeDevHub struct {
+	mu       sync.Mutex
+	open     bool
+	upstream string
+}
+
+var devhub = &fakeDevHub{}
+
+func (d *fakeDevHub) set(open bool) {
+	d.mu.Lock()
+	d.open = open
+	d.mu.Unlock()
+}
+
+// reset gives the access and the game server for the next player.
+func (d *fakeDevHub) reset(open bool, upstream string) {
+	d.mu.Lock()
+	d.open, d.upstream = open, upstream
+	d.mu.Unlock()
+}
+
+func (d *fakeDevHub) serve(l net.Listener) {
+	func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadString('\n')
+			d.mu.Lock()
+			word := "CLOSED"
+			if d.open {
+				word = "OPEN"
+			}
+			if strings.TrimSpace(line) == "CHECK jeton-du-joueur" {
+				fmt.Fprintf(c, "%s %s\n", word, d.upstream)
+			} else {
+				fmt.Fprintln(c, "CLOSED")
+			}
+			d.mu.Unlock()
+			_ = c.Close()
+		}
+	}()
+}
+
+// withHeaders adds what DevHub adds to a player's join.
+type withHeaders struct{ h map[string]string }
+
+func (w withHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for k, v := range w.h {
+		r.Header.Set(k, v)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// startGate runs the gate (asking the tests' DevHub), and gives its signaling address.
+func startGate(t *testing.T) string {
+	t.Helper()
+	log := slog.New(slog.NewTextHandler(testWriter{t}, nil))
+	ready := make(chan string, 1)
+	go func() {
+		_ = run(log, "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1", filepath.Join(t.TempDir(), "k.pem"), ready)
+	}()
+	select {
+	case a := <-ready:
+		return a
+	case <-time.After(10 * time.Second):
+		t.Fatal("gate not listening")
+	}
+	return ""
+}
+
+// player joins the gate as the game does, with their name and XUID.
+func player(t *testing.T, gate string) *minecraft.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ck, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	id, err := nethernet.SelfSignedIdentity(ck, "Steve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signaling := endpoint.ClientConfig{HTTPClient: &http.Client{Transport: withHeaders{map[string]string{
+		"X-DevHub-Check":   "jeton-du-joueur",
+		"X-DevHub-Message": base64.StdEncoding.EncodeToString([]byte(qrMessage)),
+	}}}}.New()
+	network := minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{Identity: id}}
+	conn, err := minecraft.Dialer{
+		IdentityData:        login.IdentityData{DisplayName: "Steve", XUID: "2535400000000001"},
+		KeepXBLIdentityData: true,
+	}.DialContextNetwork(ctx, network, "http://"+gate)
+	if err != nil {
+		t.Fatalf("the player doesn't reach the gate: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.DoSpawnContext(ctx); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	return conn
+}
+
+// readUntil reads what reaches the player until one packet passes test.
+func readUntil(t *testing.T, conn *minecraft.Conn, what string, test func(packet.Packet) bool) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	for {
+		pk, err := conn.ReadPacket()
+		if err != nil {
+			t.Fatalf("waiting for %s: %v", what, err)
+		}
+		if test(pk) {
+			return
+		}
+	}
+}
+
+func text(want string) func(packet.Packet) bool {
+	return func(pk packet.Packet) bool {
+		m, ok := pk.(*packet.Text)
+		return ok && m.Message == want
+	}
+}
+
+// An open player goes straight into the game server through the gate, as themselves.
+func TestAnOpenPlayerPlaysThroughTheGate(t *testing.T) {
+	game, seen := fakeGame(t)
+	d := devhub
+	d.reset(true, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	if len(conn.ResourcePacks()) != 0 {
+		t.Fatal("an open player gets none of the gate's packs")
+	}
+	if got := conn.GameData().WorldName; got != gameData.WorldName {
+		t.Fatalf("the player is in %q, not in the game server's world", got)
+	}
+	select {
+	case j := <-seen:
+		if j.name != "Steve" || j.xuid != "2535400000000001" {
+			t.Fatalf("the game server saw %q (XUID %q), not the player", j.name, j.xuid)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the game server saw nobody")
+	}
+	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+	_ = conn.WritePacket(&packet.Animate{EntityRuntimeID: conn.GameData().EntityRuntimeID})
+	readUntil(t, conn, "the game server's answer", text("identifiant du jeu"))
+}
+
+// A refused player waits in the gate's world (built from the game server's), and once their
+// access is open, switches to the game server's world in the same connection: no transfer.
+func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
+	game, seen := fakeGame(t)
+	d := devhub
+	d.reset(false, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	// The gate read the game server's world (a login that doesn't spawn), as the player.
+	select {
+	case j := <-seen:
+		if j.name != "Steve" || j.xuid != "2535400000000001" {
+			t.Fatalf("the probe logged in as %q (XUID %q)", j.name, j.xuid)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gate didn't read the game server's world")
+	}
+	if got := conn.GameData().WorldName; got != "DevHub" {
+		t.Fatalf("the player is in %q, not in the gate's world", got)
+	}
+	if got := conn.GameData().PlayerPosition; got != gameData.PlayerPosition {
+		t.Fatalf("the gate's world puts the player at %v, not where the game server does", got)
+	}
+	packs := conn.ResourcePacks()
+	if len(packs) != 1 {
+		t.Fatalf("the gate's pack didn't reach the player: %v", packs)
+	}
+	gateID := conn.GameData().EntityRuntimeID
+	var formID uint32
+	readUntil(t, conn, "the form", func(pk packet.Packet) bool {
+		f, ok := pk.(*packet.ModalFormRequest)
+		if ok {
+			formID = f.FormID
+		}
+		return ok
+	})
+	// "J'ai ouvert l'accès" before opening it: the form again.
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, ResponseData: protocol.Option([]byte("0"))})
+	readUntil(t, conn, "the form again", func(pk packet.Packet) bool {
+		_, ok := pk.(*packet.ModalFormRequest)
+		return ok
+	})
+	d.set(true)
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, ResponseData: protocol.Option([]byte("0"))})
+	moved := false
+	readUntil(t, conn, "the game server's world", func(pk packet.Packet) bool {
+		switch pk := pk.(type) {
+		case *packet.Transfer:
+			t.Fatal("the player is transferred: the game would show its loading screen")
+		case *packet.MovePlayer:
+			moved = pk.EntityRuntimeID == gateID && pk.Position.Sub(gameData.PlayerPosition).Len() < 2
+		case *packet.SetActorData:
+			// The game server names the player by its own ID: the gate gives the player theirs.
+			if pk.EntityRuntimeID != gateID {
+				t.Fatalf("the player's entity comes as %d, not as their own %d", pk.EntityRuntimeID, gateID)
+			}
+			return true
+		}
+		return false
+	})
+	if !moved {
+		t.Fatal("the player wasn't moved to where the game server put them")
+	}
+	select {
+	case j := <-seen:
+		if j.name != "Steve" || j.xuid != "2535400000000001" || !j.spawned {
+			t.Fatalf("the game server got %+v", j)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the game server saw nobody")
+	}
+	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+	_ = conn.WritePacket(&packet.Animate{EntityRuntimeID: gateID})
+	readUntil(t, conn, "the game server's answer", text("identifiant du jeu"))
+}
+
+// When the access ends, a proxied game ends too.
+func TestTheGameEndsWithTheAccess(t *testing.T) {
+	game, _ := fakeGame(t)
+	d := devhub
+	d.reset(true, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	d.set(false)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	for {
+		if _, err := conn.ReadPacket(); err != nil {
+			if strings.Contains(err.Error(), "timeout") {
+				t.Fatal("the game goes on after the access ended")
+			}
+			return
+		}
+	}
+}
+
+// The pack of a player who will play on the game server leaves its forms and the game's font
+// alone: only the gate's own forms (titled with the pack's keys) take DevHub's look.
+func TestTheProxiedPackLeavesTheGameServersFormsAlone(t *testing.T) {
+	p, err := qrPack(qrMessage, "play.example.com:19132", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := packContents(t, p)
+	if _, ok := files["font/default8.png"]; ok {
+		t.Fatal("the game's font would change for the whole game")
+	}
+	ui := string(files["ui/server_form.json"])
+	for _, want := range []string{"devhub_or_long_form", "game@server_form.long_form", "(#title_text = 'devhub.title')", "game@server_form.custom_form"} {
+		if !strings.Contains(ui, want) {
+			t.Fatalf("server_form.json lacks %q", want)
+		}
+	}
+	plain, _ := qrPack(qrMessage, "play.example.com:19132", false)
+	if _, ok := packContents(t, plain)["font/default8.png"]; !ok {
+		t.Fatal("the gate's own pack keeps DevHub's font")
+	}
+}
+
+// packContents is every file of a pack, by name.
+func packContents(t *testing.T, p *resource.Pack) map[string][]byte {
+	t.Helper()
+	data := make([]byte, p.Len())
+	if _, err := p.ReadAt(data, 0); err != nil && err != io.EOF {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for _, f := range z.File {
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[f.Name], _ = io.ReadAll(r)
+		_ = r.Close()
+	}
+	return files
+}

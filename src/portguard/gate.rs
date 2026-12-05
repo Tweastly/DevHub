@@ -8,18 +8,31 @@
 //! the first one: a header the player wrote can't replace it). The WebRTC traffic then goes
 //! straight to the gate's own UDP port (`DEVHUB_BEDROCK_GATE_PORT`, 19140 by default), which
 //! it announces with the server's public address.
+//!
+//! A Bedrock server in offline mode (`online-mode=false` in its `server.properties`, the only
+//! thing set on it) is behind the gate (`fronts`): every join goes to the gate, refused or
+//! not, with a ticket (`X-DevHub-Check`). The gate checks the player's Xbox account, asks
+//! DevHub about the ticket on loopback (`CONTROL`: "CHECK <ticket>", answered "OPEN
+//! <host:port>", "CLOSED <host:port>" or "CLOSED"), and logs in to the game server for the
+//! player: straight in when open, or from its own world to the game server's in the same
+//! connection once they open their access (no transfer: no loading screen of the game). The
+//! game server is reached by no one else: its joins all come through DevHub.
 
-use crate::AppState;
+use super::Target;
+use crate::{docker, AppState};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::process::Stdio;
-use std::sync::OnceLock;
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 const BINARY: &str = "devhub-bedrock-gate";
 /// The gate's signaling, on loopback only.
 const SIGNAL: &str = "127.0.0.1:47132";
+/// Where the gate asks DevHub about a ticket, on loopback only.
+const CONTROL: &str = "127.0.0.1:47133";
 
 /// The gate's public UDP port: DevHub keeps it from projects (`ops::map_ports`).
 pub fn udp_port() -> u16 {
@@ -56,6 +69,12 @@ async fn ready(st: &AppState) -> Option<SocketAddr> {
                 return false; // a build without the gate (cargo run): the plain refusal
             }
             let key = format!("{}/bedrock-gate.pem", st.data_dir);
+            match TcpListener::bind(CONTROL).await {
+                Ok(l) => {
+                    tokio::spawn(control(st.clone(), l));
+                }
+                Err(e) => tracing::warn!("porte Bedrock : {CONTROL} indisponible ({e})"),
+            }
             tokio::spawn(supervise(ip, key));
             true
         })
@@ -95,6 +114,8 @@ async fn supervise(ip: IpAddr, key: String) {
                 &ip.to_string(),
                 "-key",
                 &key,
+                "-devhub",
+                CONTROL,
             ])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -131,16 +152,22 @@ async fn supervise(ip: IpAddr, key: String) {
     }
 }
 
-/// The first request with DevHub's header put right after its request line.
-pub fn with_message(first: &[u8], message: &str) -> Option<Vec<u8>> {
+/// The first request with DevHub's headers put right after its request line: the message to
+/// show, and the ticket of a server behind the gate.
+pub fn with_message(first: &[u8], message: Option<&str>, ticket: Option<&str>) -> Option<Vec<u8>> {
     let end = first.windows(2).position(|w| w == b"\r\n")? + 2;
-    let b64 = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        message.as_bytes(),
-    );
-    let mut out = Vec::with_capacity(first.len() + b64.len() + 24);
+    let mut out = Vec::with_capacity(first.len() + 256);
     out.extend_from_slice(&first[..end]);
-    out.extend_from_slice(format!("X-DevHub-Message: {b64}\r\n").as_bytes());
+    if let Some(message) = message {
+        let b64 = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            message.as_bytes(),
+        );
+        out.extend_from_slice(format!("X-DevHub-Message: {b64}\r\n").as_bytes());
+    }
+    if let Some(ticket) = ticket {
+        out.extend_from_slice(format!("X-DevHub-Check: {ticket}\r\n").as_bytes());
+    }
     // One request per connection: a game keeps its signaling connection open and sends its
     // next join (after « J'ai ouvert l'accès », say) on it, which would reach the gate with
     // no message and without DevHub looking at the address again.
@@ -149,8 +176,14 @@ pub fn with_message(first: &[u8], message: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Hands a refused player's join to the gate; false if it can't (the caller answers instead).
-pub async fn relay(st: &AppState, mut s: TcpStream, mut first: Vec<u8>, message: &str) -> bool {
+/// Hands a player's join to the gate; false if it can't (the caller answers instead).
+pub async fn relay(
+    st: &AppState,
+    mut s: TcpStream,
+    mut first: Vec<u8>,
+    message: Option<&str>,
+    ticket: Option<&str>,
+) -> bool {
     // The request line must be whole to add the header after it.
     while !first.windows(2).any(|w| w == b"\r\n") && first.len() < 8192 {
         let mut buf = [0u8; 2048];
@@ -159,7 +192,7 @@ pub async fn relay(st: &AppState, mut s: TcpStream, mut first: Vec<u8>, message:
             _ => return false,
         }
     }
-    let Some(head) = with_message(&first, message) else {
+    let Some(head) = with_message(&first, message, ticket) else {
         return false;
     };
     let Some(addr) = ready(st).await else {
@@ -179,16 +212,152 @@ pub async fn relay(st: &AppState, mut s: TcpStream, mut first: Vec<u8>, message:
     true
 }
 
+// ---------- Game servers behind the gate ----------
+
+/// Whether a container's game server is behind the gate (Bedrock, `online-mode=false`), read
+/// from its `server.properties` and kept 30 s.
+static OFFLINE: LazyLock<Mutex<HashMap<String, (bool, Instant)>>> = LazyLock::new(Default::default);
+
+pub async fn fronts(st: &AppState, container: &str) -> bool {
+    if let Some((v, at)) = OFFLINE.lock().unwrap().get(container) {
+        if at.elapsed() < Duration::from_secs(30) {
+            return *v;
+        }
+    }
+    let props = tokio::time::timeout(
+        Duration::from_secs(3),
+        docker::read_file(&st.docker, container, "/data/server.properties"),
+    )
+    .await;
+    let v = matches!(props, Ok(Ok(b)) if offline_mode(&String::from_utf8_lossy(&b)));
+    let mut all = OFFLINE.lock().unwrap();
+    if all.len() > 1000 {
+        all.clear();
+    }
+    all.insert(container.to_string(), (v, Instant::now()));
+    v
+}
+
+/// `online-mode=false` in a `server.properties`.
+pub fn offline_mode(props: &str) -> bool {
+    props.lines().any(|l| {
+        l.split_once('=').is_some_and(|(k, v)| {
+            k.trim() == "online-mode" && v.trim().eq_ignore_ascii_case("false")
+        })
+    })
+}
+
+/// Whether an address is the server's own public one (the gate's own traffic).
+pub fn own_address(ip: IpAddr) -> bool {
+    PUBLIC_IP.get().is_some_and(|own| *own == ip)
+}
+
+/// What DevHub knows a join by, for the gate to ask about: the address and the game server.
+struct Ticket {
+    ip: IpAddr,
+    target: Target,
+    used: Instant,
+}
+
+/// Kept while the gate asks about them (every 10 s for a player in game), 30 min otherwise.
+static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> = LazyLock::new(Default::default);
+const TICKET_IDLE: Duration = Duration::from_secs(30 * 60);
+
+pub fn ticket(ip: IpAddr, t: &Target) -> String {
+    let id = crate::random_token(18);
+    let mut all = TICKETS.lock().unwrap();
+    all.retain(|_, k| k.used.elapsed() < TICKET_IDLE);
+    if all.len() < 20_000 {
+        all.insert(
+            id.clone(),
+            Ticket {
+                ip,
+                target: t.clone(),
+                used: Instant::now(),
+            },
+        );
+    }
+    id
+}
+
+/// The answer to the gate's "CHECK <ticket>".
+async fn answer(st: &AppState, line: &str) -> String {
+    let Some(id) = line.trim().strip_prefix("CHECK ") else {
+        return "CLOSED".into();
+    };
+    let found = {
+        let mut all = TICKETS.lock().unwrap();
+        all.get_mut(id.trim()).map(|k| {
+            k.used = Instant::now();
+            (k.ip, k.target.clone())
+        })
+    };
+    let Some((ip, t)) = found else {
+        return "CLOSED".into();
+    };
+    let open = super::allowed(st, ip, &t.unit);
+    match super::upstream(st, &t, false).await {
+        Some(addr) if open => format!("OPEN {addr}"),
+        Some(addr) => format!("CLOSED {addr}"),
+        None => "CLOSED".into(),
+    }
+}
+
+async fn control(st: AppState, l: TcpListener) {
+    loop {
+        let Ok((s, peer)) = l.accept().await else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        };
+        if !peer.ip().is_loopback() {
+            continue;
+        }
+        let st = st.clone();
+        tokio::spawn(async move {
+            let (r, mut w) = s.into_split();
+            let mut line = String::new();
+            let mut r = tokio::io::BufReader::new(r.take(256));
+            if tokio::time::timeout(Duration::from_secs(5), r.read_line(&mut line))
+                .await
+                .is_ok_and(|n| n.is_ok_and(|n| n > 0))
+            {
+                let reply = answer(&st, &line).await;
+                let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn the_message_goes_right_after_the_request_line() {
         let req = b"POST /v1/join/123 HTTP/1.1\r\nHost: play.example.com:19132\r\nX-DevHub-Message: bWluZQ==\r\n\r\nv=0";
-        let out =
-            String::from_utf8(super::with_message(req, "Va sur dev.example.com/a/K7F3QZ").unwrap())
-                .unwrap();
+        let out = String::from_utf8(
+            super::with_message(req, Some("Va sur dev.example.com/a/K7F3QZ"), None).unwrap(),
+        )
+        .unwrap();
         assert!(out.starts_with("POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Message: VmEgc3VyIGRldi5leGFtcGxlLmNvbS9hL0s3RjNRWg==\r\nConnection: close\r\nHost:"), "{out}");
         assert!(out.ends_with("\r\n\r\nv=0"));
-        assert!(super::with_message(b"POST /v1/join/1", "x").is_none());
+        assert!(super::with_message(b"POST /v1/join/1", Some("x"), None).is_none());
+        // A server behind the gate: the ticket too, before the player's own headers.
+        let out = String::from_utf8(super::with_message(req, None, Some("abc")).unwrap()).unwrap();
+        assert!(
+            out.starts_with(
+                "POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Check: abc\r\nConnection: close\r\nHost:"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn offline_mode_is_read_from_server_properties() {
+        assert!(super::offline_mode("server-name=x\nonline-mode = false\n"));
+        assert!(super::offline_mode("online-mode=FALSE\r\n"));
+        assert!(!super::offline_mode("online-mode=true\n"));
+        assert!(!super::offline_mode(
+            "# online-mode=false is off\nonline-mode=true"
+        ));
+        assert!(!super::offline_mode(""));
     }
 }
