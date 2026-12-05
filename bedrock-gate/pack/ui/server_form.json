@@ -51,7 +51,30 @@
           "layer": 2,
           "controls": [
             {
-              "devhub_left@server_form.devhub_left": {}
+              "devhub_left_scroll@common.scrolling_panel": {
+                "size": [
+                  "52%",
+                  "100%"
+                ],
+                "$scrolling_content": "server_form.devhub_left",
+                "$show_background": false,
+                "$scroll_size": [
+                  4,
+                  "100% - 4px"
+                ],
+                "$scrolling_pane_size": [
+                  "100% - 6px",
+                  "100%"
+                ],
+                "$scrolling_pane_offset": [
+                  0,
+                  0
+                ],
+                "$scroll_bar_right_padding_size": [
+                  0,
+                  0
+                ]
+              }
             },
             {
               "devhub_gap": {
@@ -93,11 +116,11 @@
     "type": "stack_panel",
     "orientation": "vertical",
     "size": [
-      "52%",
+      "100%",
       "100%c"
     ],
-    "anchor_from": "left_middle",
-    "anchor_to": "left_middle",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
     "controls": [
       {
         "devhub_logo": {
