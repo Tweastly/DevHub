@@ -141,6 +141,10 @@ pub fn with_message(first: &[u8], message: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(first.len() + b64.len() + 24);
     out.extend_from_slice(&first[..end]);
     out.extend_from_slice(format!("X-DevHub-Message: {b64}\r\n").as_bytes());
+    // One request per connection: a game keeps its signaling connection open and sends its
+    // next join (after « J'ai ouvert l'accès », say) on it, which would reach the gate with
+    // no message and without DevHub looking at the address again.
+    out.extend_from_slice(b"Connection: close\r\n");
     out.extend_from_slice(&first[end..]);
     Some(out)
 }
@@ -183,7 +187,7 @@ mod tests {
         let out =
             String::from_utf8(super::with_message(req, "Va sur dev.example.com/a/K7F3QZ").unwrap())
                 .unwrap();
-        assert!(out.starts_with("POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Message: VmEgc3VyIGRldi5leGFtcGxlLmNvbS9hL0s3RjNRWg==\r\nHost:"), "{out}");
+        assert!(out.starts_with("POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Message: VmEgc3VyIGRldi5leGFtcGxlLmNvbS9hL0s3RjNRWg==\r\nConnection: close\r\nHost:"), "{out}");
         assert!(out.ends_with("\r\n\r\nv=0"));
         assert!(super::with_message(b"POST /v1/join/1", "x").is_none());
     }
