@@ -1111,6 +1111,21 @@ pub async fn update_pill_part(axum::extract::State(st): axum::extract::State<App
     Ok(update_pill(&ctx))
 }
 
+/// The `pattern` attribute of a field that must hold exactly `s` (« Tape blog pour confirmer »).
+/// Browsers compile `pattern` with the `v` flag, which refuses an escaped character that is not
+/// regex syntax (`\-`, `\_`…): the whole pattern is then ignored. Only syntax characters are
+/// escaped; the server still compares the value itself.
+pub fn exact_pattern(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '^' | '$' | '\\' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '/') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1123,5 +1138,52 @@ mod tests {
         let project = head_at("Projet arrêté", "https://devhub.example.com").into_string();
         assert!(!project.contains(FAVICON));
         assert!(project.contains(r#"<link rel="icon" href="data:,">"#));
+    }
+    #[test]
+    fn exact_pattern_keeps_dashes_plain() {
+        // `\-` outside a class is « Invalid escape » with the `v` flag: the check vanished.
+        assert_eq!(exact_pattern("blog-app"), "blog-app");
+        assert_eq!(exact_pattern("shop_2"), "shop_2");
+        assert_eq!(exact_pattern("a.b"), "a\\.b");
+        assert_eq!(exact_pattern("x(1)+[y]|z/$^?*{}\\"), "x\\(1\\)\\+\\[y\\]\\|z\\/\\$\\^\\?\\*\\{\\}\\\\");
+        // Nothing but syntax characters gets a backslash.
+        for c in (0x20u8..0x7f).map(char::from) {
+            let e = exact_pattern(&c.to_string());
+            if e.len() == 2 {
+                assert!("^$\\.*+?()[]{}|/".contains(c), "{c} must stay plain");
+            }
+        }
+    }
+
+    #[test]
+    fn written_patterns_are_valid_with_the_v_flag() {
+        // In a class, a bare `-` next to `]` or `[` is « Invalid character class » with `v`.
+        for (file, src) in [
+            ("project.rs", include_str!("project.rs")),
+            ("network.rs", include_str!("network.rs")),
+            ("stack.rs", include_str!("stack.rs")),
+            ("volmap.rs", include_str!("volmap.rs")),
+            ("setup.rs", include_str!("setup.rs")),
+            ("address.rs", include_str!("address.rs")),
+        ] {
+            for part in src.split("pattern=\"").skip(1) {
+                // The attribute as the browser gets it (Rust's `\\` is one backslash).
+                let pat = part[..part.find('"').unwrap_or(part.len())].replace("\\\\", "\\");
+                let c: Vec<char> = pat.chars().collect();
+                let mut i = 0;
+                while i < c.len() {
+                    if c[i] == '\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if c[i] == '-' {
+                        let after_open = i > 0 && c[i - 1] == '[' && (i < 2 || c[i - 2] != '\\');
+                        let before_close = c.get(i + 1) == Some(&']');
+                        assert!(!after_open && !before_close, "{file}: pattern {pat}");
+                    }
+                    i += 1;
+                }
+            }
+        }
     }
 }

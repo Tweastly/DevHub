@@ -828,7 +828,7 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                                 (back_field(&here))
                                 span class={"dinput" (if err.is_some() && q.contains_key("host") { " bad" } else { "" })} {
                                     @if let Some(apps) = &st.cfg.apps_domain {
-                                        input name="host" placeholder="app" required pattern="[a-zA-Z0-9-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
+                                        input name="host" placeholder="app" required pattern="[a-zA-Z0-9\\-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
                                         span { "." (apps) }
                                     } @else {
                                         input name="host" placeholder="app.example.com" required aria-label="Nom d'hôte" style="width:200px" value=[q.get("host")];
@@ -1251,7 +1251,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                         form method="post" action={(base) "/delete"} data-confirm={"Supprimer définitivement " (n) " ?"} data-confirm-body="Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus (un volume encore monté par un autre projet est toujours gardé)." data-tone="danger" data-confirm-ok="Supprimer le projet" {
                             (back_field("/projects"))
                             label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder " @if x.p.mounts.is_empty() { "le volume" } @else { "les volumes" } " de données (" code { "/workspace" } @if x.s.state == "running" { span data-fetch-text={(base) "/workspace-size"} {} } @if !x.p.mounts.is_empty() { " et " (x.p.mounts.len()) " autre" @if x.p.mounts.len() > 1 { "s" } } ")" }
-                            label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required pattern=(regex_escape(n)) placeholder=(n) autocomplete="off"; }
+                            label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required pattern=(exact_pattern(n)) placeholder=(n) autocomplete="off"; }
                             button.btn.danger style="margin-top:14px" { (icon("trash")) "Supprimer le projet" }
                         }
                     }
@@ -1296,10 +1296,6 @@ fn docker_access_row(x: &P, base: &str, here: &str) -> Markup {
             }
         }
     }
-}
-
-fn regex_escape(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { format!("\\{c}") }).collect()
 }
 
 pub async fn logs_download(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Response, Response> {

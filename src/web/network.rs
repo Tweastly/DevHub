@@ -1395,7 +1395,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                                 label.field { span.lbl { "Nom de domaine" }
                                                     span class={"dinput" (if bad_domain { " bad" } else { "" })} {
                                                         @if let Some(apps) = &st.cfg.apps_domain {
-                                                            input name="host" placeholder="app" required pattern="[a-zA-Z0-9-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
+                                                            input name="host" placeholder="app" required pattern="[a-zA-Z0-9\\-]+" aria-label="Nom du sous-domaine" value=[q.get("host")];
                                                             span { "." (apps) }
                                                         } @else {
                                                             input name="host" placeholder="app.example.com" required aria-label="Nom d'hôte" value=[q.get("host")];
