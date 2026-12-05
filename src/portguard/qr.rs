@@ -54,17 +54,6 @@ impl Qr {
         out
     }
 
-    /// Bedrock's disconnect screen: like `terminal`, but its font isn't monospaced and it has
-    /// no colours. An em space is exactly as wide as a block there (measured on 1.26.65), and
-    /// leading em spaces move the code toward the middle of the screen.
-    pub fn bedrock(&self, indent: usize) -> String {
-        let lead = "\u{2003}".repeat(indent);
-        self.terminal()
-            .lines()
-            .map(|l| format!("{lead}{}\n", l.replace(' ', "\u{2003}")))
-            .collect()
-    }
-
     /// 64×64 greyscale PNG (Minecraft's server icon), modules as large as fit, centred.
     pub fn png64(&self) -> Vec<u8> {
         const SIZE: usize = 64;
