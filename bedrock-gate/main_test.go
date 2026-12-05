@@ -73,7 +73,7 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "font/default8.png"} {
+	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "font/default8.png", "font/glyph_E8.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -158,5 +158,14 @@ func TestTheFormTexts(t *testing.T) {
 	}
 	if b := formButtons("Serveur privé"); b[0]["image"].(map[string]any)["data"] != "textures/devhub/btn" {
 		t.Fatalf("the first button is DevHub's orange one: %v", b)
+	}
+}
+
+func TestTheTitleIsInBold(t *testing.T) {
+	if got := bold("Serveur privé"); got != "\uE853\uE865\uE872\uE876\uE865\uE875\uE872\uE820\uE870\uE872\uE869\uE876\uE8E9" {
+		t.Fatalf("%q", got)
+	}
+	if bold("Ł") != "Ł" {
+		t.Fatal("past Latin-1, the letter stays")
 	}
 }
