@@ -1,7 +1,7 @@
 # third_party
 
 `gophertunnel/` is github.com/sandertv/gophertunnel v1.63.0 (MIT, see its LICENSE), without
-its tests, example and images, with one change in `minecraft/dial.go`: `Dialer.PrivateKey`,
+its tests, example, images and .github folder, with one change in `minecraft/dial.go`: `Dialer.PrivateKey`,
 the key the login is signed with. The gate logs in to a game server for a player over
 NetherNet, where the connection's identity and the login must use the same key (the game
 server compares them and drops the player with an empty message otherwise); gophertunnel
