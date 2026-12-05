@@ -54,7 +54,7 @@ const (
 	compressionThreshold = 0xffff
 	defaultMessage       = "Serveur privé\nConnecte-toi à DevHub pour entrer." // plain: the screen shows § codes as they are
 	messageTTL           = 2 * time.Minute
-	maxMessage           = 2048
+	maxMessage           = 8192
 )
 
 func main() {

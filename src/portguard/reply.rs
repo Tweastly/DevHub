@@ -355,31 +355,38 @@ fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
 /// plain text (it writes "§" codes as they are there, so there are none).
 pub fn bedrock_disconnect(r: &Refusal) -> String {
     let mut out = bedrock_screen(r);
-    out.push_str(&qr_calibration());
+    if let Some(q) = Qr::new(&r.qr, 2) {
+        out.push_str(&format!(
+            "\n\n{}\n\n",
+            r.say(
+                "Ou scanne ce QR code avec ton téléphone :",
+                "Or scan this QR code with your phone:"
+            )
+        ));
+        out.push_str(&q.bedrock(BEDROCK_QR_INDENT));
+    }
+    out.push_str(&tall_glyphs());
     out
 }
 
-/// TEMPORARY: lines to see, on a real Bedrock client, which blank is as wide as a block on
-/// the disconnect screen (it has no colours, and its font isn't monospaced), and whether
-/// leading spaces stay (to center a QR code). Removed once the QR code is drawn.
-fn qr_calibration() -> String {
-    let blanks = [
-        ('a', ' '),
-        ('b', '\u{a0}'),
-        ('c', '\u{2007}'),
-        ('d', '\u{2002}'),
-        ('e', '\u{2003}'),
-        ('f', '\u{3000}'),
-        ('g', '\u{2800}'),
-    ];
-    let mut out = String::from("\n\n------ essai QR ------\n███████ r\n");
-    for (name, b) in blanks {
-        out.push_str(&format!("█{b}█{b}█{b}█ {name}\n"));
+/// Em spaces before each line of the QR code: about the middle of the screen on a computer
+/// (54 blocks wide), without making its lines wrap on a narrower one.
+const BEDROCK_QR_INDENT: usize = 12;
+
+/// TEMPORARY: which glyphs are taller than "█" (35 px for a 50 px line on 1.26.65, so a QR
+/// code has a dark stripe under each line). Removed with the answer.
+fn tall_glyphs() -> String {
+    let mut out = String::from("\n------ essai ------\n");
+    for (name, g) in [
+        ('r', '█'),
+        ('l', '┃'),
+        ('m', '■'),
+        ('n', '⬛'),
+        ('o', '▮'),
+        ('p', '▉'),
+    ] {
+        out.push_str(&format!("{g}{g}{g}{g} {name}\n{g}{g}{g}{g} {name}\n"));
     }
-    out.push_str("▀▄▀▄▀▄▀ h\n");
-    out.push_str("▀▀▀▀▀▀▀ i\n");
-    out.push_str("          █ j\n");
-    out.push_str("\u{3000}\u{3000}\u{3000}\u{3000}\u{3000}█ k");
     out
 }
 
@@ -628,6 +635,17 @@ mod tests {
                 && !screen.contains("Private"),
             "{screen}"
         );
+        // The QR code: half blocks and em spaces only (a space is narrower than a block),
+        // every line as wide, and small enough for the gate (8 KiB).
+        let qr: Vec<&str> = screen
+            .lines()
+            .filter(|l| l.starts_with('\u{2003}') && l.contains(['█', '▀', '▄']))
+            .collect();
+        assert!(qr.len() >= 11, "{screen}");
+        assert!(qr
+            .iter()
+            .all(|l| !l.contains(' ') && l.chars().count() == qr[0].chars().count()));
+        assert!(screen.len() < 8192);
         assert_eq!(v["level"], "Sign in to DevHub");
         for out in all(Lang::Fr) {
             assert!(
