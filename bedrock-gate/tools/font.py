@@ -1,10 +1,10 @@
 """Draws the gate pack's fonts with DevHub's own font (Instrument Sans, assets/fonts), active
 only in the gate's world:
 
-- `pack/font/default8.png`, the game's bitmap font (weight 500), used by the form's labels
-  (font_type "default");
-- `pack/font/glyph_E8.png`, the same letters in bold (weight 700) for the title: U+E800 +
-  the Latin-1 code of a letter (the gate writes the title with them, `bold`).
+`pack/font/default8.png`, the game's bitmap font (weight 500), used by the form's labels
+(font_type "default"). The title is made bold by the form itself (a second copy, shifted):
+a glyph page (glyph_XX.png) is drawn far larger than the bitmap font, so bold letters there
+overflowed the screen.
 
     pip install pillow fonttools brotli
     python3 tools/font.py   # from bedrock-gate/
@@ -39,7 +39,6 @@ assert len(CHARS) == 256, len(CHARS)
 CELL = 64
 BASE = 50  # baseline, from the top of a cell
 CAP = 46  # height of a capital
-OUT_BOLD = os.path.join(HERE, "..", "pack", "font", "glyph_E8.png")
 
 
 def font(name, weight):
@@ -109,8 +108,6 @@ def page(chars, fonts):
 def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     page(CHARS, [font("latin", 500), font("latin-ext", 500)]).save(OUT, optimize=True)
-    latin1 = "".join(chr(c) if 0x20 <= c < 0x7F or c >= 0xA0 else "\0" for c in range(256))
-    page(latin1, [font("latin", 700), font("latin-ext", 700)]).save(OUT_BOLD, optimize=True)
 
 
 if __name__ == "__main__":
