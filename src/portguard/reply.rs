@@ -248,8 +248,8 @@ pub fn minecraft_disconnect(r: &Refusal) -> String {
     serde_json::json!({ "text": "", "extra": extra }).to_string()
 }
 
-/// Bedrock's server list answers a RakNet "unconnected ping" (id 1 or 2): the message goes
-/// in the server's name. Joining isn't answered (it would take the whole RakNet handshake).
+/// Bedrock's server list before 26.60 answers a RakNet "unconnected ping" (id 1 or 2): the
+/// message goes in the server's name. Joining isn't answered (it would take the whole RakNet handshake).
 pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
     const MAGIC: [u8; 16] = [0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78];
     if ping.len() < 33 || !matches!(ping[0], 0x01 | 0x02) || ping[9..25] != MAGIC {
@@ -265,6 +265,24 @@ pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
     out.extend((line.len() as u16).to_be_bytes());
     out.extend(line.as_bytes());
     Some(out)
+}
+
+/// Bedrock since 26.60 (NetherNet): the server list asks `GET /v1/join` on the TCP port and
+/// shows its `name`. The message goes there; joining isn't answered (it would take the whole
+/// WebRTC handshake). `protocol` is the one of the servers of that time, the list only uses it
+/// to say whether the versions match.
+pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
+    let body = serde_json::json!({
+        "name": format!("§6{}§r - {}", r.say("Serveur privé", "Private server"), r.short()),
+        "protocol": 2225,
+        "version": "1.26.66",
+        "level": r.say("Connecte-toi à DevHub", "Sign in to DevHub"),
+        "players": 0,
+        "maxPlayers": 0,
+        "gameType": 0,
+    })
+    .to_string();
+    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
 }
 
 /// Answers a refused TCP connection, then closes it.
@@ -299,6 +317,7 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
                 Vec::new()
             }
             Proto::MinecraftLegacy => legacy_kick(r),
+            Proto::Http if first.starts_with(b"GET /v1/join") => nethernet_status(r),
             Proto::Http => {
                 let body = format!("<!doctype html><meta charset=utf-8><title>Serveur privé / Private server</title><p>Serveur privé. <a href=\"{0}\">Connecte-toi à DevHub</a> pour entrer.</p><p lang=en>Private server. <a href=\"{0}\">Sign in to DevHub</a> to join.</p>", r.link);
                 format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", r.link, body.len()).into_bytes()
@@ -409,6 +428,12 @@ mod tests {
             let legacy: Vec<u16> = legacy_kick(&r)[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
             [minecraft_status(&r, 767), minecraft_disconnect(&r), bedrock, String::from_utf16_lossy(&legacy), text(&r), r.sentence()]
         };
+        let nethernet = |lang: Lang| String::from_utf8(nethernet_status(&Refusal { lang, ..refusal() })).unwrap();
+        assert!(nethernet(Lang::Fr).starts_with("HTTP/1.1 200 OK\r\n") && nethernet(Lang::Fr).contains("dev.example.com/a/K7F3QZ2M"));
+        let (head, body) = nethernet(Lang::En).split_once("\r\n\r\n").map(|(h, b)| (h.to_string(), b.to_string())).unwrap();
+        assert!(head.contains(&format!("Content-Length: {}", body.len())));
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["name"], "§6Private server§r - dev.example.com/a/K7F3QZ2M");
         for out in all(Lang::Fr) {
             assert!(out.contains("Serveur privé") && !out.contains("Private server"), "{out}");
         }
