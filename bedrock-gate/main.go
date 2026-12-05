@@ -105,14 +105,14 @@ func (s *messages) put(id, text, server string) {
 	}
 }
 
-func (s *messages) peek(id string) string {
+func (s *messages) peek(id string) (text, server string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[id]
 	if !ok || time.Since(e.at) > messageTTL {
-		return unknownMessage
+		return unknownMessage, ""
 	}
-	return e.text
+	return e.text, e.server
 }
 
 func (s *messages) take(id string) (text, server string) {
@@ -265,6 +265,7 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 	log.Info("joueur dans le monde, formulaire envoyé")
 	answered := showForm(conn, message, formWait)
 	if answered == opened && server != "" {
+		showTransfer(conn, message)
 		if transfer(conn, server) {
 			log.Info("joueur transféré vers le serveur", "serveur", server)
 			// Let the game read the transfer before the connection closes.
@@ -292,6 +293,34 @@ func transfer(conn *minecraft.Conn, server string) bool {
 	}
 	return conn.WritePacket(&packet.Transfer{Address: host, Port: uint16(n)}) == nil
 }
+
+// transferID names the transfer screen, the gate's second form.
+const transferID = 2
+
+// showTransfer shows, just before the transfer, the pack's "Connexion au serveur…" screen
+// (`devhub_transfer` in ui/server_form.json, for the game's custom forms): the game drops the
+// gate's pack as soon as it leaves, and its own connecting screen can't be drawn over. No
+// wait beyond the moment the game needs to draw it (Mathéo's choice).
+func showTransfer(conn *minecraft.Conn, message string) {
+	title := "Connexion au serveur…"
+	if !strings.Contains(message, "Serveur privé") {
+		title = "Connecting to the server…"
+	}
+	if len(qrModules(message)) > 0 {
+		title = bold(title)
+	}
+	data, _ := json.Marshal(map[string]any{
+		"type":    "custom_form",
+		"title":   title,
+		"content": []map[string]any{{"type": "label", "text": ""}},
+	})
+	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: data})
+	_ = conn.Flush()
+	time.Sleep(transferShown)
+}
+
+// transferShown is how long the game has to draw the transfer screen.
+var transferShown = 400 * time.Millisecond
 
 // opened is showForm's answer when the player pressed "J'ai ouvert l'accès".
 const opened = "accès ouvert"
@@ -478,7 +507,7 @@ func formText(message string) string {
 
 // formLang are the texts of the form's own labels (`devhub.*` in `ui/server_form.json`), in
 // the message's language: the link, read from the message, and the steps around it.
-func formLang(message string) map[string]string {
+func formLang(message, server string) map[string]string {
 	link := ""
 	for _, line := range strings.Split(formText(message), "\n") {
 		if l := strings.TrimSpace(line); link == "" && !strings.Contains(l, " ") && strings.Contains(l, "/") {
@@ -502,13 +531,16 @@ func formLang(message string) map[string]string {
 		"devhub.step2": say("Connecte-toi et ouvre l'accès", "Sign in and open access"),
 		"devhub.step3": say("Reviens et rejoins le serveur", "Come back and join the server"),
 		"devhub.foot":  say("Protégé par DevHub", "Protected by DevHub"),
+		// The transfer screen, after « J'ai ouvert l'accès ».
+		"devhub.transfer.text":   say("Tu vas être renvoyé sur le serveur. Si ton accès est ouvert, tu entres directement dans le monde.", "You're being sent back to the server. If your access is open, you'll go straight into the world."),
+		"devhub.transfer.server": server,
 	}
 }
 
 // packLanguages get the form's texts whatever language the game is in.
 var packLanguages = []string{"en_US", "en_GB", "fr_FR", "fr_CA", "de_DE", "es_ES", "es_MX", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL", "ru_RU", "uk_UA", "tr_TR", "sv_SE", "da_DK", "nb_NO", "fi_FI", "cs_CZ", "sk_SK", "hu_HU", "el_GR", "bg_BG", "ja_JP", "ko_KR", "zh_CN", "zh_TW", "id_ID"}
 
-func qrPack(message string) (*resource.Pack, error) {
+func qrPack(message, server string) (*resource.Pack, error) {
 	rows := qrModules(message)
 	n := len(rows)
 	if n == 0 {
@@ -539,7 +571,7 @@ func qrPack(message string) (*resource.Pack, error) {
 	} {
 		lang.WriteString(kv[0] + "=" + kv[1] + "\t#\n")
 	}
-	texts := formLang(message)
+	texts := formLang(message, server)
 	keys := make([]string, 0, len(texts))
 	for k := range texts {
 		keys = append(keys, k)
