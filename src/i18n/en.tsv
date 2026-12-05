@@ -2263,3 +2263,12 @@ Nom de variable invalide : 	Invalid variable name:
  (lettres, chiffres et _, sans commencer par un chiffre).	 (letters, digits and _, not starting with a digit).
  Mo. Baisse une limite ou relève le plafond.	 MB. Lower a limit or raise the ceiling.
 . Baisse une limite ou relève le plafond.	. Lower a limit or raise the ceiling.
+Glisse une pièce sur un conteneur	Drag a piece onto a container
+Touche une pièce, puis un conteneur	Tap a piece, then a container
+pour retirer, glisse un élément du schéma vers « Retirer »	to remove, drag something from the picture to “Remove”
+pour retirer, touche un élément du schéma	to remove, tap something on the picture
+Connexion demandée	Sign-in required
+Nouveau réseau partagé	New shared network
+Un réseau local privé commun à plusieurs projets : tous ceux que tu y mets se joignent par leur nom.	A private local network common to several projects: all those you put on it reach each other by name.
+Conteneur à y mettre	Container to put on it
+Lequel ?	Which one?
