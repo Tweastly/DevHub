@@ -73,7 +73,7 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png"} {
+	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "font/default8.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

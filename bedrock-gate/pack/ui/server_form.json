@@ -51,7 +51,30 @@
           "layer": 2,
           "controls": [
             {
-              "devhub_left@server_form.devhub_left": {}
+              "devhub_left_scroll@common.scrolling_panel": {
+                "size": [
+                  "52%",
+                  "100%"
+                ],
+                "$scrolling_content": "server_form.devhub_left",
+                "$show_background": false,
+                "$scroll_size": [
+                  4,
+                  "100% - 4px"
+                ],
+                "$scrolling_pane_size": [
+                  "100% - 6px",
+                  "100%"
+                ],
+                "$scrolling_pane_offset": [
+                  0,
+                  0
+                ],
+                "$scroll_bar_right_padding_size": [
+                  0,
+                  0
+                ]
+              }
             },
             {
               "devhub_gap": {
@@ -72,7 +95,7 @@
         "devhub_foot": {
           "type": "label",
           "text": "devhub.foot",
-          "font_type": "smooth",
+          "font_type": "default",
           "color": [
             0.5,
             0.48,
@@ -93,11 +116,11 @@
     "type": "stack_panel",
     "orientation": "vertical",
     "size": [
-      "52%",
+      "100%",
       "100%c"
     ],
-    "anchor_from": "left_middle",
-    "anchor_to": "left_middle",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
     "controls": [
       {
         "devhub_logo": {
@@ -122,7 +145,7 @@
         "devhub_title": {
           "type": "label",
           "text": "#title_text",
-          "font_type": "smooth",
+          "font_type": "default",
           "color": [
             0.95,
             0.945,
@@ -153,7 +176,7 @@
         "devhub_intro": {
           "type": "label",
           "text": "devhub.intro",
-          "font_type": "smooth",
+          "font_type": "default",
           "color": [
             0.72,
             0.7,
@@ -238,7 +261,7 @@
                     "devhub_num1": {
                       "type": "label",
                       "text": "1",
-                      "font_type": "smooth",
+                      "font_type": "default",
                       "color": [
                         0.95,
                         0.945,
@@ -257,7 +280,7 @@
               "devhub_step1": {
                 "type": "label",
                 "text": "devhub.step1",
-                "font_type": "smooth",
+                "font_type": "default",
                 "color": [
                   0.72,
                   0.7,
@@ -302,7 +325,7 @@
                     "devhub_num2": {
                       "type": "label",
                       "text": "2",
-                      "font_type": "smooth",
+                      "font_type": "default",
                       "color": [
                         0.95,
                         0.945,
@@ -321,7 +344,7 @@
               "devhub_step2": {
                 "type": "label",
                 "text": "devhub.step2",
-                "font_type": "smooth",
+                "font_type": "default",
                 "color": [
                   0.72,
                   0.7,
@@ -366,7 +389,7 @@
                     "devhub_num3": {
                       "type": "label",
                       "text": "3",
-                      "font_type": "smooth",
+                      "font_type": "default",
                       "color": [
                         0.95,
                         0.945,
@@ -385,7 +408,7 @@
               "devhub_step3": {
                 "type": "label",
                 "text": "devhub.step3",
-                "font_type": "smooth",
+                "font_type": "default",
                 "color": [
                   0.72,
                   0.7,
@@ -552,7 +575,7 @@
               "devhub_button_label": {
                 "type": "label",
                 "text": "#form_button_text",
-                "font_type": "smooth",
+                "font_type": "default",
                 "color": [
                   0.95,
                   0.945,
