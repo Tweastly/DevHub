@@ -172,14 +172,18 @@ fn allowed(st: &AppState, ip: IpAddr, unit: &str) -> bool {
     ip.to_canonical().is_loopback() || db::port_access_ok(&st.db.lock().unwrap(), &ip_key(ip), unit)
 }
 
+/// A connection under way stays while its address may still come in: it's cut once the
+/// access expires or is taken back (checked every `RECHECK` seconds).
 fn kept(st: &AppState, ip: IpAddr, unit: &str) -> bool {
-    ip.to_canonical().is_loopback() || db::port_access_kept(&st.db.lock().unwrap(), &ip_key(ip), unit)
+    allowed(st, ip, unit)
 }
 
-/// Resolves once the address's access is taken back (checked every 30 s).
+const RECHECK: i64 = 10;
+
+/// Resolves once the address's access ends (expired or taken back).
 async fn revoked(st: AppState, ip: IpAddr, unit: String) {
     loop {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(Duration::from_secs(RECHECK as u64)).await;
         if !kept(&st, ip, &unit) {
             return;
         }
@@ -302,7 +306,7 @@ async fn udp_back(st: AppState, sock: Arc<UdpSocket>, sessions: Arc<Mutex<HashMa
         if now - s.last.load(Ordering::Relaxed) > 120 {
             break;
         }
-        if now - checked >= 30 {
+        if now - checked >= RECHECK {
             checked = now;
             if !kept(&st, client.ip().to_canonical(), &unit) {
                 break;
@@ -454,6 +458,10 @@ mod tests {
         assert!(!db::port_access_kept(&c, "198.51.100.7", "jeux"), "its openings go with it");
         assert!(db::port_access_ok(&c, "198.51.100.8", "jeux"), "the others stay");
         assert!(db::port_invite_by_token(&c, "secret-link").is_none());
+        // Expired: the line stays a while (pruned later), but no longer lets in nor keeps a
+        // connection under way (`kept` = `allowed`).
+        db::port_access_grant(&c, "198.51.100.9", "jeux", &db::Opener::profile(&owner), db::now() - 1).unwrap();
+        assert!(db::port_access_kept(&c, "198.51.100.9", "jeux") && !db::port_access_ok(&c, "198.51.100.9", "jeux"));
     }
 
     #[test]

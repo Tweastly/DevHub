@@ -1858,8 +1858,8 @@ pub fn port_access_ok(c: &Connection, ip: &str, project: &str) -> bool {
         .is_some()
 }
 
-/// A connection under way stays as long as its line does (expired or not): only taking the
-/// access back cuts it.
+/// Whether the address still has a line for the project, expired or not (tests).
+#[cfg(test)]
 pub fn port_access_kept(c: &Connection, ip: &str, project: &str) -> bool {
     c.query_row("SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2", params![ip, project], |_| Ok(()))
         .optional()
