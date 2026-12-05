@@ -268,12 +268,13 @@ pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
 }
 
 /// Bedrock since 26.60 (NetherNet): the server list asks `GET /v1/join` on the TCP port and
-/// shows its `name`. The message goes there; joining isn't answered (it would take the whole
+/// shows its `name`, cut after some 33 characters: the link goes there, alone; joining isn't answered (it would take the whole
 /// WebRTC handshake). `protocol` is the one of the servers of that time, the list only uses it
 /// to say whether the versions match.
 pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
     let body = serde_json::json!({
-        "name": format!("§6{}§r - {}", r.say("Serveur privé", "Private server"), r.short()),
+        // The list shows about 33 characters of it: the link alone, so that it isn't cut.
+        "name": format!("§b{}", r.short()),
         "protocol": 2225,
         "version": "1.26.66",
         "level": r.say("Connecte-toi à DevHub", "Sign in to DevHub"),
@@ -433,7 +434,8 @@ mod tests {
         let (head, body) = nethernet(Lang::En).split_once("\r\n\r\n").map(|(h, b)| (h.to_string(), b.to_string())).unwrap();
         assert!(head.contains(&format!("Content-Length: {}", body.len())));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["name"], "§6Private server§r - dev.example.com/a/K7F3QZ2M");
+        assert_eq!(v["name"], "§bdev.example.com/a/K7F3QZ2M");
+        assert_eq!(v["level"], "Sign in to DevHub");
         for out in all(Lang::Fr) {
             assert!(out.contains("Serveur privé") && !out.contains("Private server"), "{out}");
         }
