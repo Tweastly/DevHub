@@ -16,6 +16,7 @@ COPY --from=caddy-build /usr/bin/caddy /caddy
 FROM caddy:2-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS gate-build
 WORKDIR /src
 COPY bedrock-gate/go.mod bedrock-gate/go.sum ./
+COPY bedrock-gate/third_party ./third_party
 RUN go mod download
 COPY bedrock-gate/*.go ./
 COPY bedrock-gate/pack ./pack

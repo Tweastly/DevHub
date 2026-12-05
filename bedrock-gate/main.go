@@ -333,7 +333,13 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 // way out, as "Quitter" does), and lets the game read it before the connection closes:
 // closed at once, the packet could be lost, and the game shows its connection-lost screen.
 func goodbye(conn *minecraft.Conn, message string) {
-	_ = conn.WritePacket(&packet.Disconnect{HideDisconnectionScreen: message == "", Message: message})
+	// The reason is a plain "disconnected": with the unknown one (0), the game shows its error
+	// screen (the creeper) even when told to go straight back to the menu.
+	_ = conn.WritePacket(&packet.Disconnect{
+		Reason:                  packet.DisconnectReasonDisconnected,
+		HideDisconnectionScreen: message == "",
+		Message:                 message,
+	})
 	_ = conn.Flush()
 	select {
 	case <-conn.Context().Done(): // the game left

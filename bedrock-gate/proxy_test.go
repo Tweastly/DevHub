@@ -88,7 +88,7 @@ func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
 			return nethernet.ServerIdentity(key, "self")
 		},
 	}}
-	l, err := minecraft.ListenConfig{AuthenticationDisabled: true}.ListenNetwork(anonymous{network, nil}, "")
+	l, err := minecraft.ListenConfig{AuthenticationDisabled: true}.ListenNetwork(network, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,10 +292,11 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 	d.reset(false, game)
 	gate := startGate(t)
 	conn := player(t, gate)
-	// The gate read the game server's world (a login that doesn't spawn), as the player.
+	// The gate read the game server's world (a login that doesn't spawn) under a name of its
+	// own: the game server could still hold that login when the player's real one comes.
 	select {
 	case j := <-seen:
-		if j.name != "Steve" || j.xuid != "2535400000000001" {
+		if !strings.HasPrefix(j.name, "DevHub") || j.xuid != "" {
 			t.Fatalf("the probe logged in as %q (XUID %q)", j.name, j.xuid)
 		}
 	case <-time.After(10 * time.Second):

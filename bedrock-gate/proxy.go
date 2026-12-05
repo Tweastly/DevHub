@@ -34,6 +34,7 @@ import (
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -94,36 +95,52 @@ func check(token string) (upstream string, open bool, err error) {
 // player: their name and XUID, signed by the gate (the game server, in offline mode, takes
 // them as they are; the gate checked them).
 func dialServer(ctx context.Context, upstream string, player *minecraft.Conn) (*minecraft.Conn, error) {
+	return dialAs(ctx, upstream, player.IdentityData(), player.ClientData())
+}
+
+// dialAs logs in to the game server with this identity.
+func dialAs(ctx context.Context, upstream string, identity login.IdentityData, client login.ClientData) (*minecraft.Conn, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	id, err := nethernet.SelfSignedIdentity(key, player.IdentityData().DisplayName)
+	id, err := nethernet.SelfSignedIdentity(key, identity.DisplayName)
 	if err != nil {
 		return nil, err
 	}
 	network := minecraft.NetherNet{Signaling: endpoint.NewClient(), Dialer: nethernet.Dialer{Identity: id}}
 	return minecraft.Dialer{
-		IdentityData:         player.IdentityData(),
-		ClientData:           player.ClientData(),
+		IdentityData:         identity,
+		ClientData:           client,
 		DisablePortFollowing: true,
 		KeepXBLIdentityData:  true, // the game server gets the player's XUID, checked by the gate
+		PrivateKey:           key,  // the same key as the NetherNet identity: the game server compares them
 	}.DialContextNetwork(ctx, network, "http://"+upstream)
 }
 
-// probe reads the game server's world data for the player (their position, dimension, the
-// server's items and rules) by logging in without spawning: the gate's world is built from
-// it, so that the switch only has to move the player.
+// probe reads the game server's world data (its dimension, items and rules) by logging in
+// without spawning: the gate's world is built from it, so that the switch only has to move
+// the player. It logs in under a name of its own, not the player's: the game server could
+// still hold the player's first login when the real one comes, and refuse it as a second.
 func probe(upstream string, player *minecraft.Conn) (minecraft.GameData, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c, err := dialServer(ctx, upstream, player)
+	client := player.ClientData()
+	client.SkinID, client.PlayFabID = "", ""
+	c, err := dialAs(ctx, upstream, login.IdentityData{DisplayName: probeName()}, client)
 	if err != nil {
 		return minecraft.GameData{}, err
 	}
 	data := c.GameData()
 	_ = c.Close()
 	return data, nil
+}
+
+// probeName is the probe's name: short (the game takes up to 16 characters) and new each time.
+func probeName() string {
+	var b [3]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("DevHub%x", b)
 }
 
 // proxyDirect lets an open player straight into the game server, through the gate.
