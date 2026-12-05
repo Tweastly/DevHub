@@ -354,9 +354,9 @@ fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
 /// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole, in
 /// plain text (it writes "§" codes as they are there, so there are none). The QR code uses the
 /// glyphs of the font pack the gate sends (`Qr::glyphs`), not the screen's blocks: those are
-/// shorter than a line, and the stripes left between lines stop phones reading it. The pack only
-/// applies in the world: the gate shows this message in a form there, and keeps only the text
-/// for the disconnect screen (`textOnly` in the gate).
+/// shorter than a line, and the stripes left between lines stop phones reading it. The glyphs
+/// carry the code to the gate, which draws it as an image in a pack of the player's own and
+/// shows it in a form in the world; the disconnect screen keeps only the text.
 pub fn bedrock_disconnect(r: &Refusal) -> String {
     let mut out = format!(
         "{}\n\n{}\n{}\n\n{}",

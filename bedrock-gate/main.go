@@ -38,6 +38,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -99,13 +100,23 @@ func (s *messages) put(id, text string) {
 	}
 }
 
+func (s *messages) peek(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.m[id]
+	if !ok || time.Since(e.at) > messageTTL {
+		return unknownMessage
+	}
+	return e.text
+}
+
 func (s *messages) take(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[id]
 	delete(s.m, id)
 	if !ok || time.Since(e.at) > messageTTL {
-		return defaultMessage
+		return unknownMessage
 	}
 	return e.text
 }
@@ -150,10 +161,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	go func() { _ = server.Serve(tcp) }()
 	signalLog = log
 
-	pack, err := fontPack()
-	if err != nil {
-		return fmt.Errorf("font pack: %w", err)
-	}
+	hook := &packHook{msgs: msgs, log: log}
 	network := minecraft.NetherNet{Signaling: handler, ListenConfig: nethernet.ListenConfig{
 		Log: log,
 		API: api,
@@ -164,13 +172,13 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	l, err := minecraft.ListenConfig{
 		// Nothing about the player is kept or checked: they only read a message.
 		AuthenticationDisabled: true,
-		ResourcePacks:          []*resource.Pack{pack},
 		TexturePacksRequired:   true,
 		ErrorLog:               log,
-	}.ListenNetwork(anonymous{network}, "")
+	}.ListenNetwork(anonymous{network, hook}, "")
 	if err != nil {
 		return fmt.Errorf("listen NetherNet: %w", err)
 	}
+	hook.l.Store(l)
 	if ready != nil {
 		ready <- tcp.Addr().String()
 	}
@@ -188,6 +196,9 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		go turnAway(log.With("networkID", id), l, conn, msgs.take(id))
 	}
 }
+
+// unknownMessage is shown to a player DevHub said nothing about (tests set one with a QR code).
+var unknownMessage = defaultMessage
 
 // signalLog notes each offer (set by run).
 var signalLog *slog.Logger
@@ -244,7 +255,7 @@ const formID = 1
 // drops a form sent while it is still loading the world, so it is sent again every few
 // seconds until it is answered.
 func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
-	title, body, _ := strings.Cut(message, "\n")
+	title, body, _ := strings.Cut(formText(message), "\n")
 	data, _ := json.Marshal(map[string]any{
 		"type":    "form",
 		"title":   title,
@@ -322,58 +333,118 @@ func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// Font pack: glyphs U+E900 to U+E903, each two QR modules high (top, bottom: light or dark),
-// filling their whole cell, opaque black and white.
-const (
-	packUUID   = "6f1d8a52-3c1e-4b7a-9d1e-0d5e7b8a9c01"
-	moduleUUID = "6f1d8a52-3c1e-4b7a-9d1e-0d5e7b8a9c02"
-	glyphCell  = 16
-)
+// The QR code pack, made for each player: the QR code as a texture, and the server form
+// redrawn with that image, large, under the message (`ui/server_form.json` adds it to the
+// game's own form through "modifications"). The game keeps a pack by its UUID and version:
+// each pack has its own UUID.
+const moduleSize = 8 // pixels per module of the texture, drawn without smoothing
 
-func fontPack() (*resource.Pack, error) {
-	// RGBA like the game's own glyph sheets (a grey PNG may not load), unused cells
-	// transparent.
-	sheet := image.NewNRGBA(image.Rect(0, 0, 16*glyphCell, 16*glyphCell))
-	// E900: light/light, E901: light/dark, E902: dark/light, E903: dark/dark.
-	for i, rows := range [4][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
-		for y := 0; y < glyphCell; y++ {
-			v := uint8(0)
-			if rows[y*2/glyphCell] {
-				v = 255
+// formUI adds the image after the form's text.
+const formUI = `{
+  "namespace": "server_form",
+  "long_form_scrolling_content": {
+    "modifications": [{
+      "array_name": "controls",
+      "operation": "insert_after",
+      "control_name": "label_offset_panel",
+      "value": [{
+        "devhub_qr_panel": {
+          "type": "panel",
+          "size": ["100%", "100%c + 8px"],
+          "controls": [{
+            "devhub_qr": {
+              "type": "image",
+              "texture": "textures/devhub/qr",
+              "size": ["60%", "100%x"],
+              "offset": [0, 4],
+              "anchor_from": "top_middle",
+              "anchor_to": "top_middle"
+            }
+          }]
+        }
+      }]
+    }]
+  }
+}`
+
+// qrModules reads the QR code DevHub wrote in the message, with the glyphs U+E900 to U+E903
+// (two modules per character: top, bottom), as rows of dark modules.
+func qrModules(message string) [][]bool {
+	var rows [][]bool
+	for _, line := range strings.Split(message, "\n") {
+		if !strings.ContainsFunc(line, isQRGlyph) {
+			continue
+		}
+		var top, bottom []bool
+		for _, r := range line {
+			if !isQRGlyph(r) {
+				continue
 			}
-			for x := 0; x < glyphCell; x++ {
-				sheet.SetNRGBA(i*glyphCell+x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
+			v := r - 0xE900
+			top = append(top, v&2 != 0)
+			bottom = append(bottom, v&1 != 0)
+		}
+		rows = append(rows, top, bottom)
+	}
+	if len(rows) > 0 && len(rows) > len(rows[0]) {
+		rows = rows[:len(rows[0])] // the last line's bottom half past an odd width
+	}
+	return rows
+}
+
+func isQRGlyph(r rune) bool { return r >= 0xE900 && r <= 0xE903 }
+
+// formText is the message without its QR code lines: the image is drawn under the text.
+func formText(message string) string {
+	var out []string
+	for _, line := range strings.Split(message, "\n") {
+		if !strings.ContainsFunc(line, isQRGlyph) {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n")
+}
+
+func qrPack(rows [][]bool) (*resource.Pack, error) {
+	n := len(rows)
+	if n == 0 {
+		return nil, errors.New("no QR code")
+	}
+	size := n * moduleSize
+	qr := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			v := uint8(255)
+			if row := rows[y/moduleSize]; x/moduleSize < len(row) && row[x/moduleSize] {
+				v = 0
 			}
+			qr.SetNRGBA(x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
 		}
 	}
 	var img bytes.Buffer
-	if err := png.Encode(&img, sheet); err != nil {
+	if err := png.Encode(&img, qr); err != nil {
 		return nil, err
 	}
-	// The game keeps a pack by its UUID and version: change the version whenever the
-	// sheet changes, or players keep the old one.
-	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,2],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,2]}]}`, packUUID, moduleUUID)
-	var zipped bytes.Buffer
-	z := zip.NewWriter(&zipped)
-	// Texts of the loading and disconnect screens, changed so a player can see the pack
-	// applied (they are shown once the pack is loaded).
+	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, newUUID(), newUUID())
+	// Texts of the loading screens, changed so a player can see the pack applied.
 	var lang strings.Builder
 	for _, kv := range [][2]string{
 		{"progressScreen.message.building", "DevHub : pack appliqué !"},
 		{"progressScreen.loading", "DevHub : pack appliqué !"},
-		{"progressScreen.title.loading", "DevHub%1"},
 		{"progressScreen.message.done", "DevHub : pack appliqué !"},
-		{"disconnectionScreen.disconnected", "DevHub : pack appliqué"},
 	} {
 		lang.WriteString(kv[0] + "=" + kv[1] + "\t#\n")
 	}
 	files := map[string][]byte{
-		"manifest.json":        []byte(manifest),
-		"font/glyph_E9.png":    img.Bytes(),
-		"texts/languages.json": []byte(`["en_US","fr_FR"]`),
-		"texts/en_US.lang":     []byte(lang.String()),
-		"texts/fr_FR.lang":     []byte(lang.String()),
+		"manifest.json":          []byte(manifest),
+		"textures/devhub/qr.png": img.Bytes(),
+		"ui/server_form.json":    []byte(formUI),
+		"texts/languages.json":   []byte(`["en_US","fr_FR"]`),
+		"texts/en_US.lang":       []byte(lang.String()),
+		"texts/fr_FR.lang":       []byte(lang.String()),
 	}
+	var zipped bytes.Buffer
+	z := zip.NewWriter(&zipped)
 	for name, data := range files {
 		w, err := z.Create(name)
 		if err != nil {
@@ -389,22 +460,63 @@ func fontPack() (*resource.Pack, error) {
 	return resource.Read(bytes.NewReader(zipped.Bytes()))
 }
 
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// packHook gives each connection its own pack: gophertunnel copies the listener's packs
+// for a connection right after the network listener's Accept returns, in the same
+// goroutine, so the pack set there is that player's.
+type packHook struct {
+	l    atomic.Pointer[minecraft.Listener]
+	msgs *messages
+	log  *slog.Logger
+	last string // UUID of the pack set for the previous player
+}
+
+func (h *packHook) prepare(networkID string) {
+	l := h.l.Load()
+	if l == nil {
+		return
+	}
+	if h.last != "" {
+		l.RemoveResourcePack(h.last)
+		h.last = ""
+	}
+	pack, err := qrPack(qrModules(h.msgs.peek(networkID)))
+	if err != nil {
+		return
+	}
+	l.AddResourcePack(pack)
+	h.last = pack.UUID().String()
+}
+
 // anonymous is the NetherNet network with the player's NetherNet identity
 // left out of the connection. With AuthenticationDisabled, gophertunnel would
 // still compare that identity's key with the key of the login, and refuse a
 // player whose two keys differ (an offline client, or a test one). The gate
 // checks nobody: it only shows a message.
-type anonymous struct{ minecraft.NetherNet }
+type anonymous struct {
+	minecraft.NetherNet
+	hook *packHook
+}
 
 func (n anonymous) Listen(address string) (minecraft.NetworkListener, error) {
 	l, err := n.NetherNet.Listen(address)
 	if err != nil {
 		return nil, err
 	}
-	return anonymousListener{l}, nil
+	return anonymousListener{l, n.hook}, nil
 }
 
-type anonymousListener struct{ minecraft.NetworkListener }
+type anonymousListener struct {
+	minecraft.NetworkListener
+	hook *packHook
+}
 
 func (l anonymousListener) Accept() (net.Conn, error) {
 	c, err := l.NetworkListener.Accept()
@@ -414,6 +526,9 @@ func (l anonymousListener) Accept() (net.Conn, error) {
 	nc, ok := c.(*nethernet.Conn)
 	if !ok {
 		return c, nil
+	}
+	if a, ok := nc.RemoteAddr().(*nethernet.Addr); ok && l.hook != nil {
+		l.hook.prepare(a.NetworkID)
 	}
 	return anonymousConn{nc}, nil
 }
