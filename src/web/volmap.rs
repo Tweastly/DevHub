@@ -177,7 +177,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
         html! {
             div.vm-ctn style=[at(pos)]
                 data-node=[c.manage.then_some(c.p.name.as_str())] data-accept=[c.manage.then_some("vol")] data-has=[c.manage.then(|| has(c))]
-                data-vm-name=(c.name) data-vm-suggest=[c.suggest.as_deref()] {
+                data-label=(c.name) data-vm-suggest=[c.suggest.as_deref()] {
                 a.vm-ch href={"/projects/" (c.p.name) "/volumes"} {
                     span.ic { (icon(c.icon)) }
                     span.tx {
@@ -189,6 +189,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
                     @let movable = c.manage && !f.main;
                     div class={"vm-f" (if f.main { " own" } else { "" })}
                         data-piece=[movable.then_some("vol")] data-value=[movable.then_some(f.volume.as_str())] data-vm-path=[movable.then_some(f.path.as_str())]
+                        data-win=[movable.then_some("vm-mount")] data-node-field=[movable.then_some("container")] data-value-field=[movable.then_some("volume")]
                         data-hint=[movable.then(|| say(format!("{} : pose-le sur un autre conteneur pour le partager, ou dans « Retirer »", f.path), format!("{}: drop it on another container to share it, or on « Remove »", f.path)))]
                         data-rm=[movable.then(|| rm_id(i, k))] data-bin=[movable.then(|| say(format!("Détacher {}", f.path), format!("Detach {}", f.path)))]
                         title=[f.main.then_some("Le volume principal ne se retire pas")] {
@@ -208,6 +209,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
         html! {
             div class={"vm-disk" (if shared(d) { " shared" } else if d.users.iter().all(|(i, k)| ctns[*i].folders[*k].main) { " own" } else { "" })} style=[at(pos)]
                 data-piece=[manage.then_some("vol")] data-value=[manage.then_some(d.volume.as_str())] data-vm-path=[manage.then_some(path.as_str())]
+                data-win=[manage.then_some("vm-mount")] data-node-field=[manage.then_some("container")] data-value-field=[manage.then_some("volume")]
                 data-hint=[manage.then(|| say(format!("« {} » : pose-le sur un conteneur pour le partager", d.short), format!("« {} »: drop it on a container to share it", d.short)))] {
                 @if manage { span.grip aria-hidden="true" {} }
                 span.ic { (icon("disk")) }
@@ -294,7 +296,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
     let any_shared = disks.iter().any(shared);
     let mountable: Vec<&Ctn> = ctns.iter().filter(|c| c.manage).collect();
     html! {
-        div.vmap-wrap data-dnd data-volume-sizes="/volumes/sizes" {
+        div.vmap-wrap data-dnd=(say("Poser ici".into(), "Drop here".into())) data-volume-sizes="/volumes/sizes" {
             @if manage {
                 div.vm-kit {
                     div.vm-kith {
@@ -306,7 +308,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
                     }
                     div.vm-row {
                         span.vm-lab { "Nouveau" }
-                        span.vm-piece.vm-new data-piece="vol" data-value="" data-hint="Nouveau volume : pose-le sur le conteneur qui en a besoin" {
+                        span.vm-piece.vm-new data-piece="vol" data-win="vm-mount" data-node-field="container" data-value-field="volume" data-value="" data-hint="Nouveau volume : pose-le sur le conteneur qui en a besoin" {
                             span.grip aria-hidden="true" {} (icon_c("plus", "sm")) "Nouveau volume"
                         }
                     }
@@ -315,7 +317,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
                         div.vm-row {
                             span.vm-lab { "Orphelins" }
                             @for p in &orphans {
-                                span.vm-piece data-piece="vol" data-value=(p.volume) data-hint=(say(format!("« {} » : les données d'un ancien projet, pose-les sur un conteneur", p.short), format!("« {} »: the data of a former project, drop it on a container", p.short))) {
+                                span.vm-piece data-piece="vol" data-win="vm-mount" data-node-field="container" data-value-field="volume" data-value=(p.volume) data-hint=(say(format!("« {} » : les données d'un ancien projet, pose-les sur un conteneur", p.short), format!("« {} »: the data of a former project, drop it on a container", p.short))) {
                                     span.grip aria-hidden="true" {} (icon_c("disk", "sm")) span.mono { (p.short) }
                                 }
                             }
@@ -326,7 +328,7 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
                         div.vm-row {
                             span.vm-lab { "Autres projets" }
                             @for p in &others {
-                                span.vm-piece data-piece="vol" data-value=(p.volume) data-vm-path=[p.path.as_deref()] data-hint=(say(format!("« {} » de {} : il sera partagé avec ce projet", p.short, p.from.as_deref().unwrap_or("")), format!("« {} » of {}: it will be shared with this project", p.short, p.from.as_deref().unwrap_or("")))) {
+                                span.vm-piece data-piece="vol" data-win="vm-mount" data-node-field="container" data-value-field="volume" data-value=(p.volume) data-vm-path=[p.path.as_deref()] data-hint=(say(format!("« {} » de {} : il sera partagé avec ce projet", p.short, p.from.as_deref().unwrap_or("")), format!("« {} » of {}: it will be shared with this project", p.short, p.from.as_deref().unwrap_or("")))) {
                                     span.grip aria-hidden="true" {} (icon_c("disk", "sm")) span.mono { (p.short) } span.from { (p.from.as_deref().unwrap_or("")) }
                                 }
                             }
@@ -336,14 +338,14 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
             }
             div.vm-wide { (wide) }
             div.vm-tall { (tall) }
-            @if manage { div.dnd-bin hidden { (icon_c("x", "sm")) span { "Retirer" } } }
+            @if manage { div.dnd-bin hidden { (icon_c("x", "sm")) span {} } }
             div.rs-legend {
                 span { i.main {} "fichiers du conteneur (toujours gardés)" }
                 span { i.link {} "dossier gardé dans un volume" }
                 @if any_shared { span { i.pub {} "volume partagé : les mêmes fichiers des deux côtés" } }
             }
             @if manage {
-                div.dnd-bar hidden { span.t {} button.btn.sm.rm type="button" { "Retirer" } button.btn.sm.no type="button" { "Annuler" } }
+                div.dnd-bar hidden role="status" { span {} button.rm type="button" hidden { "Retirer" } button.no type="button" { "Annuler" } }
                 // Detaching, one form per folder (sent by « Retirer », after its confirmation).
                 @for (i, c) in ctns.iter().enumerate() {
                     @for (k, f) in c.folders.iter().enumerate().filter(|(_, f)| c.manage && !f.main) {
