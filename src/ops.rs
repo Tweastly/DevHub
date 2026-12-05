@@ -637,6 +637,8 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
         networks: Vec::new(),
         taken_from: None,
         title: np.title.trim().to_string(),
+        // A container added to a project gets its project's variables from the start.
+        stack_env: np.stack.as_deref().and_then(|s| db::get_stack(&st.db.lock().unwrap(), s)).map(|s| s.env).unwrap_or_default(),
     };
     {
         let c = st.db.lock().unwrap();

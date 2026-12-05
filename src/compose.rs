@@ -873,6 +873,7 @@ services:
             networks: vec![],
             taken_from: None,
             title: String::new(),
+            stack_env: Default::default(),
         }
     }
 

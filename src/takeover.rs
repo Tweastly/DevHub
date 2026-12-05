@@ -452,6 +452,7 @@ pub async fn start(st: &AppState, items: Vec<(docker::Other, String, HashMap<Str
             stack: stack.clone(),
             networks: plan.networks.clone(),
             taken_from: plan.compose.as_ref().map(|c| c.0.clone()),
+            stack_env: stack.as_deref().and_then(|s| db::get_stack(&st.db.lock().unwrap(), s)).map(|s| s.env).unwrap_or_default(),
         };
         jobs.push(Job { old: o, project, copies });
     }

@@ -340,8 +340,10 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         let ip = if m.is_public() { "0.0.0.0".to_string() } else { lim.bind_ip.clone() };
         bindings.insert(key, Some(vec![PortBinding { host_ip: Some(ip), host_port: Some(m.host.to_string()) }]));
     }
-    let mut env: Vec<String> = p.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    if p.template == "minecraft" && !p.env.contains_key("MEMORY") {
+    // Its project's variables, then its own (which win on a same name).
+    let all_env = p.effective_env();
+    let mut env: Vec<String> = all_env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    if p.template == "minecraft" && !all_env.contains_key("MEMORY") {
         // Java heap at ~75 % of the container limit, the rest for the JVM itself.
         env.push(format!("MEMORY={}M", memory_bytes(p, lim) / 1_048_576 * 3 / 4));
     }
@@ -368,7 +370,7 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         let sock = host_socket(docker, lim.self_container.as_deref()).await;
         mounts.push(Mount { target: Some(SOCKET.into()), source: Some(sock), typ: Some(MountTypeEnum::BIND), ..Default::default() });
         if is_devhub_image(&p.image) {
-            env.extend(nested_devhub_env(p, lim).into_iter().filter(|(k, _)| !p.env.contains_key(*k)).map(|(k, v)| format!("{k}={v}")));
+            env.extend(nested_devhub_env(p, lim).into_iter().filter(|(k, _)| !all_env.contains_key(*k)).map(|(k, v)| format!("{k}={v}")));
         }
     }
 
