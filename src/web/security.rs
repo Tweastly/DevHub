@@ -6,15 +6,38 @@ use axum::extract::{Query, State};
 
 fn device_icon(name: &str) -> &'static str {
     let n = name.to_lowercase();
-    if ["iphone", "android", "phone", "pixel", "galaxy", "mobile", "téléphone"].iter().any(|w| n.contains(w)) { "phone" } else { "laptop" }
+    if [
+        "iphone",
+        "android",
+        "phone",
+        "pixel",
+        "galaxy",
+        "mobile",
+        "téléphone",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
+    {
+        "phone"
+    } else {
+        "laptop"
+    }
 }
 
 /// "GitHub": the account DevHub uses for private images, repositories and its updates.
 fn github_card(st: &AppState) -> Markup {
     let c = crate::github::cred();
     let uses = [
-        ("layers", "Images privées", "téléchargement des images ghcr.io"),
-        ("git", "Dépôts privés", "clonés dans /workspace à la création"),
+        (
+            "layers",
+            "Images privées",
+            "téléchargement des images ghcr.io",
+        ),
+        (
+            "git",
+            "Dépôts privés",
+            "clonés dans /workspace à la création",
+        ),
         ("refresh", "Mises à jour", "DevHub lit son propre dépôt"),
         ("search", "Tes dépôts", "proposés dans « Nouveau projet »"),
     ];
@@ -102,7 +125,10 @@ fn password_card(st: &AppState, me: &db::Profile) -> Markup {
 /// A profile other than an administrator: the AI assistants it authorized, each one
 /// revoked from here (administrators see them all on the "Assistants IA" page).
 fn assistants_card(st: &AppState, me: &db::Profile) -> Markup {
-    let mine: Vec<db::OAuthConnection> = db::oauth_connections(&st.db.lock().unwrap()).into_iter().filter(|k| k.profile_id == me.id).collect();
+    let mine: Vec<db::OAuthConnection> = db::oauth_connections(&st.db.lock().unwrap())
+        .into_iter()
+        .filter(|k| k.profile_id == me.id)
+        .collect();
     html! {
         div.card #assistants style="margin-bottom:24px" {
             div.card-h { h3 { "Mes assistants IA" } span.sub { (mine.len()) } }
@@ -142,17 +168,29 @@ fn login_mode_card(password_mode: bool, has_password: bool) -> Markup {
     }
 }
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let (keys, logins) = {
         let c = st.db.lock().unwrap();
-        let keys: Vec<db::PasskeyRow> = db::passkey_rows(&c).into_iter().filter(|k| k.profile_id == ctx.profile.id).collect();
+        let keys: Vec<db::PasskeyRow> = db::passkey_rows(&c)
+            .into_iter()
+            .filter(|k| k.profile_id == ctx.profile.id)
+            .collect();
         let (rows, _) = db::audit_query(&c, &db::AuditFilter::default(), 300, 0);
         // Failed attempts can't be tied to a profile: administrators see them.
         let me = ctx.profile.actor();
         let logins: Vec<db::AuditRow> = rows
             .into_iter()
-            .filter(|r| matches!(r.action.as_str(), "login.ok" | "login.fail" | "passkey.add" | "login"))
+            .filter(|r| {
+                matches!(
+                    r.action.as_str(),
+                    "login.ok" | "login.fail" | "passkey.add" | "login"
+                )
+            })
             .filter(|r| r.actor == me || (r.actor == "?" && ctx.profile.admin))
             .take(5)
             .collect();
@@ -239,10 +277,18 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         }
         script { (PreEscaped(super::auth::WEBAUTHN_JS)) }
     };
-    Ok(render(&ctx, Shell {
-        title: "Mon profil",
-        nav: Nav::Passkeys,
-        crumbs: vec![("DevHub".into(), Some("/".into())), ("Paramètres".into(), None), ("Mon profil".into(), None)],
-        actions: html! {},
-    }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Mon profil",
+            nav: Nav::Passkeys,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Paramètres".into(), None),
+                ("Mon profil".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }

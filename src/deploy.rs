@@ -9,10 +9,16 @@
 //! create the new one, start it, and put the old one back if the new one doesn't start or
 //! its panel doesn't answer (`devhub health`, run inside it, see `healthy`).
 
-use bollard::container::{Config, LogsOptions, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, RemoveContainerOptions, RenameContainerOptions, StopContainerOptions, WaitContainerOptions};
-use bollard::models::{ContainerInspectResponse, HostConfig, Mount, MountPoint, MountPointTypeEnum, MountTypeEnum, RestartPolicy, RestartPolicyNameEnum};
-use bollard::volume::CreateVolumeOptions;
+use bollard::container::{
+    Config, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, LogsOptions,
+    RemoveContainerOptions, RenameContainerOptions, StopContainerOptions, WaitContainerOptions,
+};
 use bollard::exec::{CreateExecOptions, StartExecResults};
+use bollard::models::{
+    ContainerInspectResponse, HostConfig, Mount, MountPoint, MountPointTypeEnum, MountTypeEnum,
+    RestartPolicy, RestartPolicyNameEnum,
+};
+use bollard::volume::CreateVolumeOptions;
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -35,16 +41,25 @@ pub struct Args {
 }
 
 pub fn parse(args: &[String]) -> Result<Args, String> {
-    let mut a = Args { container: "devhub".into(), ..Default::default() };
+    let mut a = Args {
+        container: "devhub".into(),
+        ..Default::default()
+    };
     let mut it = args.iter();
     while let Some(k) = it.next() {
-        let mut val = || it.next().cloned().ok_or_else(|| format!("{k} : valeur manquante"));
+        let mut val = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{k} : valeur manquante"))
+        };
         match k.as_str() {
             "--container" => a.container = val()?,
             "--image" => a.image = val()?,
             "--env" => {
                 let v = val()?;
-                let (key, value) = v.split_once('=').ok_or_else(|| format!("--env {v} : KEY=VALUE attendu"))?;
+                let (key, value) = v
+                    .split_once('=')
+                    .ok_or_else(|| format!("--env {v} : KEY=VALUE attendu"))?;
                 a.set.push((key.to_string(), value.to_string()));
             }
             "--unset" => a.unset.push(val()?),
@@ -61,19 +76,30 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 /// DevHub on the server's loopback only, its own name to reach projects. Empty values and
 /// leftovers of the compose installation are dropped; a new domain resets the address.
 pub fn settings(own: Vec<(String, String)>, a: &Args) -> Vec<String> {
-    let mut env: Vec<(String, String)> = own.into_iter().filter(|(k, v)| !v.is_empty() && !matches!(k.as_str(), "DEVHUB_REPO")).collect();
-    let put = |env: &mut Vec<(String, String)>, k: &str, v: String| match env.iter_mut().find(|(x, _)| x == k) {
+    let mut env: Vec<(String, String)> = own
+        .into_iter()
+        .filter(|(k, v)| !v.is_empty() && !matches!(k.as_str(), "DEVHUB_REPO"))
+        .collect();
+    let put = |env: &mut Vec<(String, String)>, k: &str, v: String| match env
+        .iter_mut()
+        .find(|(x, _)| x == k)
+    {
         Some(e) => e.1 = v,
         None => env.push((k.to_string(), v)),
     };
-    if a.set.iter().any(|(k, _)| k == "DEVHUB_DOMAIN") && !a.set.iter().any(|(k, _)| k == "DEVHUB_ORIGIN") {
+    if a.set.iter().any(|(k, _)| k == "DEVHUB_DOMAIN")
+        && !a.set.iter().any(|(k, _)| k == "DEVHUB_ORIGIN")
+    {
         env.retain(|(k, _)| k != "DEVHUB_ORIGIN");
     }
     for (k, v) in &a.set {
         put(&mut env, k, v.clone());
     }
     env.retain(|(k, v)| !a.unset.contains(k) && !v.is_empty());
-    let listen = env.iter().find(|(k, _)| k == "DEVHUB_LISTEN").map(|x| x.1.clone());
+    let listen = env
+        .iter()
+        .find(|(k, _)| k == "DEVHUB_LISTEN")
+        .map(|x| x.1.clone());
     if listen.as_deref().is_none_or(|l| l.starts_with("0.0.0.0")) {
         put(&mut env, "DEVHUB_LISTEN", "127.0.0.1:8080".into());
     }
@@ -93,12 +119,20 @@ fn own_settings(c: &ContainerInspectResponse, image_env: &[String]) -> Vec<(Stri
         .unwrap_or_default()
         .into_iter()
         .filter(|e| !image_env.contains(e))
-        .filter_map(|e| e.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .filter_map(|e| {
+            e.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
         .collect()
 }
 
 fn volume(name: &str, target: &str) -> Mount {
-    Mount { typ: Some(MountTypeEnum::VOLUME), source: Some(name.into()), target: Some(target.into()), ..Default::default() }
+    Mount {
+        typ: Some(MountTypeEnum::VOLUME),
+        source: Some(name.into()),
+        target: Some(target.into()),
+        ..Default::default()
+    }
 }
 
 /// DevHub's container: the server's network (Caddy listens there), the Docker socket, its
@@ -107,13 +141,22 @@ fn container(image: &str, env: Vec<String>, socket: &str) -> Config<String> {
     Config {
         image: Some(image.to_string()),
         env: Some(env),
-        labels: Some(HashMap::from([("devhub.role".to_string(), "panel".to_string())])),
+        labels: Some(HashMap::from([(
+            "devhub.role".to_string(),
+            "panel".to_string(),
+        )])),
         host_config: Some(HostConfig {
             network_mode: Some("host".into()),
             init: Some(true),
-            restart_policy: Some(RestartPolicy { name: Some(RestartPolicyNameEnum::UNLESS_STOPPED), ..Default::default() }),
+            restart_policy: Some(RestartPolicy {
+                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+                ..Default::default()
+            }),
             binds: Some(vec![format!("{socket}:{SOCKET}")]),
-            mounts: Some(vec![volume(DATA_VOLUME, "/data"), volume(CADDY_VOLUME, "/caddy")]),
+            mounts: Some(vec![
+                volume(DATA_VOLUME, "/data"),
+                volume(CADDY_VOLUME, "/caddy"),
+            ]),
             ..Default::default()
         }),
         ..Default::default()
@@ -135,7 +178,10 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
         println!("téléchargement de {}", a.image);
         crate::docker::pull(&d, &a.image).await?;
     }
-    match d.inspect_container(&a.container, None::<InspectContainerOptions>).await {
+    match d
+        .inspect_container(&a.container, None::<InspectContainerOptions>)
+        .await
+    {
         Ok(old) => replace(&d, &a, old, &log).await,
         Err(_) => create(&d, &a, &log).await,
     }
@@ -146,7 +192,11 @@ async fn ensure_volume(d: &Docker, name: &str) -> anyhow::Result<bool> {
     if d.inspect_volume(name).await.is_ok() {
         return Ok(false);
     }
-    d.create_volume(CreateVolumeOptions { name: name.to_string(), ..Default::default() }).await?;
+    d.create_volume(CreateVolumeOptions {
+        name: name.to_string(),
+        ..Default::default()
+    })
+    .await?;
     Ok(true)
 }
 
@@ -154,12 +204,26 @@ async fn ensure_volume(d: &Docker, name: &str) -> anyhow::Result<bool> {
 async fn create(d: &Docker, a: &Args, log: &Log) -> anyhow::Result<()> {
     log.step("création");
     let env = settings(Vec::new(), a);
-    anyhow::ensure!(env.iter().any(|e| e.starts_with("DEVHUB_DOMAIN=")), "DEVHUB_DOMAIN manquant (--env DEVHUB_DOMAIN=…)");
+    anyhow::ensure!(
+        env.iter().any(|e| e.starts_with("DEVHUB_DOMAIN=")),
+        "DEVHUB_DOMAIN manquant (--env DEVHUB_DOMAIN=…)"
+    );
     ensure_volume(d, DATA_VOLUME).await?;
     ensure_volume(d, CADDY_VOLUME).await?;
-    d.create_container(Some(CreateContainerOptions { name: a.container.as_str(), platform: None }), container(&a.image, env, SOCKET)).await?;
+    d.create_container(
+        Some(CreateContainerOptions {
+            name: a.container.as_str(),
+            platform: None,
+        }),
+        container(&a.image, env, SOCKET),
+    )
+    .await?;
     d.start_container::<String>(&a.container, None).await?;
-    anyhow::ensure!(stays_up(d, &a.container).await, "DevHub ne démarre pas : docker logs {}", a.container);
+    anyhow::ensure!(
+        stays_up(d, &a.container).await,
+        "DevHub ne démarre pas : docker logs {}",
+        a.container
+    );
     log.step("terminé");
     Ok(())
 }
@@ -167,8 +231,15 @@ async fn create(d: &Docker, a: &Args, log: &Log) -> anyhow::Result<()> {
 /// Running and not restarting in a loop, a few seconds after its start.
 async fn stays_up(d: &Docker, name: &str) -> bool {
     tokio::time::sleep(Duration::from_secs(6)).await;
-    match d.inspect_container(name, None::<InspectContainerOptions>).await {
-        Ok(c) => c.restart_count.unwrap_or(0) == 0 && c.state.is_some_and(|s| s.running == Some(true) && s.restarting != Some(true)),
+    match d
+        .inspect_container(name, None::<InspectContainerOptions>)
+        .await
+    {
+        Ok(c) => {
+            c.restart_count.unwrap_or(0) == 0
+                && c.state
+                    .is_some_and(|s| s.running == Some(true) && s.restarting != Some(true))
+        }
         Err(_) => false,
     }
 }
@@ -204,13 +275,24 @@ impl Health {
             Ok(()) => {
                 self.misses = 0;
                 let since = *self.first_ok.get_or_insert(at);
-                if at.saturating_sub(since) >= HEALTH_STABLE { Verdict::Healthy } else { Verdict::Wait }
+                if at.saturating_sub(since) >= HEALTH_STABLE {
+                    Verdict::Healthy
+                } else {
+                    Verdict::Wait
+                }
             }
             Err(e) if self.first_ok.is_some() => {
                 self.misses += 1;
-                if self.misses >= HEALTH_MISSES { Verdict::Unhealthy(format!("la nouvelle version ne répond plus ({e})")) } else { Verdict::Wait }
+                if self.misses >= HEALTH_MISSES {
+                    Verdict::Unhealthy(format!("la nouvelle version ne répond plus ({e})"))
+                } else {
+                    Verdict::Wait
+                }
             }
-            Err(e) if at >= HEALTH_WINDOW => Verdict::Unhealthy(format!("la nouvelle version ne répond pas après {} s ({e})", HEALTH_WINDOW.as_secs())),
+            Err(e) if at >= HEALTH_WINDOW => Verdict::Unhealthy(format!(
+                "la nouvelle version ne répond pas après {} s ({e})",
+                HEALTH_WINDOW.as_secs()
+            )),
             Err(_) => Verdict::Wait,
         }
     }
@@ -231,8 +313,15 @@ pub fn health_url(listen: &str) -> String {
 /// `devhub health`, run inside DevHub's container: its panel answers `/_health`.
 pub async fn health() -> anyhow::Result<()> {
     let url = health_url(&std::env::var("DEVHUB_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into()));
-    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build()?;
-    let resp = client.get(&url).send().await.map_err(|e| anyhow::anyhow!("{url} injoignable : {e}"))?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("{url} injoignable : {e}"))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     anyhow::ensure!(status.is_success(), "{url} : {status} {}", body.trim());
@@ -242,35 +331,61 @@ pub async fn health() -> anyhow::Result<()> {
 /// One check: `devhub health` inside the container (whatever its network, the panel is
 /// reached where it listens).
 async fn probe(d: &Docker, name: &str) -> Result<(), String> {
-    let opts = CreateExecOptions { cmd: Some(vec!["devhub", "health"]), attach_stdout: Some(true), attach_stderr: Some(true), ..Default::default() };
+    let opts = CreateExecOptions {
+        cmd: Some(vec!["devhub", "health"]),
+        attach_stdout: Some(true),
+        attach_stderr: Some(true),
+        ..Default::default()
+    };
     let e = d.create_exec(name, opts).await.map_err(|e| e.to_string())?;
     let mut out = String::new();
     let run = async {
-        if let Ok(StartExecResults::Attached { output: mut s, .. }) = d.start_exec(&e.id, None).await {
+        if let Ok(StartExecResults::Attached { output: mut s, .. }) =
+            d.start_exec(&e.id, None).await
+        {
             while let Some(Ok(c)) = s.next().await {
                 out.push_str(&c.to_string());
             }
         }
     };
-    if tokio::time::timeout(Duration::from_secs(15), run).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(15), run)
+        .await
+        .is_err()
+    {
         return Err("pas de réponse en 15 s".into());
     }
     match d.inspect_exec(&e.id).await.ok().and_then(|i| i.exit_code) {
         Some(0) => Ok(()),
-        _ => Err(out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sans réponse").to_string()),
+        _ => Err(out
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("sans réponse")
+            .to_string()),
     }
 }
 
 /// The new version's panel answers within `HEALTH_WINDOW`, then keeps answering for
 /// `HEALTH_STABLE`, and its container doesn't stop meanwhile.
 async fn healthy(d: &Docker, name: &str) -> anyhow::Result<()> {
-    println!("vérification : le panel doit répondre ({} s max), puis tenir {} s", HEALTH_WINDOW.as_secs(), HEALTH_STABLE.as_secs());
+    println!(
+        "vérification : le panel doit répondre ({} s max), puis tenir {} s",
+        HEALTH_WINDOW.as_secs(),
+        HEALTH_STABLE.as_secs()
+    );
     let start = Instant::now();
     let mut h = Health::default();
     loop {
-        let c = d.inspect_container(name, None::<InspectContainerOptions>).await?;
-        let up = c.restart_count.unwrap_or(0) == 0 && c.state.is_some_and(|s| s.running == Some(true) && s.restarting != Some(true));
-        anyhow::ensure!(up, "la nouvelle version ne démarre pas (arrêtée pendant la vérification)");
+        let c = d
+            .inspect_container(name, None::<InspectContainerOptions>)
+            .await?;
+        let up = c.restart_count.unwrap_or(0) == 0
+            && c.state
+                .is_some_and(|s| s.running == Some(true) && s.restarting != Some(true));
+        anyhow::ensure!(
+            up,
+            "la nouvelle version ne démarre pas (arrêtée pendant la vérification)"
+        );
         match h.record(start.elapsed(), probe(d, name).await) {
             Verdict::Healthy => {
                 println!("le nouveau panel répond");
@@ -284,23 +399,39 @@ async fn healthy(d: &Docker, name: &str) -> anyhow::Result<()> {
 
 /// The last lines of a container's log, to keep what the failed version said.
 async fn tail(d: &Docker, name: &str, n: usize) -> Vec<String> {
-    let mut s = d.logs::<String>(name, Some(LogsOptions { stdout: true, stderr: true, tail: n.to_string(), ..Default::default() }));
+    let mut s = d.logs::<String>(
+        name,
+        Some(LogsOptions {
+            stdout: true,
+            stderr: true,
+            tail: n.to_string(),
+            ..Default::default()
+        }),
+    );
     let mut out = String::new();
     while let Some(Ok(l)) = s.next().await {
         out.push_str(&l.to_string());
     }
-    out.lines().map(|l| l.trim_end().to_string()).filter(|l| !l.is_empty()).collect()
+    out.lines()
+        .map(|l| l.trim_end().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 fn mount_at<'a>(c: &'a ContainerInspectResponse, dest: &str) -> Option<&'a MountPoint> {
-    c.mounts.as_ref()?.iter().find(|m| m.destination.as_deref() == Some(dest))
+    c.mounts
+        .as_ref()?
+        .iter()
+        .find(|m| m.destination.as_deref() == Some(dest))
 }
 
 /// Where data must be copied from: a folder of the server, or a volume of another name.
 fn source_of(m: &MountPoint, volume_name: &str) -> Option<String> {
     match m.typ {
         Some(MountPointTypeEnum::BIND) => m.source.clone(),
-        Some(MountPointTypeEnum::VOLUME) if m.name.as_deref() != Some(volume_name) => m.name.clone(),
+        Some(MountPointTypeEnum::VOLUME) if m.name.as_deref() != Some(volume_name) => {
+            m.name.clone()
+        }
         _ => None,
     }
 }
@@ -309,44 +440,114 @@ fn source_of(m: &MountPoint, volume_name: &str) -> Option<String> {
 /// of DevHub's image (it has `cp`).
 async fn copy(d: &Docker, image: &str, from: &str, to: &str) -> anyhow::Result<()> {
     let name = "devhub-copy";
-    let _ = d.remove_container(name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let _ = d
+        .remove_container(
+            name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
     let cfg = Config {
         image: Some(image.to_string()),
         entrypoint: Some(vec!["sh".into(), "-c".into()]),
         cmd: Some(vec!["cp -a /from/. /to/".into()]),
-        host_config: Some(HostConfig { binds: Some(vec![format!("{from}:/from:ro"), format!("{to}:/to")]), ..Default::default() }),
+        host_config: Some(HostConfig {
+            binds: Some(vec![format!("{from}:/from:ro"), format!("{to}:/to")]),
+            ..Default::default()
+        }),
         ..Default::default()
     };
-    d.create_container(Some(CreateContainerOptions { name, platform: None }), cfg).await?;
+    d.create_container(
+        Some(CreateContainerOptions {
+            name,
+            platform: None,
+        }),
+        cfg,
+    )
+    .await?;
     d.start_container::<String>(name, None).await?;
-    let code = match d.wait_container(name, None::<WaitContainerOptions<String>>).next().await {
+    let code = match d
+        .wait_container(name, None::<WaitContainerOptions<String>>)
+        .next()
+        .await
+    {
         Some(Ok(r)) => r.status_code,
         Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
         _ => -1,
     };
-    let _ = d.remove_container(name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
-    anyhow::ensure!(code == 0, "copie de {from} vers le volume {to} échouée ({code})");
+    let _ = d
+        .remove_container(
+            name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+    anyhow::ensure!(
+        code == 0,
+        "copie de {from} vers le volume {to} échouée ({code})"
+    );
     Ok(())
 }
 
 /// Caddy's certificates of an installation older still, where Caddy had its own container.
 async fn former_caddy_volume(d: &Docker, project: &str) -> Option<String> {
-    let filters = HashMap::from([("label".to_string(), vec![format!("com.docker.compose.project={project}"), "com.docker.compose.service=caddy".into()])]);
-    let c = d.list_containers(Some(ListContainersOptions { all: true, filters, ..Default::default() })).await.ok()?.into_iter().next()?;
-    let info = d.inspect_container(c.id.as_deref()?, None::<InspectContainerOptions>).await.ok()?;
+    let filters = HashMap::from([(
+        "label".to_string(),
+        vec![
+            format!("com.docker.compose.project={project}"),
+            "com.docker.compose.service=caddy".into(),
+        ],
+    )]);
+    let c = d
+        .list_containers(Some(ListContainersOptions {
+            all: true,
+            filters,
+            ..Default::default()
+        }))
+        .await
+        .ok()?
+        .into_iter()
+        .next()?;
+    let info = d
+        .inspect_container(c.id.as_deref()?, None::<InspectContainerOptions>)
+        .await
+        .ok()?;
     mount_at(&info, "/data").and_then(|m| m.name.clone())
 }
 
-async fn replace(d: &Docker, a: &Args, old: ContainerInspectResponse, log: &Log) -> anyhow::Result<()> {
+async fn replace(
+    d: &Docker,
+    a: &Args,
+    old: ContainerInspectResponse,
+    log: &Log,
+) -> anyhow::Result<()> {
     log.step("redémarrage");
     let old_image = old.image.clone().unwrap_or_default();
-    let image_env = d.inspect_image(&old_image).await.ok().and_then(|i| i.config).and_then(|c| c.env).unwrap_or_default();
+    let image_env = d
+        .inspect_image(&old_image)
+        .await
+        .ok()
+        .and_then(|i| i.config)
+        .and_then(|c| c.env)
+        .unwrap_or_default();
     let env = settings(own_settings(&old, &image_env), a);
-    let socket = mount_at(&old, SOCKET).and_then(|m| m.source.clone()).unwrap_or_else(|| SOCKET.into());
-    let labels = old.config.as_ref().and_then(|c| c.labels.clone()).unwrap_or_default();
+    let socket = mount_at(&old, SOCKET)
+        .and_then(|m| m.source.clone())
+        .unwrap_or_else(|| SOCKET.into());
+    let labels = old
+        .config
+        .as_ref()
+        .and_then(|c| c.labels.clone())
+        .unwrap_or_default();
     let project = labels.get("com.docker.compose.project").cloned();
     if let Some(p) = &project {
-        println!("ancienne installation (docker compose « {p} ») : passage dans des volumes Docker");
+        println!(
+            "ancienne installation (docker compose « {p} ») : passage dans des volumes Docker"
+        );
     }
     let data_from = mount_at(&old, "/data").and_then(|m| source_of(m, DATA_VOLUME));
     let caddy_from = match mount_at(&old, "/caddy") {
@@ -358,7 +559,9 @@ async fn replace(d: &Docker, a: &Args, old: ContainerInspectResponse, log: &Log)
     };
 
     println!("arrêt de l'ancien conteneur");
-    let _ = d.stop_container(&a.container, Some(StopContainerOptions { t: 20 })).await;
+    let _ = d
+        .stop_container(&a.container, Some(StopContainerOptions { t: 20 }))
+        .await;
     // A volume that already exists keeps its data: the copy only fills a new one.
     for (from, to) in [(&data_from, DATA_VOLUME), (&caddy_from, CADDY_VOLUME)] {
         let fresh = ensure_volume(d, to).await?;
@@ -373,12 +576,36 @@ async fn replace(d: &Docker, a: &Args, old: ContainerInspectResponse, log: &Log)
     }
 
     let backup = format!("{}-old", a.container);
-    let _ = d.remove_container(&backup, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
-    d.rename_container(&a.container, RenameContainerOptions { name: backup.as_str() }).await?;
+    let _ = d
+        .remove_container(
+            &backup,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+    d.rename_container(
+        &a.container,
+        RenameContainerOptions {
+            name: backup.as_str(),
+        },
+    )
+    .await?;
     let started = async {
-        d.create_container(Some(CreateContainerOptions { name: a.container.as_str(), platform: None }), container(&a.image, env, &socket)).await?;
+        d.create_container(
+            Some(CreateContainerOptions {
+                name: a.container.as_str(),
+                platform: None,
+            }),
+            container(&a.image, env, &socket),
+        )
+        .await?;
         d.start_container::<String>(&a.container, None).await?;
-        anyhow::ensure!(stays_up(d, &a.container).await, "la nouvelle version ne démarre pas");
+        anyhow::ensure!(
+            stays_up(d, &a.container).await,
+            "la nouvelle version ne démarre pas"
+        );
         log.step("vérification du panel");
         healthy(d, &a.container).await
     }
@@ -393,21 +620,68 @@ async fn replace(d: &Docker, a: &Args, old: ContainerInspectResponse, log: &Log)
                 println!("  │ {l}");
             }
         }
-        let _ = d.remove_container(&a.container, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
-        let _ = d.rename_container(&backup, RenameContainerOptions { name: a.container.as_str() }).await;
+        let _ = d
+            .remove_container(
+                &a.container,
+                Some(RemoveContainerOptions {
+                    force: true,
+                    ..Default::default()
+                }),
+            )
+            .await;
+        let _ = d
+            .rename_container(
+                &backup,
+                RenameContainerOptions {
+                    name: a.container.as_str(),
+                },
+            )
+            .await;
         let _ = d.start_container::<String>(&a.container, None).await;
         return Err(e);
     }
-    let _ = d.remove_container(&backup, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let _ = d
+        .remove_container(
+            &backup,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
     // The former image, when nothing uses it any more (its tag goes in any case).
-    if let Some(r) = old.config.as_ref().and_then(|c| c.image.clone()).filter(|r| *r != a.image) {
+    if let Some(r) = old
+        .config
+        .as_ref()
+        .and_then(|c| c.image.clone())
+        .filter(|r| *r != a.image)
+    {
         let _ = d.remove_image(&r, None, None).await;
     }
     if let Some(p) = &project {
-        let filters = HashMap::from([("label".to_string(), vec![format!("com.docker.compose.project={p}")])]);
-        for c in d.list_containers(Some(ListContainersOptions { all: true, filters, ..Default::default() })).await.unwrap_or_default() {
+        let filters = HashMap::from([(
+            "label".to_string(),
+            vec![format!("com.docker.compose.project={p}")],
+        )]);
+        for c in d
+            .list_containers(Some(ListContainersOptions {
+                all: true,
+                filters,
+                ..Default::default()
+            }))
+            .await
+            .unwrap_or_default()
+        {
             if let Some(id) = c.id {
-                let _ = d.remove_container(&id, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+                let _ = d
+                    .remove_container(
+                        &id,
+                        Some(RemoveContainerOptions {
+                            force: true,
+                            ..Default::default()
+                        }),
+                    )
+                    .await;
             }
         }
         println!("DevHub tourne maintenant entièrement dans Docker : l'ancien dossier sur le serveur ne sert plus");
@@ -424,7 +698,10 @@ mod tests {
         Args {
             container: "devhub".into(),
             image: "img".into(),
-            set: set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            set: set
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             unset: unset.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -444,15 +721,29 @@ mod tests {
         assert!(env.contains(&"DEVHUB_LISTEN=127.0.0.1:8080".to_string()));
         assert!(env.contains(&"DEVHUB_CADDY=on".to_string()));
         assert!(env.contains(&"DEVHUB_SELF_CONTAINER=devhub".to_string()));
-        assert!(!env.iter().any(|e| e.starts_with("DEVHUB_PORT_RANGE") || e.starts_with("DEVHUB_REPO")));
+        assert!(!env
+            .iter()
+            .any(|e| e.starts_with("DEVHUB_PORT_RANGE") || e.starts_with("DEVHUB_REPO")));
     }
 
     #[test]
     fn new_domain_resets_the_address() {
-        let own = vec![("DEVHUB_DOMAIN".into(), "203.0.113.7".into()), ("DEVHUB_ORIGIN".into(), "https://203.0.113.7".into()), ("DEVHUB_PORT_RANGE".into(), "20000-20099".into())];
-        let env = settings(own, &args(&[("DEVHUB_DOMAIN", "dev.example.com")], &["DEVHUB_PORT_RANGE"]));
+        let own = vec![
+            ("DEVHUB_DOMAIN".into(), "203.0.113.7".into()),
+            ("DEVHUB_ORIGIN".into(), "https://203.0.113.7".into()),
+            ("DEVHUB_PORT_RANGE".into(), "20000-20099".into()),
+        ];
+        let env = settings(
+            own,
+            &args(
+                &[("DEVHUB_DOMAIN", "dev.example.com")],
+                &["DEVHUB_PORT_RANGE"],
+            ),
+        );
         assert!(env.contains(&"DEVHUB_DOMAIN=dev.example.com".to_string()));
-        assert!(!env.iter().any(|e| e.starts_with("DEVHUB_ORIGIN") || e.starts_with("DEVHUB_PORT_RANGE")));
+        assert!(!env
+            .iter()
+            .any(|e| e.starts_with("DEVHUB_ORIGIN") || e.starts_with("DEVHUB_PORT_RANGE")));
     }
 
     const S: fn(u64) -> Duration = Duration::from_secs;
@@ -470,7 +761,9 @@ mod tests {
     fn never_answering_is_unhealthy_after_the_window() {
         let mut h = Health::default();
         assert_eq!(h.record(S(60), Err("refusé".into())), Verdict::Wait);
-        assert!(matches!(h.record(S(90), Err("refusé".into())), Verdict::Unhealthy(m) if m.contains("ne répond pas") && m.contains("refusé")));
+        assert!(
+            matches!(h.record(S(90), Err("refusé".into())), Verdict::Unhealthy(m) if m.contains("ne répond pas") && m.contains("refusé"))
+        );
     }
 
     #[test]
@@ -479,7 +772,9 @@ mod tests {
         assert_eq!(h.record(S(5), Ok(())), Verdict::Wait);
         assert_eq!(h.record(S(8), Err("délai".into())), Verdict::Wait);
         assert_eq!(h.record(S(11), Err("délai".into())), Verdict::Wait);
-        assert!(matches!(h.record(S(14), Err("délai".into())), Verdict::Unhealthy(m) if m.contains("ne répond plus")));
+        assert!(
+            matches!(h.record(S(14), Err("délai".into())), Verdict::Unhealthy(m) if m.contains("ne répond plus"))
+        );
     }
 
     #[test]
@@ -495,16 +790,38 @@ mod tests {
 
     #[test]
     fn health_url_is_where_the_panel_listens() {
-        assert_eq!(health_url("127.0.0.1:8080"), "http://127.0.0.1:8080/_health");
+        assert_eq!(
+            health_url("127.0.0.1:8080"),
+            "http://127.0.0.1:8080/_health"
+        );
         assert_eq!(health_url("0.0.0.0:9000"), "http://127.0.0.1:9000/_health");
         assert_eq!(health_url("[::]:8080"), "http://[::1]:8080/_health");
-        assert_eq!(health_url("localhost:8080"), "http://localhost:8080/_health");
+        assert_eq!(
+            health_url("localhost:8080"),
+            "http://localhost:8080/_health"
+        );
     }
 
     #[test]
     fn arguments() {
-        let a = parse(&["--image".into(), "i:1".into(), "--env".into(), "A=b=c".into(), "--unset".into(), "X".into()]).unwrap();
-        assert_eq!((a.image.as_str(), a.set[0].0.as_str(), a.set[0].1.as_str(), a.unset[0].as_str()), ("i:1", "A", "b=c", "X"));
+        let a = parse(&[
+            "--image".into(),
+            "i:1".into(),
+            "--env".into(),
+            "A=b=c".into(),
+            "--unset".into(),
+            "X".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            (
+                a.image.as_str(),
+                a.set[0].0.as_str(),
+                a.set[0].1.as_str(),
+                a.unset[0].as_str()
+            ),
+            ("i:1", "A", "b=c", "X")
+        );
         assert!(parse(&["--env".into(), "A".into()]).is_err());
     }
 }

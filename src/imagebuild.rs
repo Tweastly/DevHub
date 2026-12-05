@@ -7,7 +7,9 @@
 
 use crate::AppState;
 use anyhow::Context;
-use bollard::container::{Config, CreateContainerOptions, LogsOptions, RemoveContainerOptions, WaitContainerOptions};
+use bollard::container::{
+    Config, CreateContainerOptions, LogsOptions, RemoveContainerOptions, WaitContainerOptions,
+};
 use bollard::models::HostConfig;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -49,8 +51,15 @@ pub fn parse_repo(s: &str) -> Result<(String, Option<String>), String> {
         Some((u, r)) => (u, Some(r.trim()).filter(|r| !r.is_empty())),
         None => (s, None),
     };
-    if !url.starts_with("https://") || url.len() <= "https://".len() || url.chars().any(|c| c.is_whitespace() || c == '\'' || c == '"') {
-        return Err(format!("dépôt Git invalide : « {s} » (une adresse https://…, avec #branche en option)"));
+    if !url.starts_with("https://")
+        || url.len() <= "https://".len()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c == '\'' || c == '"')
+    {
+        return Err(format!(
+            "dépôt Git invalide : « {s} » (une adresse https://…, avec #branche en option)"
+        ));
     }
     if let Some(r) = r {
         valid_ref(r)?;
@@ -59,7 +68,12 @@ pub fn parse_repo(s: &str) -> Result<(String, Option<String>), String> {
 }
 
 fn valid_ref(r: &str) -> Result<(), String> {
-    if r.starts_with('-') || r.contains("..") || !r.chars().all(|c| c.is_ascii_alphanumeric() || "./_-".contains(c)) {
+    if r.starts_with('-')
+        || r.contains("..")
+        || !r
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "./_-".contains(c))
+    {
         return Err(format!("branche invalide : « {r} »"));
     }
     Ok(())
@@ -136,28 +150,70 @@ pub fn step_line(line: &str) -> Option<String> {
 }
 
 /// Builds `spec` into `tag`, reporting progress lines. On failure, the end of the build's output.
-pub async fn run(st: &AppState, project: &str, spec: &BuildSpec, tag: &str, progress: impl Fn(String)) -> anyhow::Result<()> {
+pub async fn run(
+    st: &AppState,
+    project: &str,
+    spec: &BuildSpec,
+    tag: &str,
+    progress: impl Fn(String),
+) -> anyhow::Result<()> {
     let d = &st.docker;
     if d.inspect_image(BUILDER_IMAGE).await.is_err() {
         progress(format!("Téléchargement de {BUILDER_IMAGE}"));
-        crate::docker::pull_with(d, BUILDER_IMAGE, |p| progress(format!("Téléchargement de {BUILDER_IMAGE} · {p}"))).await?;
+        crate::docker::pull_with(d, BUILDER_IMAGE, |p| {
+            progress(format!("Téléchargement de {BUILDER_IMAGE} · {p}"))
+        })
+        .await?;
     }
     // Project names have no dot: this one can't be a project's container.
     let name = format!("{}-build.{project}", crate::docker::prefix());
-    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let _ = d
+        .remove_container(
+            &name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
     let socket = crate::updater::host_socket(st).await;
-    let env: Vec<String> = crate::github::git_auth(&spec.repo).map(|a| format!("DEVHUB_GIT_AUTH={a}")).into_iter().collect();
+    let env: Vec<String> = crate::github::git_auth(&spec.repo)
+        .map(|a| format!("DEVHUB_GIT_AUTH={a}"))
+        .into_iter()
+        .collect();
     let cfg = Config {
         image: Some(BUILDER_IMAGE.to_string()),
         cmd: Some(helper_cmd(spec, tag)),
         env: Some(env),
-        labels: Some(std::collections::HashMap::from([("devhub.role".to_string(), "build".to_string())])),
-        host_config: Some(HostConfig { binds: Some(vec![format!("{socket}:/var/run/docker.sock")]), ..Default::default() }),
+        labels: Some(std::collections::HashMap::from([(
+            "devhub.role".to_string(),
+            "build".to_string(),
+        )])),
+        host_config: Some(HostConfig {
+            binds: Some(vec![format!("{socket}:/var/run/docker.sock")]),
+            ..Default::default()
+        }),
         ..Default::default()
     };
-    d.create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), cfg).await.context("conteneur de construction")?;
+    d.create_container(
+        Some(CreateContainerOptions {
+            name: name.as_str(),
+            platform: None,
+        }),
+        cfg,
+    )
+    .await
+    .context("conteneur de construction")?;
     let res = follow(st, &name, &progress).await;
-    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let _ = d
+        .remove_container(
+            &name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
     res
 }
 
@@ -169,7 +225,10 @@ git ${DEVHUB_GIT_AUTH:+-c "http.extraHeader=$DEVHUB_GIT_AUTH"} clone --quiet -- 
 if [ -n "$2" ]; then chown -R "$2" /workspace; fi"#;
 
 pub fn clone_cmd(url: &str, owner: &str) -> Vec<String> {
-    ["sh", "-c", CLONE_SCRIPT, "devhub-clone", url, owner].iter().map(|s| s.to_string()).collect()
+    ["sh", "-c", CLONE_SCRIPT, "devhub-clone", url, owner]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// Clones `url` into the project's empty /workspace volume, from a short-lived container of
@@ -181,14 +240,40 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
     if d.inspect_image(BUILDER_IMAGE).await.is_err() {
         crate::docker::pull_with(d, BUILDER_IMAGE, |_| {}).await?;
     }
-    let owner = match crate::docker::exec(d, &p.name, "echo \"$(id -u):$(id -g)\"", Some("/"), std::time::Duration::from_secs(10)).await {
+    let owner = match crate::docker::exec(
+        d,
+        &p.name,
+        "echo \"$(id -u):$(id -g)\"",
+        Some("/"),
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    {
         Ok(r) if r.exit_code == 0 => r.output.trim().to_string(),
         _ => String::new(),
     };
-    let owner = if owner.split(':').all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit())) { owner } else { String::new() };
+    let owner = if owner
+        .split(':')
+        .all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
+    {
+        owner
+    } else {
+        String::new()
+    };
     let name = format!("{}-clone.{}", crate::docker::prefix(), p.name);
-    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
-    let env: Vec<String> = crate::github::git_auth(url).map(|a| format!("DEVHUB_GIT_AUTH={a}")).into_iter().collect();
+    let _ = d
+        .remove_container(
+            &name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+    let env: Vec<String> = crate::github::git_auth(url)
+        .map(|a| format!("DEVHUB_GIT_AUTH={a}"))
+        .into_iter()
+        .collect();
     let mount = bollard::models::Mount {
         target: Some("/workspace".into()),
         source: Some(p.main_volume()),
@@ -200,14 +285,39 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
         entrypoint: Some(Vec::new()),
         cmd: Some(clone_cmd(url, &owner)),
         env: Some(env),
-        labels: Some(std::collections::HashMap::from([("devhub.role".to_string(), "clone".to_string())])),
-        host_config: Some(HostConfig { mounts: Some(vec![mount]), ..Default::default() }),
+        labels: Some(std::collections::HashMap::from([(
+            "devhub.role".to_string(),
+            "clone".to_string(),
+        )])),
+        host_config: Some(HostConfig {
+            mounts: Some(vec![mount]),
+            ..Default::default()
+        }),
         ..Default::default()
     };
-    d.create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), cfg).await.context("conteneur de clonage")?;
+    d.create_container(
+        Some(CreateContainerOptions {
+            name: name.as_str(),
+            platform: None,
+        }),
+        cfg,
+    )
+    .await
+    .context("conteneur de clonage")?;
     let res = async {
         d.start_container::<String>(&name, None).await?;
-        let code = match tokio::time::timeout(std::time::Duration::from_secs(600), d.wait_container(&name, Some(WaitContainerOptions { condition: "not-running" })).next()).await {
+        let code = match tokio::time::timeout(
+            std::time::Duration::from_secs(600),
+            d.wait_container(
+                &name,
+                Some(WaitContainerOptions {
+                    condition: "not-running",
+                }),
+            )
+            .next(),
+        )
+        .await
+        {
             Ok(Some(Ok(r))) => r.status_code,
             Ok(Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. }))) => code,
             Ok(Some(Err(e))) => return Err(e.into()),
@@ -216,7 +326,15 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
         };
         if code != 0 {
             let mut out = String::new();
-            let mut logs = d.logs::<String>(&name, Some(LogsOptions { stdout: true, stderr: true, tail: "15".into(), ..Default::default() }));
+            let mut logs = d.logs::<String>(
+                &name,
+                Some(LogsOptions {
+                    stdout: true,
+                    stderr: true,
+                    tail: "15".into(),
+                    ..Default::default()
+                }),
+            );
             while let Some(Ok(chunk)) = logs.next().await {
                 out.push_str(&chunk.to_string());
             }
@@ -225,7 +343,15 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
         Ok(())
     }
     .await;
-    let _ = d.remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    let _ = d
+        .remove_container(
+            &name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
     res
 }
 
@@ -234,9 +360,19 @@ async fn follow(st: &AppState, name: &str, progress: &impl Fn(String)) -> anyhow
     d.start_container::<String>(name, None).await?;
     progress("Construction de l'image".into());
     let mut tail: std::collections::VecDeque<String> = Default::default();
-    let mut logs = d.logs::<String>(name, Some(LogsOptions { follow: true, stdout: true, stderr: true, ..Default::default() }));
+    let mut logs = d.logs::<String>(
+        name,
+        Some(LogsOptions {
+            follow: true,
+            stdout: true,
+            stderr: true,
+            ..Default::default()
+        }),
+    );
     // A build that prints nothing for 30 minutes is stuck.
-    while let Ok(Some(chunk)) = tokio::time::timeout(std::time::Duration::from_secs(1800), logs.next()).await {
+    while let Ok(Some(chunk)) =
+        tokio::time::timeout(std::time::Duration::from_secs(1800), logs.next()).await
+    {
         let Ok(chunk) = chunk else { break };
         for line in chunk.to_string().lines() {
             if let Some(l) = step_line(line) {
@@ -248,14 +384,27 @@ async fn follow(st: &AppState, name: &str, progress: &impl Fn(String)) -> anyhow
             tail.push_back(line.to_string());
         }
     }
-    let code = match d.wait_container(name, Some(WaitContainerOptions { condition: "not-running" })).next().await {
+    let code = match d
+        .wait_container(
+            name,
+            Some(WaitContainerOptions {
+                condition: "not-running",
+            }),
+        )
+        .next()
+        .await
+    {
         Some(Ok(r)) => r.status_code,
         // bollard reports a non-zero exit as an error carrying the code.
         Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
         Some(Err(e)) => return Err(e.into()),
         None => -1,
     };
-    anyhow::ensure!(code == 0, "construction de l'image impossible :\n{}", tail.into_iter().collect::<Vec<_>>().join("\n"));
+    anyhow::ensure!(
+        code == 0,
+        "construction de l'image impossible :\n{}",
+        tail.into_iter().collect::<Vec<_>>().join("\n")
+    );
     Ok(())
 }
 
@@ -265,8 +414,17 @@ mod tests {
 
     #[test]
     fn repositories_and_branches() {
-        assert_eq!(parse_repo(" https://github.com/example/app ").unwrap(), ("https://github.com/example/app".into(), None));
-        assert_eq!(parse_repo("https://github.com/example/app.git#dev").unwrap(), ("https://github.com/example/app.git".into(), Some("dev".into())));
+        assert_eq!(
+            parse_repo(" https://github.com/example/app ").unwrap(),
+            ("https://github.com/example/app".into(), None)
+        );
+        assert_eq!(
+            parse_repo("https://github.com/example/app.git#dev").unwrap(),
+            (
+                "https://github.com/example/app.git".into(),
+                Some("dev".into())
+            )
+        );
         assert!(parse_repo("git@github.com:example/app.git").is_err());
         assert!(parse_repo("https://").is_err());
         assert!(parse_repo("https://github.com/example/app#--upload-pack=x").is_err());
@@ -295,26 +453,54 @@ mod tests {
         let cmd = helper_cmd(&spec, &tag("shop-api"));
         assert_eq!(&cmd[..2], ["sh", "-c"]);
         assert!(!cmd[2].contains("example.com") && !cmd[2].contains("rm -rf"));
-        assert_eq!(&cmd[4..10], ["https://example.com/a.git", "main", "api", "Dockerfile.prod", "devhub-build/shop-api:latest", ""]);
+        assert_eq!(
+            &cmd[4..10],
+            [
+                "https://example.com/a.git",
+                "main",
+                "api",
+                "Dockerfile.prod",
+                "devhub-build/shop-api:latest",
+                ""
+            ]
+        );
         assert_eq!(&cmd[10..], ["--build-arg", "NODE_ENV=production; rm -rf /"]);
-        assert_eq!(crate::web::images::reference(&tag("shop-api")).unwrap(), "devhub-build/shop-api:latest");
+        assert_eq!(
+            crate::web::images::reference(&tag("shop-api")).unwrap(),
+            "devhub-build/shop-api:latest"
+        );
     }
 
     #[test]
     fn the_clone_takes_the_address_as_an_argument() {
         let cmd = clone_cmd("--upload-pack=touch /tmp/x", "1000:1000");
         assert_eq!(&cmd[..2], ["sh", "-c"]);
-        assert!(cmd[2].contains("clone --quiet -- \"$1\" /workspace") && !cmd[2].contains("upload-pack"));
-        assert_eq!(&cmd[3..], ["devhub-clone", "--upload-pack=touch /tmp/x", "1000:1000"]);
+        assert!(
+            cmd[2].contains("clone --quiet -- \"$1\" /workspace")
+                && !cmd[2].contains("upload-pack")
+        );
+        assert_eq!(
+            &cmd[3..],
+            ["devhub-clone", "--upload-pack=touch /tmp/x", "1000:1000"]
+        );
     }
 
     #[test]
     fn progress_lines() {
-        assert_eq!(step_line("#7 [3/5] RUN npm ci").as_deref(), Some("[3/5] RUN npm ci"));
-        assert_eq!(step_line("#7 12.30 added 120 packages").as_deref(), Some("added 120 packages"));
+        assert_eq!(
+            step_line("#7 [3/5] RUN npm ci").as_deref(),
+            Some("[3/5] RUN npm ci")
+        );
+        assert_eq!(
+            step_line("#7 12.30 added 120 packages").as_deref(),
+            Some("added 120 packages")
+        );
         assert_eq!(step_line("#7 DONE 3.1s"), None);
         assert_eq!(step_line("#5 CACHED"), None);
         assert_eq!(step_line("   "), None);
-        assert_eq!(step_line("Clonage de https://example.com/a.git").as_deref(), Some("Clonage de https://example.com/a.git"));
+        assert_eq!(
+            step_line("Clonage de https://example.com/a.git").as_deref(),
+            Some("Clonage de https://example.com/a.git")
+        );
     }
 }

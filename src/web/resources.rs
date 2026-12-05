@@ -10,7 +10,11 @@ use axum::Form;
 /// Below this, DevHub (web UI, proxy, terminals, collector) risks being killed.
 pub(crate) const DEVHUB_MIN_MB: i64 = 256;
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let h = &ctx.host;
     let (dh_mb, dh_cpus) = st.devhub_limits();
@@ -19,13 +23,28 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     let def_cpu = ctx.default_cpus();
     let env_mb = st.cfg.memory_bytes / 1_048_576;
     let env_cpu = st.cfg.nano_cpus as f64 / 1e9;
-    let on_default = ctx.projects.iter().filter(|p| p.memory_mb.is_none() || p.cpus.is_none()).count();
-    let proj_mb: i64 = ctx.projects.iter().map(|p| p.memory_mb.unwrap_or(def_mb)).sum();
+    let on_default = ctx
+        .projects
+        .iter()
+        .filter(|p| p.memory_mb.is_none() || p.cpus.is_none())
+        .count();
+    let proj_mb: i64 = ctx
+        .projects
+        .iter()
+        .map(|p| p.memory_mb.unwrap_or(def_mb))
+        .sum();
     let proj_cpu: f64 = ctx.projects.iter().map(|p| p.cpus.unwrap_or(def_cpu)).sum();
     let dh_reserved = dh_mb.unwrap_or(0);
     let over = h.mem_total_mb > 0 && proj_mb + dh_reserved > h.mem_total_mb;
     // + 0.0: the sum of no projects is -0.0, shown "-0".
-    let cores = |c: f64| { let c = c + 0.0; if c.fract() == 0.0 { format!("{c:.0}") } else { format!("{c:.1}") } };
+    let cores = |c: f64| {
+        let c = c + 0.0;
+        if c.fract() == 0.0 {
+            format!("{c:.0}")
+        } else {
+            format!("{c:.1}")
+        }
+    };
 
     let body = html! {
         div.page-head { div { h1 { "Ressources" } p.lead { "Ce que DevHub et tes projets ont le droit d'utiliser sur " (ctx.host_name()) ". Tout s'applique à chaud, sans redémarrage." } } }
@@ -98,10 +117,28 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
-    Ok(render(&ctx, Shell { title: "Ressources", nav: Nav::Resources, crumbs: vec![("DevHub".into(), Some("/".into())), ("Paramètres".into(), None), ("Ressources".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Ressources",
+            nav: Nav::Resources,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Paramètres".into(), None),
+                ("Ressources".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
-pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<String>, Form(f): Form<HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn save(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(which): Path<String>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
     let back = format!("/resources#{which}");
     let res = match which.as_str() {
@@ -111,7 +148,12 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
     };
     Ok(Redirect::to(&match res {
         Ok(detail) => {
-            db::audit(&st.db.lock().unwrap(), &who.actor(), "devhub.resources", &detail);
+            db::audit(
+                &st.db.lock().unwrap(),
+                &who.actor(),
+                "devhub.resources",
+                &detail,
+            );
             crate::with_param(&back, "ok", "Ressources appliquées.")
         }
         Err(e) => crate::with_param(&back, "err", &e),
@@ -123,7 +165,11 @@ fn field(f: &HashMap<String, String>, k: &str) -> String {
 }
 
 /// Checks the values against the server; `min_mb` depends on what is limited.
-async fn read(st: &AppState, f: &HashMap<String, String>, min_mb: i64) -> Result<(Option<i64>, Option<f64>), String> {
+async fn read(
+    st: &AppState,
+    f: &HashMap<String, String>,
+    min_mb: i64,
+) -> Result<(Option<i64>, Option<f64>), String> {
     let mem: Option<i64> = crate::opt_num(&field(f, "memory_mb"))?;
     let cpus: Option<f64> = crate::opt_num(&field(f, "cpus"))?;
     let (ncpu, mem_total) = docker::host_resources(&st.docker).await;
@@ -148,35 +194,67 @@ fn show<T: ToString>(v: Option<T>, none: &str) -> String {
     v.map(|x| x.to_string()).unwrap_or_else(|| none.into())
 }
 
-pub(crate) async fn save_devhub(st: &AppState, f: &HashMap<String, String>) -> Result<String, String> {
-    let me = st.cfg.self_container.clone().ok_or("DevHub ne tourne pas dans Docker")?;
+pub(crate) async fn save_devhub(
+    st: &AppState,
+    f: &HashMap<String, String>,
+) -> Result<String, String> {
+    let me = st
+        .cfg
+        .self_container
+        .clone()
+        .ok_or("DevHub ne tourne pas dans Docker")?;
     let (mem, cpus) = read(st, f, DEVHUB_MIN_MB).await?;
     if let Some(m) = mem {
-        let used = st.stats.lock().unwrap().get(SELF_STATS).map(|s| mb(s.mem_used) as i64).unwrap_or(0);
+        let used = st
+            .stats
+            .lock()
+            .unwrap()
+            .get(SELF_STATS)
+            .map(|s| mb(s.mem_used) as i64)
+            .unwrap_or(0);
         if m < used + 64 {
-            return Err(format!("DevHub utilise déjà {used} Mo : choisis au moins {} Mo.", used + 64));
+            return Err(format!(
+                "DevHub utilise déjà {used} Mo : choisis au moins {} Mo.",
+                used + 64
+            ));
         }
     }
-    docker::limit_container(&st.docker, &me, mem, cpus).await.map_err(|e| format!("Docker refuse ces limites : {e:#}"))?;
+    docker::limit_container(&st.docker, &me, mem, cpus)
+        .await
+        .map_err(|e| format!("Docker refuse ces limites : {e:#}"))?;
     store(st, DEVHUB_MB, mem.map(|m| m.to_string()))?;
     store(st, DEVHUB_CPUS, cpus.map(|c| c.to_string()))?;
-    Ok(format!("DevHub : RAM {}, CPU {}", show(mem.map(|m| format!("{m} Mo")), "sans limite"), show(cpus, "sans limite")))
+    Ok(format!(
+        "DevHub : RAM {}, CPU {}",
+        show(mem.map(|m| format!("{m} Mo")), "sans limite"),
+        show(cpus, "sans limite")
+    ))
 }
 
 /// New defaults, applied right away to the running projects that use them.
-pub(crate) async fn save_defaults(st: &AppState, f: &HashMap<String, String>) -> Result<String, String> {
+pub(crate) async fn save_defaults(
+    st: &AppState,
+    f: &HashMap<String, String>,
+) -> Result<String, String> {
     let (mem, cpus) = read(st, f, 64).await?;
     store(st, DEFAULT_MB, mem.map(|m| m.to_string()))?;
     store(st, DEFAULT_CPUS, cpus.map(|c| c.to_string()))?;
     let projects = db::list_projects(&st.db.lock().unwrap()).map_err(|e| e.to_string())?;
     let lim = st.limits();
     let mut refused = Vec::new();
-    for p in projects.iter().filter(|p| p.memory_mb.is_none() || p.cpus.is_none()) {
+    for p in projects
+        .iter()
+        .filter(|p| p.memory_mb.is_none() || p.cpus.is_none())
+    {
         if docker::update_limits(&st.docker, p, &lim).await.is_err() {
             refused.push(p.name.clone());
         }
     }
-    let detail = format!("défaut des projets : RAM {} Mo, CPU {}", st.default_mb(), st.default_cpus());
+    let detail = format!(
+        "défaut des projets : RAM {} Mo, CPU {}",
+        st.default_mb(),
+        st.default_cpus()
+    );
     if !refused.is_empty() {
         return Err(format!(
             "Défaut enregistré, mais Docker refuse la nouvelle limite pour {} (RAM déjà utilisée plus haute ?). Arrête-les ou choisis plus haut.",

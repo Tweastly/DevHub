@@ -28,13 +28,25 @@ pub async fn ws(
     if headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) != Some(st.cfg.origin.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if db::get_project(&st.db.lock().unwrap(), &name).ok().flatten().is_none() {
+    if db::get_project(&st.db.lock().unwrap(), &name)
+        .ok()
+        .flatten()
+        .is_none()
+    {
         return StatusCode::NOT_FOUND.into_response();
     }
     db::audit(&st.db.lock().unwrap(), &who.actor(), "terminal.open", &name);
     let en = crate::i18n::wants_en(&headers);
     upgrade.on_upgrade(move |socket| async move {
-        if let Err(e) = session(st, docker::container_name(&name), Some("/workspace"), en, socket).await {
+        if let Err(e) = session(
+            st,
+            docker::container_name(&name),
+            Some("/workspace"),
+            en,
+            socket,
+        )
+        .await
+        {
             tracing::warn!("terminal: {e:#}");
         }
     })
@@ -49,7 +61,9 @@ pub async fn ws_container(
     Path(name): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let Some(who) = auth::current_profile(&st, &jar) else { return StatusCode::FORBIDDEN.into_response() };
+    let Some(who) = auth::current_profile(&st, &jar) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
     let project = db::followed_in(&st.db.lock().unwrap(), &name);
     if !crate::followed::allowed(&who, project.as_deref(), auth::Need::Shell) {
         return StatusCode::FORBIDDEN.into_response();
@@ -57,11 +71,23 @@ pub async fn ws_container(
     if headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) != Some(st.cfg.origin.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
-    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name).await.filter(|o| o.controllable()) else {
+    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name)
+        .await
+        .filter(|o| o.controllable())
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    db::audit(&st.db.lock().unwrap(), &who.actor(), "terminal.open", &o.name);
+    db::audit(
+        &st.db.lock().unwrap(),
+        &who.actor(),
+        "terminal.open",
+        &o.name,
+    );
     let en = crate::i18n::wants_en(&headers);
     upgrade.on_upgrade(move |socket| async move {
         if let Err(e) = session(st, o.id, None, en, socket).await {
@@ -86,11 +112,19 @@ pub fn no_shell_text(en: bool) -> &'static str {
 }
 
 /// `container`: its name or id; `workdir`: None = its own.
-async fn session(st: AppState, container: String, workdir: Option<&str>, en: bool, mut socket: WebSocket) -> anyhow::Result<()> {
+async fn session(
+    st: AppState,
+    container: String,
+    workdir: Option<&str>,
+    en: bool,
+    mut socket: WebSocket,
+) -> anyhow::Result<()> {
     let d = &st.docker;
     let Some(shell) = docker::shell_of(d, &container).await? else {
         let msg = format!("\x1b[33m{}\x1b[0m\r\n", no_shell_text(en));
-        socket.send(Message::Binary(msg.into_bytes().into())).await?;
+        socket
+            .send(Message::Binary(msg.into_bytes().into()))
+            .await?;
         let _ = socket.send(Message::Close(None)).await;
         return Ok(());
     };
@@ -109,8 +143,18 @@ async fn session(st: AppState, container: String, workdir: Option<&str>, en: boo
             },
         )
         .await?;
-    let StartExecResults::Attached { mut output, mut input } = d
-        .start_exec(&exec.id, Some(StartExecOptions { detach: false, tty: true, output_capacity: None }))
+    let StartExecResults::Attached {
+        mut output,
+        mut input,
+    } = d
+        .start_exec(
+            &exec.id,
+            Some(StartExecOptions {
+                detach: false,
+                tty: true,
+                output_capacity: None,
+            }),
+        )
         .await?
     else {
         anyhow::bail!("exec detached");

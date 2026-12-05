@@ -16,9 +16,18 @@ use axum::Form;
 /// State of another container (as listed just now) with its CPU and RAM from the
 /// collector's cache, while it runs.
 pub fn status(ctx: &Ctx, o: &Other) -> Status {
-    let mut s = if o.state == "running" { ctx.stats.get(&docker::other_key(&o.name)).cloned().unwrap_or_default() } else { Status::default() };
+    let mut s = if o.state == "running" {
+        ctx.stats
+            .get(&docker::other_key(&o.name))
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Status::default()
+    };
     s.state = o.state.clone();
-    if s.mem_limit == 0 || (ctx.host.mem_total_mb > 0 && s.mem_limit / 1_048_576 > ctx.host.mem_total_mb as u64) {
+    if s.mem_limit == 0
+        || (ctx.host.mem_total_mb > 0 && s.mem_limit / 1_048_576 > ctx.host.mem_total_mb as u64)
+    {
         s.mem_limit = ctx.host.mem_total_mb.max(0) as u64 * 1_048_576;
     }
     s
@@ -32,10 +41,21 @@ pub async fn list(ctx: &Ctx) -> Vec<(Other, Detail)> {
         return Vec::new();
     }
     let d = &ctx.st.docker;
-    let names: Vec<String> = db::list_projects(&ctx.st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
+    let names: Vec<String> = db::list_projects(&ctx.st.db.lock().unwrap())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
     let mut others = docker::others(d, &names, ctx.st.cfg.self_container.as_deref()).await;
-    others.retain(|o| ctx.profile.admin || followed.iter().any(|(c, p)| *c == o.name && ctx.profile.sees(p)));
-    let details = futures_util::future::join_all(others.iter().map(|o| docker::container_detail(d, &o.id))).await;
+    others.retain(|o| {
+        ctx.profile.admin
+            || followed
+                .iter()
+                .any(|(c, p)| *c == o.name && ctx.profile.sees(p))
+    });
+    let details =
+        futures_util::future::join_all(others.iter().map(|o| docker::container_detail(d, &o.id)))
+            .await;
     others.into_iter().zip(details).collect()
 }
 
@@ -45,7 +65,10 @@ pub const HIDE_ALL: &str = "hide_others";
 /// What the projects list hides: (all of them, those hidden one by one).
 pub fn hidden(st: &AppState) -> (bool, std::collections::HashSet<String>) {
     let c = st.db.lock().unwrap();
-    (db::setting(&c, HIDE_ALL).is_some(), db::hidden_containers(&c))
+    (
+        db::setting(&c, HIDE_ALL).is_some(),
+        db::hidden_containers(&c),
+    )
 }
 
 /// Shown only under « Hors DevHub » when it is hidden from the list.
@@ -85,7 +108,11 @@ fn may(ctx: &Ctx, o: &Other, need: Need) -> bool {
 
 /// The page of a project: of several containers, or of one.
 fn project_url(st: &AppState, p: &str) -> String {
-    if db::get_stack(&st.db.lock().unwrap(), p).is_some() { format!("/stacks/{p}") } else { format!("/projects/{p}") }
+    if db::get_stack(&st.db.lock().unwrap(), p).is_some() {
+        format!("/stacks/{p}")
+    } else {
+        format!("/projects/{p}")
+    }
 }
 
 fn followed_chip(ctx: &Ctx, o: &Other) -> Markup {
@@ -120,8 +147,16 @@ fn avatar(o: &Other) -> Markup {
 }
 
 fn port_text(p: &(u16, u16, String)) -> String {
-    let proto = if p.2 == "tcp" { String::new() } else { format!("/{}", p.2) };
-    if p.0 == p.1 { format!(":{}{proto}", p.0) } else { format!(":{}→{}{proto}", p.0, p.1) }
+    let proto = if p.2 == "tcp" {
+        String::new()
+    } else {
+        format!("/{}", p.2)
+    };
+    if p.0 == p.1 {
+        format!(":{}{proto}", p.0)
+    } else {
+        format!(":{}→{}{proto}", p.0, p.1)
+    }
 }
 
 fn page_url(o: &Other) -> String {
@@ -252,7 +287,9 @@ fn project_options(targets: &[(String, bool)], selected: Option<&str>) -> Markup
 /// What a value of a variable shows: secrets hidden.
 fn env_line(k: &str) -> Markup {
     let k_up = k.to_ascii_uppercase();
-    let secret = ["SECRET", "KEY", "TOKEN", "PASSWORD", "PASS", "PRIVATE"].iter().any(|w| k_up.contains(w));
+    let secret = ["SECRET", "KEY", "TOKEN", "PASSWORD", "PASS", "PRIVATE"]
+        .iter()
+        .any(|w| k_up.contains(w));
     html! { code { (k) } @if secret { " " span.dim { "(masquée)" } } }
 }
 
@@ -287,9 +324,18 @@ fn plan_recap(ctx: &Ctx, plan: &takeover::Plan) -> Markup {
     }
 }
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
-    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
+    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
     if let Some(p) = names.iter().find(|p| docker::container_name(p) == name) {
         if ctx.profile.sees(p) {
             return Err(Redirect::to(&format!("/projects/{p}")).into_response());
@@ -299,7 +345,8 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
     if !followed::allowed(&ctx.profile, followed_project.as_deref(), Need::See) {
         return Err(Oops::page().in_app(&ctx));
     }
-    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name).await else {
+    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name).await
+    else {
         return Err(Oops::page().in_app(&ctx));
     };
     let info = st.docker.inspect_container(&o.id, None).await.ok();
@@ -308,32 +355,72 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
     let running = s.state == "running";
     let key = docker::other_key(&o.name);
     let logs = docker::container_logs(&st.docker, &o.id, 400).await;
-    let cfg = info.as_ref().and_then(|i| i.config.clone()).unwrap_or_default();
+    let cfg = info
+        .as_ref()
+        .and_then(|i| i.config.clone())
+        .unwrap_or_default();
     let labels = cfg.labels.clone().unwrap_or_default();
-    let mounts = info.as_ref().and_then(|i| i.mounts.clone()).unwrap_or_default();
-    let networks: Vec<String> = info.as_ref().and_then(|i| i.network_settings.as_ref()).and_then(|n| n.networks.as_ref()).map(|n| n.keys().cloned().collect()).unwrap_or_default();
-    let hc = info.as_ref().and_then(|i| i.host_config.clone()).unwrap_or_default();
+    let mounts = info
+        .as_ref()
+        .and_then(|i| i.mounts.clone())
+        .unwrap_or_default();
+    let networks: Vec<String> = info
+        .as_ref()
+        .and_then(|i| i.network_settings.as_ref())
+        .and_then(|n| n.networks.as_ref())
+        .map(|n| n.keys().cloned().collect())
+        .unwrap_or_default();
+    let hc = info
+        .as_ref()
+        .and_then(|i| i.host_config.clone())
+        .unwrap_or_default();
     let network_mode = hc.network_mode.clone().unwrap_or_default();
-    let restart = hc.restart_policy.as_ref().and_then(|r| r.name).map(|n| n.to_string()).unwrap_or_default();
+    let restart = hc
+        .restart_policy
+        .as_ref()
+        .and_then(|r| r.name)
+        .map(|n| n.to_string())
+        .unwrap_or_default();
     let cmd = cfg.cmd.clone().unwrap_or_default().join(" ");
-    let created = info.as_ref().and_then(|i| i.created.as_deref()).and_then(crate::timefmt::parse_rfc3339);
+    let created = info
+        .as_ref()
+        .and_then(|i| i.created.as_deref())
+        .and_then(crate::timefmt::parse_rfc3339);
     let here = page_url(&o);
     let manage = o.controllable() && may(&ctx, &o, Need::Manage);
     let shell = o.controllable() && running && may(&ctx, &o, Need::Shell);
     let no_shell = shell && matches!(docker::shell_of(&st.docker, &o.id).await, Ok(None));
     // Its limits now: none set = the whole server.
-    let mem_limit = hc.memory.filter(|m| *m > 0).map(|m| m / 1_048_576).filter(|m| ctx.host.mem_total_mb <= 0 || *m < ctx.host.mem_total_mb);
-    let cpu_limit = hc.nano_cpus.filter(|c| *c > 0).map(|c| c as f64 / 1e9).filter(|c| *c < ctx.host.ncpu.max(1) as f64);
+    let mem_limit = hc
+        .memory
+        .filter(|m| *m > 0)
+        .map(|m| m / 1_048_576)
+        .filter(|m| ctx.host.mem_total_mb <= 0 || *m < ctx.host.mem_total_mb);
+    let cpu_limit = hc
+        .nano_cpus
+        .filter(|c| *c > 0)
+        .map(|c| c as f64 / 1e9)
+        .filter(|c| *c < ctx.host.ncpu.max(1) as f64);
     // « Rattacher » (administrators): where it could go, and what « Reprendre » would make of it.
     let attach = ctx.profile.admin && o.attachable();
-    let targets = if attach { followed::targets(&st) } else { Vec::new() };
-    let stacks: Vec<&String> = targets.iter().filter(|(_, several)| *several).map(|(n, _)| n).collect();
+    let targets = if attach {
+        followed::targets(&st)
+    } else {
+        Vec::new()
+    };
+    let stacks: Vec<&String> = targets
+        .iter()
+        .filter(|(_, several)| *several)
+        .map(|(n, _)| n)
+        .collect();
     let mut plans: Vec<(Other, takeover::Plan)> = Vec::new();
     if attach {
         let mut pile: Vec<Other> = vec![o.clone()];
         if let OtherKind::Compose(p) = &o.kind {
             let all = docker::others(&st.docker, &names, st.cfg.self_container.as_deref()).await;
-            pile.extend(all.into_iter().filter(|x| x.name != o.name && x.attachable() && x.kind == OtherKind::Compose(p.clone())));
+            pile.extend(all.into_iter().filter(|x| {
+                x.name != o.name && x.attachable() && x.kind == OtherKind::Compose(p.clone())
+            }));
         }
         for x in pile {
             if let Ok(seen) = takeover::seen(&st, &x).await {
@@ -471,21 +558,43 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
             script { (PreEscaped(super::project::TERMINAL_JS.replace("/projects/__NAME__/", &format!("/containers/{}/", js_safe(&o.name))))) }
         }
     };
-    let mut crumbs = vec![("DevHub".into(), Some("/".into())), ("Projets".into(), Some("/projects".into()))];
+    let mut crumbs = vec![
+        ("DevHub".into(), Some("/".into())),
+        ("Projets".into(), Some("/projects".into())),
+    ];
     if let Some(p) = &followed_project {
         crumbs.push((p.clone(), Some(project_url(&st, p))));
     }
     crumbs.push((o.name.clone(), None));
-    Ok(render(&ctx, Shell { title: &o.name, nav: Nav::Projects, crumbs, actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: &o.name,
+            nav: Nav::Projects,
+            crumbs,
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// A container name as it may go in a script: Docker's own characters only.
 fn js_safe(name: &str) -> String {
-    name.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c)).collect()
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c))
+        .collect()
 }
 
 /// « Rattacher à un projet »: follow it as it is, or have DevHub make it again.
-fn attach_card(ctx: &Ctx, o: &Other, followed_project: Option<&str>, targets: &[(String, bool)], stacks: &[&String], plans: &[(Other, takeover::Plan)], pile_name: &str) -> Markup {
+fn attach_card(
+    ctx: &Ctx,
+    o: &Other,
+    followed_project: Option<&str>,
+    targets: &[(String, bool)],
+    stacks: &[&String],
+    plans: &[(Other, takeover::Plan)],
+    pile_name: &str,
+) -> Markup {
     let here = page_url(o);
     let own = plans.iter().find(|(x, _)| x.name == o.name).map(|(_, p)| p);
     let pile = plans.len() > 1;
@@ -493,7 +602,8 @@ fn attach_card(ctx: &Ctx, o: &Other, followed_project: Option<&str>, targets: &[
         OtherKind::Compose(p) => Some(p.as_str()),
         _ => None,
     };
-    let with_ports: Vec<&(Other, takeover::Plan)> = plans.iter().filter(|(_, p)| !p.ports.is_empty()).collect();
+    let with_ports: Vec<&(Other, takeover::Plan)> =
+        plans.iter().filter(|(_, p)| !p.ports.is_empty()).collect();
     html! {
         div.grid2.attach style="margin-bottom:24px;align-items:start" {
             section.card.takeover {
@@ -638,8 +748,15 @@ fn back_to(f: &HashMap<String, String>, default: String) -> String {
 }
 
 /// Start, stop, restart, limits (« manage »), and joining a project (administrators).
-pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, action)): Path<(String, String)>, Form(f): Form<HashMap<String, String>>) -> Response {
-    let Some(who) = crate::auth::current_profile(&st, &jar) else { return Redirect::to("/login").into_response() };
+pub async fn action(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path((name, action)): Path<(String, String)>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Response {
+    let Some(who) = crate::auth::current_profile(&st, &jar) else {
+        return Redirect::to("/login").into_response();
+    };
     let followed_project = db::followed_in(&st.db.lock().unwrap(), &name);
     let need = match action.as_str() {
         "start" | "stop" | "restart" | "limits" => Need::Manage,
@@ -650,40 +767,82 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
         return StatusCode::FORBIDDEN.into_response();
     }
     let back = back_to(&f, format!("/containers/{name}"));
-    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
-    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name).await else {
-        return Redirect::to(&crate::with_param(&back, "err", &format!("conteneur introuvable : {name}"))).into_response();
+    let names: Vec<String> = db::list_projects(&st.db.lock().unwrap())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    let Some(o) = docker::other(&st.docker, &names, st.cfg.self_container.as_deref(), &name).await
+    else {
+        return Redirect::to(&crate::with_param(
+            &back,
+            "err",
+            &format!("conteneur introuvable : {name}"),
+        ))
+        .into_response();
     };
     if !o.controllable() {
-        return Redirect::to(&crate::with_param(&back, "err", "ce conteneur est celui de DevHub : il ne se pilote pas d'ici")).into_response();
+        return Redirect::to(&crate::with_param(
+            &back,
+            "err",
+            "ce conteneur est celui de DevHub : il ne se pilote pas d'ici",
+        ))
+        .into_response();
     }
     let d = &st.docker;
     let actor = who.actor();
     let res: Result<Option<String>, String> = match action.as_str() {
-        "start" => d.start_container::<String>(&o.id, None).await.map(|_| None).map_err(|e| e.to_string()),
-        "stop" => d.stop_container(&o.id, None).await.map(|_| None).map_err(|e| e.to_string()),
-        "restart" => d.restart_container(&o.id, None).await.map(|_| None).map_err(|e| e.to_string()),
+        "start" => d
+            .start_container::<String>(&o.id, None)
+            .await
+            .map(|_| None)
+            .map_err(|e| e.to_string()),
+        "stop" => d
+            .stop_container(&o.id, None)
+            .await
+            .map(|_| None)
+            .map_err(|e| e.to_string()),
+        "restart" => d
+            .restart_container(&o.id, None)
+            .await
+            .map(|_| None)
+            .map_err(|e| e.to_string()),
         "limits" => set_limits(&st, &o, &f).await.map(Some),
         "unfollow" => {
             followed::unfollow(&st, &o, &actor).await;
-            Ok(Some(format!("{} n'est plus suivi : il redevient un conteneur hors DevHub.", o.name)))
+            Ok(Some(format!(
+                "{} n'est plus suivi : il redevient un conteneur hors DevHub.",
+                o.name
+            )))
         }
         "attach" if f.get("mode").map(String::as_str) == Some("take") => {
             return match take(&st, &o, &f, &actor).await {
-                Ok((url, msg)) => Redirect::to(&crate::with_param(&url, "ok", &msg)).into_response(),
+                Ok((url, msg)) => {
+                    Redirect::to(&crate::with_param(&url, "ok", &msg)).into_response()
+                }
                 Err(e) => Redirect::to(&crate::with_param(&back, "err", &e)).into_response(),
             };
         }
         "attach" => {
-            let p = f.get("project").map(|s| s.trim().to_string()).unwrap_or_default();
-            followed::follow(&st, &o, &p, &actor).await.map(|_| Some(format!("{} est suivi dans le projet {p}.", o.name)))
+            let p = f
+                .get("project")
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            followed::follow(&st, &o, &p, &actor)
+                .await
+                .map(|_| Some(format!("{} est suivi dans le projet {p}.", o.name)))
         }
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     match res {
         Ok(msg) => {
             if matches!(action.as_str(), "start" | "stop" | "restart") {
-                db::audit(&st.db.lock().unwrap(), &actor, &format!("container.{action}"), &o.name);
+                db::audit(
+                    &st.db.lock().unwrap(),
+                    &actor,
+                    &format!("container.{action}"),
+                    &o.name,
+                );
             }
             match msg {
                 Some(m) => Redirect::to(&crate::with_param(&back, "ok", &m)).into_response(),
@@ -695,8 +854,18 @@ pub async fn action(State(st): State<AppState>, jar: CookieJar, Path((name, acti
 }
 
 /// New CPU and RAM limits, live (`docker update`). Empty = the whole server.
-async fn set_limits(st: &AppState, o: &Other, f: &HashMap<String, String>) -> Result<String, String> {
-    let field = |k: &str| f.get(k).map(String::as_str).unwrap_or("").trim().replace(',', ".");
+async fn set_limits(
+    st: &AppState,
+    o: &Other,
+    f: &HashMap<String, String>,
+) -> Result<String, String> {
+    let field = |k: &str| {
+        f.get(k)
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim()
+            .replace(',', ".")
+    };
     let mem: Option<i64> = crate::opt_num(&field("memory_mb"))?;
     let cpus: Option<f64> = crate::opt_num(&field("cpus"))?;
     let (ncpu, total_mb) = docker::host_resources(&st.docker).await;
@@ -710,32 +879,64 @@ async fn set_limits(st: &AppState, o: &Other, f: &HashMap<String, String>) -> Re
             return Err(format!("CPU : entre 0,01 et {ncpu} vCPU"));
         }
     }
-    docker::limit_container(&st.docker, &o.id, mem, cpus).await.map_err(|e| format!("{e:#}"))?;
+    docker::limit_container(&st.docker, &o.id, mem, cpus)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
     let shown = |v: Option<String>| v.unwrap_or_else(|| "aucune".into());
-    db::audit(&st.db.lock().unwrap(), "system", "container.limits", &format!("{} : {} Mo, {} vCPU", o.name, shown(mem.map(|m| m.to_string())), shown(cpus.map(|c| c.to_string()))));
+    db::audit(
+        &st.db.lock().unwrap(),
+        "system",
+        "container.limits",
+        &format!(
+            "{} : {} Mo, {} vCPU",
+            o.name,
+            shown(mem.map(|m| m.to_string())),
+            shown(cpus.map(|c| c.to_string()))
+        ),
+    );
     Ok("Limites enregistrées.".to_string())
 }
 
 /// « Reprendre »: this container (or its whole compose project) made again by DevHub.
 /// Where to go next, and what to say.
-async fn take(st: &AppState, o: &Other, f: &HashMap<String, String>, actor: &str) -> Result<(String, String), String> {
+async fn take(
+    st: &AppState,
+    o: &Other,
+    f: &HashMap<String, String>,
+    actor: &str,
+) -> Result<(String, String), String> {
     let field = |k: &str| f.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
     let dest = field("dest");
     let ports_of = |x: &Other| -> HashMap<String, PortChoice> {
         let prefix = format!("port:{}:", x.name);
-        f.iter().filter_map(|(k, v)| Some((k.strip_prefix(&prefix)?.to_string(), PortChoice::parse(v)?))).collect()
+        f.iter()
+            .filter_map(|(k, v)| {
+                Some((k.strip_prefix(&prefix)?.to_string(), PortChoice::parse(v)?))
+            })
+            .collect()
     };
     let (items, into) = if dest == "pile" {
-        let OtherKind::Compose(pile) = &o.kind else { return Err("ce conteneur n'est pas dans une pile compose".into()) };
-        let names: Vec<String> = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default().into_iter().map(|p| p.name).collect();
+        let OtherKind::Compose(pile) = &o.kind else {
+            return Err("ce conteneur n'est pas dans une pile compose".into());
+        };
+        let names: Vec<String> = db::list_projects(&st.db.lock().unwrap())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
         let all = docker::others_now(&st.docker, &names, st.cfg.self_container.as_deref()).await;
         let mut items = Vec::new();
-        for x in all.into_iter().filter(|x| x.attachable() && x.kind == o.kind) {
+        for x in all
+            .into_iter()
+            .filter(|x| x.attachable() && x.kind == o.kind)
+        {
             let plan = takeover::plan(&takeover::seen(st, &x).await?);
             let ports = ports_of(&x);
             items.push((x, plan.name, ports));
         }
-        let stack = Some(field("pile_name")).filter(|s| !s.is_empty()).unwrap_or_else(|| takeover::slug(pile));
+        let stack = Some(field("pile_name"))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| takeover::slug(pile));
         (items, takeover::Into::New(stack))
     } else {
         let into = match dest.strip_prefix("stack:") {
@@ -745,11 +946,18 @@ async fn take(st: &AppState, o: &Other, f: &HashMap<String, String>, actor: &str
         (vec![(o.clone(), field("name"), ports_of(o))], into)
     };
     let names = takeover::start(st, items, into, actor).await?;
-    let url = match db::get_project(&st.db.lock().unwrap(), &names[0]).ok().flatten().and_then(|p| p.stack) {
+    let url = match db::get_project(&st.db.lock().unwrap(), &names[0])
+        .ok()
+        .flatten()
+        .and_then(|p| p.stack)
+    {
         Some(s) => format!("/stacks/{s}"),
         None => format!("/projects/{}", names[0]),
     };
-    let mut msg = format!("Reprise en cours : {}. Les données sont copiées, puis l'ancien conteneur est supprimé.", names.join(", "));
+    let mut msg = format!(
+        "Reprise en cours : {}. Les données sont copiées, puis l'ancien conteneur est supprimé.",
+        names.join(", ")
+    );
     if let OtherKind::Compose(c) = &o.kind {
         msg.push_str(&format!(" Retire ces services du fichier compose de {c} : un docker compose up les recréerait en double."));
     }
@@ -790,7 +998,11 @@ pub fn taken_note(p: &Project) -> Markup {
 /// POST /containers-visibility: hides a container created outside DevHub from the projects
 /// list, or shows it again (`name`, `hide` = 1 or 0); all of them with `all` instead of `name`.
 /// Administrators. Nothing changes for the container itself, nor in its project.
-pub async fn visibility(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Response {
+pub async fn visibility(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Response {
     let who = match crate::auth::require_admin(&st, &jar) {
         Ok(p) => p,
         Err(r) => return r,
@@ -803,17 +1015,41 @@ pub async fn visibility(State(st): State<AppState>, jar: CookieJar, Form(f): For
             // Showing them all again also brings back those hidden one by one.
             let _ = c.execute("DELETE FROM hidden_containers", []);
         }
-        db::set_setting(&c, HIDE_ALL, hide.then_some("1")).map(|_| if hide { "Conteneurs hors DevHub masqués de la liste.".to_string() } else { "Conteneurs hors DevHub affichés de nouveau.".to_string() })
+        db::set_setting(&c, HIDE_ALL, hide.then_some("1")).map(|_| {
+            if hide {
+                "Conteneurs hors DevHub masqués de la liste.".to_string()
+            } else {
+                "Conteneurs hors DevHub affichés de nouveau.".to_string()
+            }
+        })
     } else {
-        let name = f.get("name").map(|s| s.trim().to_string()).unwrap_or_default();
+        let name = f
+            .get("name")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
         if name.is_empty() {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        db::set_hidden(&c, &name, hide).map(|_| if hide { format!("{name} masqué de la liste des projets.") } else { format!("{name} affiché dans la liste des projets.") })
+        db::set_hidden(&c, &name, hide).map(|_| {
+            if hide {
+                format!("{name} masqué de la liste des projets.")
+            } else {
+                format!("{name} affiché dans la liste des projets.")
+            }
+        })
     };
     match res {
         Ok(msg) => {
-            db::audit(&c, &who.actor(), if hide { "container.hide" } else { "container.show" }, f.get("name").map(String::as_str).unwrap_or("*"));
+            db::audit(
+                &c,
+                &who.actor(),
+                if hide {
+                    "container.hide"
+                } else {
+                    "container.show"
+                },
+                f.get("name").map(String::as_str).unwrap_or("*"),
+            );
             Redirect::to(&crate::with_param(&back, "ok", &msg)).into_response()
         }
         Err(e) => Redirect::to(&crate::with_param(&back, "err", &format!("{e:#}"))).into_response(),

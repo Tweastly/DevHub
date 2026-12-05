@@ -10,7 +10,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
-use bollard::container::{Config, CreateContainerOptions, InspectContainerOptions, LogsOptions, RemoveContainerOptions};
+use bollard::container::{
+    Config, CreateContainerOptions, InspectContainerOptions, LogsOptions, RemoveContainerOptions,
+};
 use bollard::models::HostConfig;
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -82,7 +84,8 @@ const ANNOUNCE_TTL: i64 = 150;
 
 /// The restart announced: why, and when (unix seconds).
 fn announced() -> &'static tokio::sync::watch::Sender<Option<(Restart, i64)>> {
-    static T: std::sync::OnceLock<tokio::sync::watch::Sender<Option<(Restart, i64)>>> = std::sync::OnceLock::new();
+    static T: std::sync::OnceLock<tokio::sync::watch::Sender<Option<(Restart, i64)>>> =
+        std::sync::OnceLock::new();
     T.get_or_init(|| tokio::sync::watch::channel(None).0)
 }
 
@@ -167,10 +170,17 @@ fn running_head() -> anyhow::Result<(String, String)> {
     if let Some(h) = RUNNING.get() {
         return Ok(h.clone());
     }
-    let branch = std::env::var("DEVHUB_BRANCH").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "main".into());
-    let h = match std::env::var("DEVHUB_REVISION").ok().filter(|r| r.len() >= 7) {
+    let branch = std::env::var("DEVHUB_BRANCH")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| "main".into());
+    let h = match std::env::var("DEVHUB_REVISION")
+        .ok()
+        .filter(|r| r.len() >= 7)
+    {
         Some(r) => (r, branch),
-        None => local_head(&repo_dir()).context("version inconnue : image construite sans DEVHUB_REVISION")?,
+        None => local_head(&repo_dir())
+            .context("version inconnue : image construite sans DEVHUB_REVISION")?,
     };
     Ok(RUNNING.get_or_init(|| h).clone())
 }
@@ -186,7 +196,8 @@ pub fn image_repo() -> Option<String> {
 }
 
 fn local_head(dir: &str) -> anyhow::Result<(String, String)> {
-    let head = std::fs::read_to_string(format!("{dir}/.git/HEAD")).context("dépôt introuvable (monte-le sur /repo)")?;
+    let head = std::fs::read_to_string(format!("{dir}/.git/HEAD"))
+        .context("dépôt introuvable (monte-le sur /repo)")?;
     let head = head.trim();
     let Some(r) = head.strip_prefix("ref: ") else {
         return Ok((head.to_string(), "main".into()));
@@ -205,7 +216,11 @@ fn local_head(dir: &str) -> anyhow::Result<(String, String)> {
 
 /// "owner/repo" from the origin URL (https, with or without credentials, or ssh).
 fn github_slug(dir: &str) -> Option<String> {
-    if let Some(s) = std::env::var("DEVHUB_GITHUB_REPO").ok().map(|s| s.trim().to_string()).filter(|s| s.contains('/')) {
+    if let Some(s) = std::env::var("DEVHUB_GITHUB_REPO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.contains('/'))
+    {
         return Some(s);
     }
     let cfg = std::fs::read_to_string(format!("{dir}/.git/config")).ok()?;
@@ -215,14 +230,24 @@ fn github_slug(dir: &str) -> Option<String> {
         .lines()
         .find_map(|l| l.trim().strip_prefix("url = "))?
         .trim();
-    let path = url.split("github.com").nth(1)?.trim_start_matches([':', '/']);
-    Some(path.trim_end_matches(".git").trim_end_matches('/').to_string())
+    let path = url
+        .split("github.com")
+        .nth(1)?
+        .trim_start_matches([':', '/']);
+    Some(
+        path.trim_end_matches(".git")
+            .trim_end_matches('/')
+            .to_string(),
+    )
 }
 
 /// DEVHUB_GITHUB_TOKEN (read-only, this repository), else the GitHub account connected
 /// in "Mon profil".
 fn token() -> Option<String> {
-    std::env::var("DEVHUB_GITHUB_TOKEN").ok().filter(|t| !t.is_empty()).or_else(|| crate::github::cred().map(|c| c.token))
+    std::env::var("DEVHUB_GITHUB_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .or_else(|| crate::github::cred().map(|c| c.token))
 }
 
 #[derive(Deserialize)]
@@ -246,7 +271,10 @@ struct Committer {
 }
 
 fn github(url: &str) -> reqwest::RequestBuilder {
-    let mut req = reqwest::Client::new().get(url).header("User-Agent", "devhub").header("Accept", "application/vnd.github+json");
+    let mut req = reqwest::Client::new()
+        .get(url)
+        .header("User-Agent", "devhub")
+        .header("Accept", "application/vnd.github+json");
     if let Some(t) = token() {
         req = req.bearer_auth(t);
     }
@@ -263,14 +291,23 @@ pub async fn check(st: &AppState) {
         info.local = Some(local.clone());
         info.branch = branch.clone();
         info.repo = Some(slug.clone());
-        let resp = github(&format!("https://api.github.com/repos/{slug}/compare/{local}...{branch}")).timeout(Duration::from_secs(20)).send().await?;
+        let resp = github(&format!(
+            "https://api.github.com/repos/{slug}/compare/{local}...{branch}"
+        ))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?;
         anyhow::ensure!(
             resp.status().is_success(),
             "GitHub a répondu {} (dépôt privé ? définis DEVHUB_GITHUB_TOKEN)",
             resp.status()
         );
         let c: Compare = resp.json().await?;
-        info.target = c.commits.last().map(|e| e.sha.clone()).or(Some(local.clone()));
+        info.target = c
+            .commits
+            .last()
+            .map(|e| e.sha.clone())
+            .or(Some(local.clone()));
         info.pending = if c.status == "ahead" || c.status == "diverged" {
             c.commits
                 .iter()
@@ -278,7 +315,12 @@ pub async fn check(st: &AppState) {
                 .map(|e| Pending {
                     sha: e.sha[..7].to_string(),
                     message: e.commit.message.lines().next().unwrap_or("").to_string(),
-                    date: e.commit.committer.as_ref().and_then(|c| c.date.as_deref()).and_then(crate::timefmt::parse_rfc3339),
+                    date: e
+                        .commit
+                        .committer
+                        .as_ref()
+                        .and_then(|c| c.date.as_deref())
+                        .and_then(crate::timefmt::parse_rfc3339),
                 })
                 .collect()
         } else {
@@ -298,13 +340,31 @@ async fn refresh_runner(st: &AppState, info: &mut Info) {
     let d = &st.docker;
     let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
     let mut out = PRE_LOG.lock().unwrap().clone();
-    match d.inspect_container(UPDATER, None::<InspectContainerOptions>).await {
+    match d
+        .inspect_container(UPDATER, None::<InspectContainerOptions>)
+        .await
+    {
         Ok(c) => {
             let state = c.state.unwrap_or_default();
             let helper_running = state.running.unwrap_or(false);
             info.running = preparing || helper_running;
-            info.helper_started = helper_running.then(|| state.started_at.as_deref().and_then(crate::timefmt::parse_rfc3339)).flatten();
-            let mut s = d.logs::<String>(UPDATER, Some(LogsOptions { stdout: true, stderr: true, tail: "300".into(), ..Default::default() }));
+            info.helper_started = helper_running
+                .then(|| {
+                    state
+                        .started_at
+                        .as_deref()
+                        .and_then(crate::timefmt::parse_rfc3339)
+                })
+                .flatten();
+            let mut s = d.logs::<String>(
+                UPDATER,
+                Some(LogsOptions {
+                    stdout: true,
+                    stderr: true,
+                    tail: "300".into(),
+                    ..Default::default()
+                }),
+            );
             while let Some(Ok(l)) = s.next().await {
                 out.push_str(&l.to_string());
             }
@@ -335,7 +395,10 @@ pub fn spawn_periodic(st: AppState) {
             // arguments, a token maybe) has nothing more to tell. It ends a few seconds after
             // this new DevHub started.
             for _ in 0..24 {
-                match d.inspect_container(RECONFIGURE, None::<InspectContainerOptions>).await {
+                match d
+                    .inspect_container(RECONFIGURE, None::<InspectContainerOptions>)
+                    .await
+                {
                     Err(_) => break,
                     Ok(c) if c.state.as_ref().is_some_and(|s| s.running != Some(true)) => {
                         if c.state.and_then(|s| s.exit_code) == Some(0) {
@@ -372,7 +435,11 @@ pub fn spawn_periodic(st: AppState) {
                 check(&st).await;
                 last_check = db::now();
             }
-            let mut pause = if token().is_some() { WATCH_EVERY } else { WATCH_EVERY_ANON };
+            let mut pause = if token().is_some() {
+                WATCH_EVERY
+            } else {
+                WATCH_EVERY_ANON
+            };
             let before = remote.clone();
             match branch_head(etag.as_deref()).await {
                 Ok(Some((sha, tag))) => {
@@ -382,7 +449,10 @@ pub fn spawn_periodic(st: AppState) {
                 Ok(None) => {}
                 // Rate limited: wait for GitHub's reset instead of failing silently.
                 Err(Watch::Limited(wait)) => {
-                    tracing::warn!("GitHub limite les requêtes : surveillance en pause {} s", wait.as_secs());
+                    tracing::warn!(
+                        "GitHub limite les requêtes : surveillance en pause {} s",
+                        wait.as_secs()
+                    );
                     pause = wait;
                 }
                 Err(Watch::Other(e)) => tracing::warn!("surveillance de la branche : {e:#}"),
@@ -394,19 +464,37 @@ pub fn spawn_periodic(st: AppState) {
                     check(&st).await;
                     last_check = db::now();
                 }
-                if auto_deploy(&st) && can_deploy(&st) && r != l && attempted.as_ref() != Some(r) && !updater_running(&st).await {
+                if auto_deploy(&st)
+                    && can_deploy(&st)
+                    && r != l
+                    && attempted.as_ref() != Some(r)
+                    && !updater_running(&st).await
+                {
                     attempted = Some(r.clone());
                     finalize(&st).await;
                     if db::deploy_failed(&st.db.lock().unwrap(), r) {
-                        tracing::warn!("{} : sa mise à jour a déjà échoué, pas de nouvel essai automatique", &r[..7.min(r.len())]);
+                        tracing::warn!(
+                            "{} : sa mise à jour a déjà échoué, pas de nouvel essai automatique",
+                            &r[..7.min(r.len())]
+                        );
                         tokio::time::sleep(pause).await;
                         continue;
                     }
                     check(&st).await;
                     last_check = db::now();
                     match run_update(&st).await {
-                        Ok(()) => db::audit(&st.db.lock().unwrap(), "system", "devhub.autodeploy", &r[..7.min(r.len())]),
-                        Err(e) => db::audit(&st.db.lock().unwrap(), "system", "devhub.autodeploy.error", &format!("{e:#}")),
+                        Ok(()) => db::audit(
+                            &st.db.lock().unwrap(),
+                            "system",
+                            "devhub.autodeploy",
+                            &r[..7.min(r.len())],
+                        ),
+                        Err(e) => db::audit(
+                            &st.db.lock().unwrap(),
+                            "system",
+                            "devhub.autodeploy.error",
+                            &format!("{e:#}"),
+                        ),
                     }
                 }
             }
@@ -431,9 +519,11 @@ impl<E: Into<anyhow::Error>> From<E> for Watch {
 async fn branch_head(etag: Option<&str>) -> Result<Option<(String, String)>, Watch> {
     let (_, branch) = running_head()?;
     let slug = slug().context("dépôt GitHub introuvable")?;
-    let mut req = github(&format!("https://api.github.com/repos/{slug}/commits/{branch}"))
-        .header("Accept", "application/vnd.github.sha")
-        .timeout(Duration::from_secs(10));
+    let mut req = github(&format!(
+        "https://api.github.com/repos/{slug}/commits/{branch}"
+    ))
+    .header("Accept", "application/vnd.github.sha")
+    .timeout(Duration::from_secs(10));
     if let Some(e) = etag {
         req = req.header("If-None-Match", e);
     }
@@ -441,33 +531,61 @@ async fn branch_head(etag: Option<&str>) -> Result<Option<(String, String)>, Wat
     if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(None);
     }
-    let h = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok());
+    let h = |k: &str| {
+        resp.headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<i64>().ok())
+    };
     if matches!(resp.status().as_u16(), 403 | 429) && h("x-ratelimit-remaining") == Some(0) {
-        let wait = h("x-ratelimit-reset").map(|r| r - db::now()).unwrap_or(600).clamp(30, 3600);
+        let wait = h("x-ratelimit-reset")
+            .map(|r| r - db::now())
+            .unwrap_or(600)
+            .clamp(30, 3600);
         return Err(Watch::Limited(Duration::from_secs(wait as u64 + 5)));
     }
     let resp = resp.error_for_status()?;
-    let tag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let tag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     Ok(Some((resp.text().await?.trim().to_string(), tag)))
 }
 
 async fn updater_running(st: &AppState) -> bool {
     PREPARING.load(std::sync::atomic::Ordering::Relaxed)
-        || st.docker
-        .inspect_container(UPDATER, None::<InspectContainerOptions>)
-        .await
-        .ok()
-        .and_then(|c| c.state)
-        .and_then(|s| s.running)
-        .unwrap_or(false)
+        || st
+            .docker
+            .inspect_container(UPDATER, None::<InspectContainerOptions>)
+            .await
+            .ok()
+            .and_then(|c| c.state)
+            .and_then(|s| s.running)
+            .unwrap_or(false)
 }
 
-pub async fn set_auto(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<std::collections::HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn set_auto(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::Form(f): axum::Form<std::collections::HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     let who = auth::require_admin(&st, &jar)?;
     let on = f.get("on").is_some_and(|v| v == "1");
     let c = st.db.lock().unwrap();
-    db::set_setting(&c, AUTO_SETTING, on.then_some("1")).map_err(|e| AppError(e).into_response())?;
-    db::audit(&c, &who.actor(), if on { "devhub.autodeploy.on" } else { "devhub.autodeploy.off" }, "");
+    db::set_setting(&c, AUTO_SETTING, on.then_some("1"))
+        .map_err(|e| AppError(e).into_response())?;
+    db::audit(
+        &c,
+        &who.actor(),
+        if on {
+            "devhub.autodeploy.on"
+        } else {
+            "devhub.autodeploy.off"
+        },
+        "",
+    );
     Ok(Redirect::to("/update"))
 }
 
@@ -482,7 +600,11 @@ pub async fn check_now(State(st): State<AppState>, jar: CookieJar) -> Result<Red
 /// port still accepted connections).
 pub async fn health(State(st): State<AppState>) -> Response {
     let db = st.db.clone();
-    let check = tokio::task::spawn_blocking(move || db.lock().map(|c| c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()).unwrap_or(false));
+    let check = tokio::task::spawn_blocking(move || {
+        db.lock()
+            .map(|c| c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok())
+            .unwrap_or(false)
+    });
     // Which DevHub answers, and whether it is about to restart: the waiting pages reload once
     // another one answers.
     use axum::http::{header, HeaderMap, HeaderValue};
@@ -494,15 +616,27 @@ pub async fn health(State(st): State<AppState>) -> Response {
     }
     match tokio::time::timeout(Duration::from_secs(5), check).await {
         Ok(Ok(true)) => (StatusCode::OK, headers, "ok").into_response(),
-        Ok(_) => (StatusCode::SERVICE_UNAVAILABLE, headers, "base de données indisponible").into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, headers, "base de données bloquée depuis 5 s").into_response(),
+        Ok(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            headers,
+            "base de données indisponible",
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            headers,
+            "base de données bloquée depuis 5 s",
+        )
+            .into_response(),
     }
 }
 
 /// Downloads the new version's image, then replaces DevHub's container with it.
 pub async fn apply(State(st): State<AppState>, jar: CookieJar) -> Result<Response, Response> {
     let who = auth::require_admin(&st, &jar)?;
-    run_update(&st).await.map_err(|e| AppError(e).into_response())?;
+    run_update(&st)
+        .await
+        .map_err(|e| AppError(e).into_response())?;
     db::audit(&st.db.lock().unwrap(), &who.actor(), "devhub.update", "");
     Ok(Redirect::to("/update").into_response())
 }
@@ -515,12 +649,36 @@ pub fn can_deploy(st: &AppState) -> bool {
 
 pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
     finalize(st).await;
-    anyhow::ensure!(can_deploy(st), "mise à jour possible seulement pour le DevHub du serveur, dans Docker");
+    anyhow::ensure!(
+        can_deploy(st),
+        "mise à jour possible seulement pour le DevHub du serveur, dans Docker"
+    );
     // Never cut an update in progress.
-    anyhow::ensure!(!updater_running(st).await, "une mise à jour est déjà en cours");
-    let target = st.update.lock().unwrap().target.clone().context("version cible inconnue : vérifie les mises à jour")?;
-    let image = format!("{}:{target}", image_repo().context("dépôt GitHub de DevHub inconnu")?);
-    let _ = st.docker.remove_container(UPDATER, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+    anyhow::ensure!(
+        !updater_running(st).await,
+        "une mise à jour est déjà en cours"
+    );
+    let target = st
+        .update
+        .lock()
+        .unwrap()
+        .target
+        .clone()
+        .context("version cible inconnue : vérifie les mises à jour")?;
+    let image = format!(
+        "{}:{target}",
+        image_repo().context("dépôt GitHub de DevHub inconnu")?
+    );
+    let _ = st
+        .docker
+        .remove_container(
+            UPDATER,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
     PREPARING.store(true, std::sync::atomic::Ordering::Relaxed);
     {
         let mut l = PRE_LOG.lock().unwrap();
@@ -531,7 +689,13 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
     let (sha, message) = {
         let mut i = st.update.lock().unwrap();
         i.running = true;
-        (target[..7.min(target.len())].to_string(), i.pending.first().map(|p| p.message.clone()).unwrap_or_default())
+        (
+            target[..7.min(target.len())].to_string(),
+            i.pending
+                .first()
+                .map(|p| p.message.clone())
+                .unwrap_or_default(),
+        )
     };
     let _ = db::deploy_start(&st.db.lock().unwrap(), &sha, &message);
     let st = st.clone();
@@ -539,7 +703,10 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
         let started = std::time::Instant::now();
         let res = async {
             let (wait, pull) = pull_when_built(&st, &image).await?;
-            pre_log(&format!("image GitHub récupérée : {image} ({} s)", started.elapsed().as_secs()));
+            pre_log(&format!(
+                "image GitHub récupérée : {image} ({} s)",
+                started.elapsed().as_secs()
+            ));
             // One lock: a guard taken in an `if let` condition lives through its block, and
             // locking again there froze DevHub for good (std Mutex, same thread).
             {
@@ -561,7 +728,14 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
             st.update.lock().unwrap().running = false;
             let c = st.db.lock().unwrap();
             if let Some(last) = db::deploys(&c, 1).into_iter().next() {
-                let _ = db::deploy_finish(&c, last.id, db::now(), false, "image GitHub", &format!("{e:#}"));
+                let _ = db::deploy_finish(
+                    &c,
+                    last.id,
+                    db::now(),
+                    false,
+                    "image GitHub",
+                    &format!("{e:#}"),
+                );
             }
         }
     });
@@ -583,7 +757,9 @@ async fn pull_when_built(st: &AppState, image: &str) -> anyhow::Result<(i64, i64
             Err(e) => {
                 let m = format!("{e:#}").to_lowercase();
                 if m.contains("denied") || m.contains("unauthorized") || m.contains("forbidden") {
-                    anyhow::bail!("image {image} inaccessible : le paquet GitHub doit être public ({e:#})");
+                    anyhow::bail!(
+                        "image {image} inaccessible : le paquet GitHub doit être public ({e:#})"
+                    );
                 }
                 if i == 0 {
                     pre_log("image GitHub pas encore prête, attente (8 min max)…");
@@ -605,16 +781,31 @@ async fn own_image(st: &AppState) -> anyhow::Result<String> {
             return Ok(tagged);
         }
     }
-    let me = st.cfg.self_container.as_deref().context("DevHub ne tourne pas dans Docker")?;
-    let info = st.docker.inspect_container(me, None::<InspectContainerOptions>).await?;
-    info.config.and_then(|c| c.image).context("image de DevHub inconnue")
+    let me = st
+        .cfg
+        .self_container
+        .as_deref()
+        .context("DevHub ne tourne pas dans Docker")?;
+    let info = st
+        .docker
+        .inspect_container(me, None::<InspectContainerOptions>)
+        .await?;
+    info.config
+        .and_then(|c| c.image)
+        .context("image de DevHub inconnue")
 }
 
 /// The server's Docker socket, as DevHub's container mounts it: what a short-lived
 /// container (update, image build) mounts in turn.
 pub async fn host_socket(st: &AppState) -> String {
-    let Some(me) = &st.cfg.self_container else { return "/var/run/docker.sock".into() };
-    let info = st.docker.inspect_container(me, None::<InspectContainerOptions>).await.ok();
+    let Some(me) = &st.cfg.self_container else {
+        return "/var/run/docker.sock".into();
+    };
+    let info = st
+        .docker
+        .inspect_container(me, None::<InspectContainerOptions>)
+        .await
+        .ok();
     info.and_then(|i| i.mounts)
         .unwrap_or_default()
         .into_iter()
@@ -625,26 +816,68 @@ pub async fn host_socket(st: &AppState) -> String {
 
 /// A short-lived container of `image` that runs `devhub deploy` on DevHub's container: it
 /// outlives DevHub, which it stops and replaces.
-async fn start_helper(st: &AppState, name: &str, image: &str, settings: Vec<String>) -> anyhow::Result<()> {
+async fn start_helper(
+    st: &AppState,
+    name: &str,
+    image: &str,
+    settings: Vec<String>,
+) -> anyhow::Result<()> {
     let d = &st.docker;
-    let me = st.cfg.self_container.clone().context("DevHub ne tourne pas dans Docker")?;
+    let me = st
+        .cfg
+        .self_container
+        .clone()
+        .context("DevHub ne tourne pas dans Docker")?;
     let socket = host_socket(st).await;
-    let _ = d.remove_container(name, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
-    let mut cmd = vec!["devhub".to_string(), "deploy".into(), "--container".into(), me, "--image".into(), image.to_string()];
+    let _ = d
+        .remove_container(
+            name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+    let mut cmd = vec![
+        "devhub".to_string(),
+        "deploy".into(),
+        "--container".into(),
+        me,
+        "--image".into(),
+        image.to_string(),
+    ];
     // Started by the long docker run command, the container may not carry its address (the
     // public IP found at startup): the new one gets it written down.
     if !settings.iter().any(|s| s.starts_with("DEVHUB_DOMAIN=")) {
-        cmd.extend(["--env".to_string(), format!("DEVHUB_DOMAIN={}", st.cfg.domain), "--env".to_string(), format!("DEVHUB_ORIGIN={}", st.cfg.origin)]);
+        cmd.extend([
+            "--env".to_string(),
+            format!("DEVHUB_DOMAIN={}", st.cfg.domain),
+            "--env".to_string(),
+            format!("DEVHUB_ORIGIN={}", st.cfg.origin),
+        ]);
     }
     cmd.extend(settings);
     let cfg = Config {
         image: Some(image.to_string()),
         cmd: Some(cmd),
-        labels: Some(std::collections::HashMap::from([("devhub.role".to_string(), "helper".to_string())])),
-        host_config: Some(HostConfig { binds: Some(vec![format!("{socket}:/var/run/docker.sock")]), ..Default::default() }),
+        labels: Some(std::collections::HashMap::from([(
+            "devhub.role".to_string(),
+            "helper".to_string(),
+        )])),
+        host_config: Some(HostConfig {
+            binds: Some(vec![format!("{socket}:/var/run/docker.sock")]),
+            ..Default::default()
+        }),
         ..Default::default()
     };
-    d.create_container(Some(CreateContainerOptions { name, platform: None }), cfg).await?;
+    d.create_container(
+        Some(CreateContainerOptions {
+            name,
+            platform: None,
+        }),
+        cfg,
+    )
+    .await?;
     d.start_container::<String>(name, None).await?;
     Ok(())
 }
@@ -654,12 +887,24 @@ pub(crate) const RECONFIGURE: &str = "devhub-reconfigure";
 /// New settings for DevHub's container (`--env KEY=VALUE`, `--unset KEY`): the same image,
 /// recreated by a short-lived container, as an update does.
 pub async fn reconfigure(st: &AppState, settings: Vec<String>) -> anyhow::Result<()> {
-    anyhow::ensure!(can_deploy(st), "possible seulement pour le DevHub du serveur, dans Docker");
+    anyhow::ensure!(
+        can_deploy(st),
+        "possible seulement pour le DevHub du serveur, dans Docker"
+    );
     let d = &st.docker;
-    if let Ok(c) = d.inspect_container(RECONFIGURE, None::<InspectContainerOptions>).await {
-        anyhow::ensure!(!c.state.and_then(|s| s.running).unwrap_or(false), "un changement de réglages est déjà en cours");
+    if let Ok(c) = d
+        .inspect_container(RECONFIGURE, None::<InspectContainerOptions>)
+        .await
+    {
+        anyhow::ensure!(
+            !c.state.and_then(|s| s.running).unwrap_or(false),
+            "un changement de réglages est déjà en cours"
+        );
     }
-    anyhow::ensure!(!updater_running(st).await, "une mise à jour est en cours : réessaie dans une minute");
+    anyhow::ensure!(
+        !updater_running(st).await,
+        "une mise à jour est en cours : réessaie dans une minute"
+    );
     let image = own_image(st).await?;
     // At a new address, the open pages couldn't find DevHub again where they are: the page
     // that asked for it shows where to go.
@@ -676,19 +921,38 @@ pub async fn reconfigure(st: &AppState, settings: Vec<String>) -> anyhow::Result
 
 /// The settings move DevHub to another domain or IP.
 fn new_address(domain: &str, settings: &[String]) -> bool {
-    settings.iter().filter_map(|s| s.strip_prefix("DEVHUB_DOMAIN=")).any(|d| d != domain)
+    settings
+        .iter()
+        .filter_map(|s| s.strip_prefix("DEVHUB_DOMAIN="))
+        .any(|d| d != domain)
 }
 
 /// From the server's IP to a domain name, during the installation guide.
 pub async fn switch_domain(st: &AppState, domain: &str) -> anyhow::Result<()> {
-    reconfigure(st, vec!["--env".into(), format!("DEVHUB_DOMAIN={domain}"), "--unset".into(), "DEVHUB_PORT_RANGE".into()]).await
+    reconfigure(
+        st,
+        vec![
+            "--env".into(),
+            format!("DEVHUB_DOMAIN={domain}"),
+            "--unset".into(),
+            "DEVHUB_PORT_RANGE".into(),
+        ],
+    )
+    .await
 }
 
 /// Installed by an older version with docker compose: its folder on the server ("/opt/devhub").
 pub async fn compose_dir(st: &AppState) -> Option<String> {
     let me = st.cfg.self_container.as_deref()?;
-    let info = st.docker.inspect_container(me, None::<InspectContainerOptions>).await.ok()?;
-    info.config?.labels?.get("com.docker.compose.project.working_dir").cloned()
+    let info = st
+        .docker
+        .inspect_container(me, None::<InspectContainerOptions>)
+        .await
+        .ok()?;
+    info.config?
+        .labels?
+        .get("com.docker.compose.project.working_dir")
+        .cloned()
 }
 
 /// Setting: the folder of the compose installation DevHub moved out of (shown until dismissed).
@@ -699,7 +963,9 @@ const MIGRATION_TRIED: &str = "migration_tried";
 /// the update that brought this version (a failure puts the old container back and shows a
 /// button on the update page instead).
 pub async fn migrate_once(st: AppState) {
-    let Some(dir) = compose_dir(&st).await else { return };
+    let Some(dir) = compose_dir(&st).await else {
+        return;
+    };
     if !can_deploy(&st) || db::setting(&st.db.lock().unwrap(), MIGRATION_TRIED).is_some() {
         return;
     }
@@ -728,7 +994,10 @@ pub async fn migrate(st: &AppState, dir: &str) -> anyhow::Result<()> {
 }
 
 /// Hides the note about the former installation folder.
-pub async fn forget_former_dir(State(st): State<AppState>, jar: CookieJar) -> Result<Redirect, Response> {
+pub async fn forget_former_dir(
+    State(st): State<AppState>,
+    jar: CookieJar,
+) -> Result<Redirect, Response> {
     auth::require_admin(&st, &jar)?;
     let _ = db::set_setting(&st.db.lock().unwrap(), FORMER_DIR, None);
     Ok(Redirect::to("/update"))
@@ -737,15 +1006,24 @@ pub async fn forget_former_dir(State(st): State<AppState>, jar: CookieJar) -> Re
 /// "Passer entièrement dans Docker" on the update page, when the automatic move failed.
 pub async fn migrate_now(State(st): State<AppState>, jar: CookieJar) -> Result<Redirect, Response> {
     auth::require_admin(&st, &jar)?;
-    let dir = compose_dir(&st).await.ok_or_else(|| AppError(anyhow::anyhow!("DevHub tourne déjà entièrement dans Docker")).into_response())?;
-    migrate(&st, &dir).await.map_err(|e| AppError(e).into_response())?;
+    let dir = compose_dir(&st).await.ok_or_else(|| {
+        AppError(anyhow::anyhow!(
+            "DevHub tourne déjà entièrement dans Docker"
+        ))
+        .into_response()
+    })?;
+    migrate(&st, &dir)
+        .await
+        .map_err(|e| AppError(e).into_response())?;
     Ok(Redirect::to("/update"))
 }
 
 /// Records how the last update ended, once its helper container has exited: success,
 /// binary or server build, and the error lines when it failed.
 pub async fn finalize(st: &AppState) {
-    let Some(last) = db::deploys(&st.db.lock().unwrap(), 1).into_iter().next() else { return };
+    let Some(last) = db::deploys(&st.db.lock().unwrap(), 1).into_iter().next() else {
+        return;
+    };
     if last.finished_at.is_some() {
         // Its result is recorded: a helper that worked has nothing more to tell.
         remove_helper_if_done(st).await;
@@ -755,10 +1033,22 @@ pub async fn finalize(st: &AppState) {
         return;
     }
     let d = &st.docker;
-    let Ok(c) = d.inspect_container(UPDATER, None::<InspectContainerOptions>).await else {
+    let Ok(c) = d
+        .inspect_container(UPDATER, None::<InspectContainerOptions>)
+        .await
+    else {
         // Helper gone (removed by hand): judge by the version that runs.
-        let ok = running_head().map(|(h, _)| h.starts_with(&last.sha)).unwrap_or(false);
-        let _ = db::deploy_finish(&st.db.lock().unwrap(), last.id, db::now(), ok, "", if ok { "" } else { "mise à jour interrompue" });
+        let ok = running_head()
+            .map(|(h, _)| h.starts_with(&last.sha))
+            .unwrap_or(false);
+        let _ = db::deploy_finish(
+            &st.db.lock().unwrap(),
+            last.id,
+            db::now(),
+            ok,
+            "",
+            if ok { "" } else { "mise à jour interrompue" },
+        );
         return;
     };
     let state = c.state.unwrap_or_default();
@@ -767,18 +1057,52 @@ pub async fn finalize(st: &AppState) {
     }
     let log = full_log(st).await;
     let ok = state.exit_code == Some(0) && log.contains("== terminé");
-    let method = if log.contains("Recreate") || log.contains("== reconstruction de DevHub") { "compose" } else { "image GitHub" };
-    let finished = state.finished_at.as_deref().and_then(crate::timefmt::parse_rfc3339).unwrap_or_else(db::now);
-    if let Some(began) = state.started_at.as_deref().and_then(crate::timefmt::parse_rfc3339) {
-        db::deploy_timing(&st.db.lock().unwrap(), last.id, "restart_s", finished - began);
+    let method = if log.contains("Recreate") || log.contains("== reconstruction de DevHub") {
+        "compose"
+    } else {
+        "image GitHub"
+    };
+    let finished = state
+        .finished_at
+        .as_deref()
+        .and_then(crate::timefmt::parse_rfc3339)
+        .unwrap_or_else(db::now);
+    if let Some(began) = state
+        .started_at
+        .as_deref()
+        .and_then(crate::timefmt::parse_rfc3339)
+    {
+        db::deploy_timing(
+            &st.db.lock().unwrap(),
+            last.id,
+            "restart_s",
+            finished - began,
+        );
     }
-    let error = if ok { String::new() } else { error_excerpt(&log) };
+    let error = if ok {
+        String::new()
+    } else {
+        error_excerpt(&log)
+    };
     {
         let c = st.db.lock().unwrap();
         let _ = db::deploy_finish(&c, last.id, finished, ok, method, &error);
         // The new version didn't start or didn't answer: this one was put back (deploy.rs).
         if !ok && log.contains("retour à l'ancienne version") {
-            db::audit(&c, "system", "devhub.rollback", &format!("{} : {}", last.sha, error.lines().last().unwrap_or("").trim_start_matches("Error: ")));
+            db::audit(
+                &c,
+                "system",
+                "devhub.rollback",
+                &format!(
+                    "{} : {}",
+                    last.sha,
+                    error
+                        .lines()
+                        .last()
+                        .unwrap_or("")
+                        .trim_start_matches("Error: ")
+                ),
+            );
         }
     }
     // A successful update leaves nothing behind; a failed one keeps its helper (and its
@@ -791,15 +1115,28 @@ pub async fn finalize(st: &AppState) {
 /// Removes the update's helper container once it has exited without error.
 async fn remove_helper_if_done(st: &AppState) {
     let d = &st.docker;
-    if let Ok(c) = d.inspect_container(UPDATER, None::<InspectContainerOptions>).await {
-        if c.state.is_some_and(|s| s.running != Some(true) && s.exit_code == Some(0)) {
+    if let Ok(c) = d
+        .inspect_container(UPDATER, None::<InspectContainerOptions>)
+        .await
+    {
+        if c.state
+            .is_some_and(|s| s.running != Some(true) && s.exit_code == Some(0))
+        {
             let _ = d.remove_container(UPDATER, None).await;
         }
     }
 }
 
 async fn full_log(st: &AppState) -> String {
-    let mut s = st.docker.logs::<String>(UPDATER, Some(LogsOptions { stdout: true, stderr: true, tail: "2000".into(), ..Default::default() }));
+    let mut s = st.docker.logs::<String>(
+        UPDATER,
+        Some(LogsOptions {
+            stdout: true,
+            stderr: true,
+            tail: "2000".into(),
+            ..Default::default()
+        }),
+    );
     let mut out = String::new();
     while let Some(Ok(l)) = s.next().await {
         out.push_str(&l.to_string());
@@ -810,9 +1147,28 @@ async fn full_log(st: &AppState) -> String {
 /// The lines that explain a failed update (errors, or else the last lines).
 fn error_excerpt(log: &str) -> String {
     // Lines quoted from the failed version's own log ("  │ …") don't explain the update.
-    let lines: Vec<&str> = log.lines().map(str::trim_end).filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('│')).collect();
-    let errs: Vec<&str> = lines.iter().copied().filter(|l| { let x = l.to_lowercase(); x.contains("error") || x.contains("fatal") || x.contains("failed") || x.contains("denied") || x.contains("no space") }).collect();
-    let pick = if errs.is_empty() { &lines[lines.len().saturating_sub(4)..] } else { &errs[errs.len().saturating_sub(4)..] };
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('│'))
+        .collect();
+    let errs: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| {
+            let x = l.to_lowercase();
+            x.contains("error")
+                || x.contains("fatal")
+                || x.contains("failed")
+                || x.contains("denied")
+                || x.contains("no space")
+        })
+        .collect();
+    let pick = if errs.is_empty() {
+        &lines[lines.len().saturating_sub(4)..]
+    } else {
+        &errs[errs.len().saturating_sub(4)..]
+    };
     pick.join("\n")
 }
 
@@ -841,7 +1197,11 @@ pub struct Progress {
 /// than usual keeps moving a little instead of stopping or jumping.
 pub fn ease(x: f64) -> f64 {
     let x = x.max(0.0);
-    if x < 0.9 { x } else { 0.9 + 0.1 * (1.0 - (-(x - 0.9) * 4.0).exp()) }
+    if x < 0.9 {
+        x
+    } else {
+        0.9 + 0.1 * (1.0 - (-(x - 0.9) * 4.0).exp())
+    }
 }
 
 /// The bar is split between the download and the restart by how long they usually take
@@ -876,17 +1236,33 @@ pub fn progress(st: &AppState, info: &Info) -> Progress {
         let (f, left) = if downloading {
             let f = p.pull.fraction();
             // From the pace so far once there is one, else the usual duration.
-            (f, if f > 0.05 { el * (1.0 - f) / f } else { e_pull - el }.max(1.0))
+            (
+                f,
+                if f > 0.05 {
+                    el * (1.0 - f) / f
+                } else {
+                    e_pull - el
+                }
+                .max(1.0),
+            )
         } else {
             (0.3 * ease(el / e_pull), (e_pull - el).max(2.0))
         };
-        let base = if p.waiting_since.is_some() { WAIT_SHARE } else { 0.0 };
+        let base = if p.waiting_since.is_some() {
+            WAIT_SHARE
+        } else {
+            0.0
+        };
         return Progress {
             pct: dl0 + (dl1 - dl0) * (base + (1.0 - base) * f),
             end: dl1,
             left,
             eta: left + e_restart + ONLINE,
-            doing: if downloading { format!("Téléchargement de l'image · {}", p.pull) } else { "Téléchargement de l'image".into() },
+            doing: if downloading {
+                format!("Téléchargement de l'image · {}", p.pull)
+            } else {
+                "Téléchargement de l'image".into()
+            },
         };
     }
     // The helper replaces DevHub's container (this page may already come from the new one).
@@ -908,7 +1284,10 @@ pub fn eta_text(secs: f64) -> String {
     } else if secs < 60.0 {
         format!("Fin dans environ {} s", ((secs / 5.0).ceil() * 5.0) as i64)
     } else {
-        format!("Fin dans environ {} min", ((secs / 60.0).round() as i64).max(1))
+        format!(
+            "Fin dans environ {} min",
+            ((secs / 60.0).round() as i64).max(1)
+        )
     }
 }
 
@@ -916,7 +1295,18 @@ pub fn eta_text(secs: f64) -> String {
 /// logs of older versions (git pull, build, compose). `failed`: the update ended in error,
 /// at the step it reached.
 pub fn steps(log: &str, failed: bool) -> Vec<Step> {
-    let mark = |needle: &str| log.lines().find(|l| l.contains(needle)).and_then(|l| l.rsplit_once('(')).and_then(|(_, r)| r.trim_end_matches(|c| c == ')' || c == ' ').trim_end_matches(" s").trim().parse::<i64>().ok());
+    let mark = |needle: &str| {
+        log.lines()
+            .find(|l| l.contains(needle))
+            .and_then(|l| l.rsplit_once('('))
+            .and_then(|(_, r)| {
+                r.trim_end_matches(|c| c == ')' || c == ' ')
+                    .trim_end_matches(" s")
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+            })
+    };
     let legacy = log.contains("== récupération du code");
     let reached = [
         log.contains("== téléchargement de l'image") || legacy,
@@ -924,30 +1314,88 @@ pub fn steps(log: &str, failed: bool) -> Vec<Step> {
         log.contains("== redémarrage") || log.contains("Recreate"),
         log.contains("== terminé"),
     ];
-    let t_build = mark("== reconstruction de DevHub").or_else(|| mark("== téléchargement de l'image"));
+    let t_build =
+        mark("== reconstruction de DevHub").or_else(|| mark("== téléchargement de l'image"));
     let t_got = mark("image GitHub récupérée");
     // Older updates reloaded a separate Caddy after compose: the build ended there.
     let t_restart = mark("== redémarrage").or_else(|| mark("== rechargement de Caddy"));
     let t_end = mark("== terminé");
-    let secs = |a: Option<i64>, b: Option<i64>| match (a, b) { (Some(a), Some(b)) if b >= a => format!("{} s", b - a), _ => String::new() };
-    let join = |v: Vec<String>| v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-    let method = if log.contains("image GitHub pas encore prête") && !reached[1] { "attente de l'image GitHub" } else if log.contains("image GitHub récupérée") { "image GitHub" } else if reached[1] { "compilation" } else { "" };
+    let secs = |a: Option<i64>, b: Option<i64>| match (a, b) {
+        (Some(a), Some(b)) if b >= a => format!("{} s", b - a),
+        _ => String::new(),
+    };
+    let join = |v: Vec<String>| {
+        v.into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let method = if log.contains("image GitHub pas encore prête") && !reached[1] {
+        "attente de l'image GitHub"
+    } else if log.contains("image GitHub récupérée") {
+        "image GitHub"
+    } else if reached[1] {
+        "compilation"
+    } else {
+        ""
+    };
     let details = [
-        if legacy { format!("git pull{}", t_build.map(|t| format!(" · {t} s")).unwrap_or_default()) } else { "image du commit".to_string() },
-        join(vec![method.to_string(), if legacy { secs(t_build, t_restart) } else { secs(t_build, t_got) }]),
+        if legacy {
+            format!(
+                "git pull{}",
+                t_build.map(|t| format!(" · {t} s")).unwrap_or_default()
+            )
+        } else {
+            "image du commit".to_string()
+        },
+        join(vec![
+            method.to_string(),
+            if legacy {
+                secs(t_build, t_restart)
+            } else {
+                secs(t_build, t_got)
+            },
+        ]),
         join(vec!["devhub".to_string(), secs(t_restart, t_end)]),
         "nouvelle version".to_string(),
     ];
-    let labels = ["Nouvelle version", "Téléchargement", "Redémarrage", "En ligne"];
+    let labels = [
+        "Nouvelle version",
+        "Téléchargement",
+        "Redémarrage",
+        "En ligne",
+    ];
     // The current step is the last one reached that has no successor yet.
-    let current = reached.iter().rposition(|r| *r).map(|i| if reached[3] { 4 } else if i == 0 { 1 } else { i }).unwrap_or(0);
+    let current = reached
+        .iter()
+        .rposition(|r| *r)
+        .map(|i| {
+            if reached[3] {
+                4
+            } else if i == 0 {
+                1
+            } else {
+                i
+            }
+        })
+        .unwrap_or(0);
     labels
         .iter()
         .enumerate()
         .map(|(i, l)| Step {
             label: l,
             detail: details[i].clone(),
-            state: if i < current { "done" } else if i == current && current < 4 { if failed { "fail" } else { "now" } } else { "todo" },
+            state: if i < current {
+                "done"
+            } else if i == current && current < 4 {
+                if failed {
+                    "fail"
+                } else {
+                    "now"
+                }
+            } else {
+                "todo"
+            },
         })
         .collect()
 }
@@ -973,17 +1421,34 @@ pub async fn stream(State(st): State<AppState>, jar: CookieJar) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Event>(64);
     tokio::spawn(async move {
         let d = &st.docker;
-        if d.inspect_container(UPDATER, None::<InspectContainerOptions>).await.is_err() {
+        if d.inspect_container(UPDATER, None::<InspectContainerOptions>)
+            .await
+            .is_err()
+        {
             let _ = tx.send(Event::default().event("idle").data("none")).await;
             return;
         }
-        if tx.send(Event::default().event("reset").data("1")).await.is_err() {
+        if tx
+            .send(Event::default().event("reset").data("1"))
+            .await
+            .is_err()
+        {
             return;
         }
-        let opts = LogsOptions::<String> { follow: true, stdout: true, stderr: true, tail: "all".into(), ..Default::default() };
+        let opts = LogsOptions::<String> {
+            follow: true,
+            stdout: true,
+            stderr: true,
+            tail: "all".into(),
+            ..Default::default()
+        };
         let mut logs = d.logs(UPDATER, Some(opts));
         while let Some(Ok(chunk)) = logs.next().await {
-            if tx.send(Event::default().event("log").data(chunk.to_string())).await.is_err() {
+            if tx
+                .send(Event::default().event("log").data(chunk.to_string()))
+                .await
+                .is_err()
+            {
                 return; // browser gone
             }
         }
@@ -996,9 +1461,15 @@ pub async fn stream(State(st): State<AppState>, jar: CookieJar) -> Response {
             .and_then(|s| s.exit_code)
             .unwrap_or(-1);
         st.update.lock().unwrap().running = false;
-        let _ = tx.send(Event::default().event("done").data(code.to_string())).await;
+        let _ = tx
+            .send(Event::default().event("done").data(code.to_string()))
+            .await;
     });
-    let s = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|e| (Ok::<_, std::convert::Infallible>(e), rx)) });
+    let s = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|e| (Ok::<_, std::convert::Infallible>(e), rx))
+    });
     Sse::new(s).keep_alive(KeepAlive::default()).into_response()
 }
 
@@ -1008,19 +1479,42 @@ mod tests {
     fn announced_restart_is_forgotten_if_it_never_comes() {
         use super::{pending_at, Restart, ANNOUNCE_TTL};
         assert_eq!(pending_at(None, 1000), None);
-        assert_eq!(pending_at(Some((Restart::Update, 1000)), 1003), Some(Restart::Update));
-        assert_eq!(pending_at(Some((Restart::Settings, 1000)), 1000 + ANNOUNCE_TTL - 1), Some(Restart::Settings));
-        assert_eq!(pending_at(Some((Restart::Update, 1000)), 1000 + ANNOUNCE_TTL), None);
+        assert_eq!(
+            pending_at(Some((Restart::Update, 1000)), 1003),
+            Some(Restart::Update)
+        );
+        assert_eq!(
+            pending_at(Some((Restart::Settings, 1000)), 1000 + ANNOUNCE_TTL - 1),
+            Some(Restart::Settings)
+        );
+        assert_eq!(
+            pending_at(Some((Restart::Update, 1000)), 1000 + ANNOUNCE_TTL),
+            None
+        );
     }
 
     #[test]
     fn only_a_new_address_skips_the_announce() {
         use super::new_address;
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert!(!new_address("dev.example.com", &s(&["--env", "DEVHUB_TLS=wildcard"])));
+        assert!(!new_address(
+            "dev.example.com",
+            &s(&["--env", "DEVHUB_TLS=wildcard"])
+        ));
         assert!(!new_address("dev.example.com", &s(&[])));
-        assert!(!new_address("dev.example.com", &s(&["--env", "DEVHUB_DOMAIN=dev.example.com"])));
-        assert!(new_address("dev.example.com", &s(&["--env", "DEVHUB_DOMAIN=203.0.113.7", "--unset", "DEVHUB_PORT_RANGE"])));
+        assert!(!new_address(
+            "dev.example.com",
+            &s(&["--env", "DEVHUB_DOMAIN=dev.example.com"])
+        ));
+        assert!(new_address(
+            "dev.example.com",
+            &s(&[
+                "--env",
+                "DEVHUB_DOMAIN=203.0.113.7",
+                "--unset",
+                "DEVHUB_PORT_RANGE"
+            ])
+        ));
     }
 
     #[test]
@@ -1041,7 +1535,13 @@ mod tests {
 
     #[test]
     fn download_fraction_follows_bytes_then_unpacking() {
-        let p = |got, total, downloaded, extracted| crate::docker::PullProgress { got, total, layers: 4, downloaded, extracted };
+        let p = |got, total, downloaded, extracted| crate::docker::PullProgress {
+            got,
+            total,
+            layers: 4,
+            downloaded,
+            extracted,
+        };
         assert_eq!(p(0, 100, 0, 0).fraction(), 0.0);
         assert!((p(50, 100, 2, 0).fraction() - 0.425).abs() < 1e-9);
         assert!((p(100, 100, 4, 2).fraction() - 0.925).abs() < 1e-9);

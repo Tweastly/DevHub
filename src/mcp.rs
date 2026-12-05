@@ -10,7 +10,11 @@ use axum::Json;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-pub async fn handle(State(st): State<AppState>, Path(token): Path<String>, Json(req): Json<Value>) -> Response {
+pub async fn handle(
+    State(st): State<AppState>,
+    Path(token): Path<String>,
+    Json(req): Json<Value>,
+) -> Response {
     let project = {
         let c = st.db.lock().unwrap();
         db::project_by_token(&c, &token).ok().flatten()
@@ -102,7 +106,11 @@ pub fn tools() -> Value {
 
 /// project_info's line for a container of a project of several containers.
 fn stack_line(stack: &str, short: &str, others: &[String]) -> String {
-    let others = if others.is_empty() { "aucun".to_string() } else { others.join(", ") };
+    let others = if others.is_empty() {
+        "aucun".to_string()
+    } else {
+        others.join(", ")
+    };
     format!("dans le projet de plusieurs conteneurs: {stack} (nom sur son réseau: {short} ; autres conteneurs, joignables par ce nom: {others})\n")
 }
 
@@ -115,11 +123,24 @@ async fn call(st: &AppState, p: &db::Project, params: &Value) -> Value {
     if p.docker_access && params["name"].as_str() != Some("project_info") {
         return text("refusé : ce projet a accès à Docker du serveur, et les assistants IA n'agissent pas sur le serveur lui-même.", true);
     }
-    project_tool(st, p, params["name"].as_str().unwrap_or(""), &params["arguments"], &db::ai_actor("URL du projet")).await
+    project_tool(
+        st,
+        p,
+        params["name"].as_str().unwrap_or(""),
+        &params["arguments"],
+        &db::ai_actor("URL du projet"),
+    )
+    .await
 }
 
 /// Tools that act inside one project's container. Shared with the admin server.
-pub async fn project_tool(st: &AppState, p: &db::Project, name: &str, a: &Value, actor: &str) -> Value {
+pub async fn project_tool(
+    st: &AppState,
+    p: &db::Project,
+    name: &str,
+    a: &Value,
+    actor: &str,
+) -> Value {
     let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
     {
         let c = st.db.lock().unwrap();
@@ -127,7 +148,12 @@ pub async fn project_tool(st: &AppState, p: &db::Project, name: &str, a: &Value,
             "run_command" => s("command"),
             _ => s("path"),
         };
-        db::audit(&c, actor, &format!("{}:{name}", p.name), &detail.chars().take(300).collect::<String>());
+        db::audit(
+            &c,
+            actor,
+            &format!("{}:{name}", p.name),
+            &detail.chars().take(300).collect::<String>(),
+        );
     }
     let d = &st.docker;
     let r: anyhow::Result<Value> = async {
@@ -244,9 +270,23 @@ mod tests {
     #[test]
     fn list_dir_without_a_shell() {
         use crate::archive::{Item, Kind};
-        let it = |p: &[&str]| Item { path: p.iter().map(|s| s.to_string()).collect(), kind: Kind::File, size: 0, mtime: 0 };
-        let items = [it(&["src"]), it(&["node_modules"]), it(&["node_modules", "x"]), it(&["src", "main.rs"]), it(&["a.txt"])];
-        assert_eq!(super::tree_lines(".", &items), ".\n./a.txt\n./src\n./src/main.rs\n");
+        let it = |p: &[&str]| Item {
+            path: p.iter().map(|s| s.to_string()).collect(),
+            kind: Kind::File,
+            size: 0,
+            mtime: 0,
+        };
+        let items = [
+            it(&["src"]),
+            it(&["node_modules"]),
+            it(&["node_modules", "x"]),
+            it(&["src", "main.rs"]),
+            it(&["a.txt"]),
+        ];
+        assert_eq!(
+            super::tree_lines(".", &items),
+            ".\n./a.txt\n./src\n./src/main.rs\n"
+        );
         assert_eq!(super::tree_lines("/srv/", &[it(&["b"])]), "/srv/\n/srv/b\n");
     }
 
@@ -254,6 +294,7 @@ mod tests {
     fn a_member_names_its_project() {
         let l = super::stack_line("boutique", "api", &["web".into(), "db".into()]);
         assert_eq!(l, "dans le projet de plusieurs conteneurs: boutique (nom sur son réseau: api ; autres conteneurs, joignables par ce nom: web, db)\n");
-        assert!(super::stack_line("solo", "solo", &[]).contains("autres conteneurs, joignables par ce nom: aucun"));
+        assert!(super::stack_line("solo", "solo", &[])
+            .contains("autres conteneurs, joignables par ce nom: aucun"));
     }
 }

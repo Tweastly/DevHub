@@ -31,7 +31,11 @@ pub async fn load(ctx: &Ctx, name: &str) -> Result<P, Response> {
         .cloned()
         .ok_or_else(|| crate::web::Oops::project(name).in_app(ctx))?;
     let d = docker::detail(&ctx.st.docker, name).await;
-    let mut s = if d.state == "running" { ctx.status(name) } else { Status::default() };
+    let mut s = if d.state == "running" {
+        ctx.status(name)
+    } else {
+        Status::default()
+    };
     s.state = d.state.clone();
     if s.mem_limit == 0 {
         s.mem_limit = p.memory_mb.unwrap_or(ctx.default_mb()) as u64 * 1_048_576;
@@ -46,10 +50,17 @@ pub fn addresses(ctx: &Ctx, x: &P) -> Vec<(String, u16)> {
     if let (Some(first), true) = (x.p.first_http(), x.p.auto_domain) {
         v.push((proxy::url_for(&ctx.st, &x.p, None), first.container));
         for m in x.p.http_ports() {
-            v.push((proxy::url_for(&ctx.st, &x.p, Some(m.container)), m.container));
+            v.push((
+                proxy::url_for(&ctx.st, &x.p, Some(m.container)),
+                m.container,
+            ));
         }
     }
-    let scheme = if ctx.st.cfg.origin.starts_with("https") { "https" } else { "http" };
+    let scheme = if ctx.st.cfg.origin.starts_with("https") {
+        "https"
+    } else {
+        "http"
+    };
     for (h, port) in &x.domains {
         v.push((format!("{scheme}://{h}"), *port));
     }
@@ -60,7 +71,11 @@ pub fn addresses(ctx: &Ctx, x: &P) -> Vec<(String, u16)> {
 fn main_url(ctx: &Ctx, x: &P) -> Option<String> {
     x.p.first_http()?;
     proxy::auto_url(&ctx.st, &x.p, None).or_else(|| {
-        let scheme = if ctx.st.cfg.origin.starts_with("https") { "https" } else { "http" };
+        let scheme = if ctx.st.cfg.origin.starts_with("https") {
+            "https"
+        } else {
+            "http"
+        };
         x.domains.first().map(|(h, _)| format!("{scheme}://{h}"))
     })
 }
@@ -103,7 +118,9 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
     // (switcher), its header is neutral, with its role's icon instead of an avatar. A project
     // of one container keeps the project's look (avatar, tinted header, « Projet »).
     let stack = ctx.stack_of(&x.p).cloned();
-    let role = stack.as_ref().map(|s| super::stack::Role::of(&x.p, super::stack::members_of(ctx, s).1.as_deref()));
+    let role = stack
+        .as_ref()
+        .map(|s| super::stack::Role::of(&x.p, super::stack::members_of(ctx, s).1.as_deref()));
     let sub = &here[base.len()..];
     let hero = html! {
             section class={"phero" @if stack.is_none() { " proj" }} {
@@ -191,15 +208,35 @@ pub fn frame(ctx: &Ctx, x: &P, tab: Tab, body: Markup) -> Markup {
             (hero)
         }
     };
-    let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into()))];
+    let mut crumbs = vec![
+        ("DevHub".to_string(), Some("/".to_string())),
+        ("Projets".into(), Some("/projects".into())),
+    ];
     if let Some(s) = &stack {
         crumbs.push((s.label().to_string(), Some(format!("/stacks/{}", s.name))));
     }
-    crumbs.push((if stack.is_some() { x.p.short_label() } else { x.p.label() }.to_string(), Some(base.clone())));
+    crumbs.push((
+        if stack.is_some() {
+            x.p.short_label()
+        } else {
+            x.p.label()
+        }
+        .to_string(),
+        Some(base.clone()),
+    ));
     if let Some(t) = title_crumb {
         crumbs.push((t.into(), None));
     }
-    render(ctx, Shell { title: x.p.label(), nav: Nav::Project(n), crumbs, actions: html! {} }, html! { div.ptint style={"--pc:" (ctx.color(n))} data-project=(n) { (head) div #pbody class=[ro.then_some("ro")] { (body) } } })
+    render(
+        ctx,
+        Shell {
+            title: x.p.label(),
+            nav: Nav::Project(n),
+            crumbs,
+            actions: html! {},
+        },
+        html! { div.ptint style={"--pc:" (ctx.color(n))} data-project=(n) { (head) div #pbody class=[ro.then_some("ro")] { (body) } } },
+    )
 }
 
 fn rebuild_form(base: &str, here: &str, n: &str, class: &str, label: Markup) -> Markup {
@@ -298,7 +335,9 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
     let back = format!("{here}#general");
     // A container of a project of several containers shows an icon, not a logo: it is
     // chosen here among `CONTAINER_ICONS` (the project keeps its logo).
-    let role = ctx.stack_of(&x.p).map(|s| super::stack::Role::of(&x.p, super::stack::members_of(ctx, s).1.as_deref()));
+    let role = ctx
+        .stack_of(&x.p)
+        .map(|s| super::stack::Role::of(&x.p, super::stack::members_of(ctx, s).1.as_deref()));
     html! {
         div.card #general {
             div.card-h { h3 { "Général" } span.sub { "nom, apparence et démarrage" } }
@@ -363,10 +402,29 @@ fn general_card(ctx: &Ctx, x: &P, base: &str, here: &str, apps: Option<&str>) ->
 /// who may change the project (as in Variables).
 fn database_card(p: &db::Project, secrets: bool, linked_by: &[String]) -> Markup {
     let copy = |v: &str, label: &str| html! { button.btn.sm type="button" data-copy=(v) aria-label={"Copier " (label)} { (icon_c("copy", "sm")) "Copier" } };
-    let Some((key, url, port)) = p.connection() else { return html! {} };
+    let Some((key, url, port)) = p.connection() else {
+        return html! {};
+    };
     let (user, pass, base) = match p.template.as_str() {
-        "postgres" => (Some(p.env.get("POSTGRES_USER").cloned().unwrap_or_else(|| "postgres".into())), p.env.get("POSTGRES_PASSWORD").cloned(), p.env.get("POSTGRES_DB").or(p.env.get("POSTGRES_USER")).cloned().or(Some("postgres".into()))),
-        "mariadb" => (Some("root".to_string()), p.env.get("MARIADB_ROOT_PASSWORD").cloned(), p.env.get("MARIADB_DATABASE").cloned()),
+        "postgres" => (
+            Some(
+                p.env
+                    .get("POSTGRES_USER")
+                    .cloned()
+                    .unwrap_or_else(|| "postgres".into()),
+            ),
+            p.env.get("POSTGRES_PASSWORD").cloned(),
+            p.env
+                .get("POSTGRES_DB")
+                .or(p.env.get("POSTGRES_USER"))
+                .cloned()
+                .or(Some("postgres".into())),
+        ),
+        "mariadb" => (
+            Some("root".to_string()),
+            p.env.get("MARIADB_ROOT_PASSWORD").cloned(),
+            p.env.get("MARIADB_DATABASE").cloned(),
+        ),
         _ => (None, None, None),
     };
     let field = |k: &str, v: &str, c: Option<Markup>| html! { div.nfield { div { span.k { (k) } span.v { (v) } } @if let Some(c) = c { (c) } } };
@@ -401,7 +459,12 @@ fn database_card(p: &db::Project, secrets: bool, linked_by: &[String]) -> Markup
     }
 }
 
-pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn overview(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     let n = &x.p.name;
@@ -414,21 +477,52 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let (series, peak, activity) = {
         let c = st.db.lock().unwrap();
         let (series, peak) = db::metrics_series(&c, n, per.since, per.span, per.buckets);
-        let (activity, _) = db::audit_query(&c, &db::AuditFilter { project: Some(n.clone()), ..Default::default() }, 30, 0);
+        let (activity, _) = db::audit_query(
+            &c,
+            &db::AuditFilter {
+                project: Some(n.clone()),
+                ..Default::default()
+            },
+            30,
+            0,
+        );
         (series, peak, activity)
     };
     let up_hours = series.iter().filter(|v| v.is_some()).count();
     let last_restart = activity.iter().find(|r| {
         let l = event(&names, &r.action, &r.detail).label;
-        matches!(l.as_str(), "project.restart" | "project.start" | "project.rebuild" | "project.create" | "project_action")
+        matches!(
+            l.as_str(),
+            "project.restart"
+                | "project.start"
+                | "project.rebuild"
+                | "project.create"
+                | "project_action"
+        )
     });
     let (d, reach) = (&st.docker, st.reach());
-    let checks = futures_util::future::join_all(x.p.ports.iter().map(|m| async move { m.udp || docker::port_open(d, reach, n, m.container, m.host).await })).await;
-    let logs = if x.s.state == "absent" { String::new() } else { docker::logs(&st.docker, n, 60).await };
+    let checks = futures_util::future::join_all(x.p.ports.iter().map(|m| async move {
+        m.udp || docker::port_open(d, reach, n, m.container, m.host).await
+    }))
+    .await;
+    let logs = if x.s.state == "absent" {
+        String::new()
+    } else {
+        docker::logs(&st.docker, n, 60).await
+    };
     let mcp_url = format!("{}/mcp/{}", st.cfg.origin, x.p.mcp_token);
-    let minecraft = if x.p.is_game() { Some(minecraft_card(&st, &x).await) } else { None };
+    let minecraft = if x.p.is_game() {
+        Some(minecraft_card(&st, &x).await)
+    } else {
+        None
+    };
     let base = format!("/projects/{n}");
-    let linked_by: Vec<String> = ctx.projects.iter().filter(|o| o.links.contains(n)).map(|o| o.name.clone()).collect();
+    let linked_by: Vec<String> = ctx
+        .projects
+        .iter()
+        .filter(|o| o.links.contains(n))
+        .map(|o| o.name.clone())
+        .collect();
     let followed = super::containers::followed_section(&ctx, n).await;
 
     let body = html! {
@@ -537,7 +631,11 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
 
 async fn dns_status(apps: &str) -> Option<String> {
     let probe = format!("devhub-dns-check.{apps}:443");
-    let r = tokio::time::timeout(std::time::Duration::from_millis(1500), tokio::net::lookup_host(probe)).await;
+    let r = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        tokio::net::lookup_host(probe),
+    )
+    .await;
     match r {
         Ok(Ok(mut it)) => it.next().map(|a| a.ip().to_string()),
         _ => None,
@@ -550,9 +648,22 @@ async fn dns_status(apps: &str) -> Option<String> {
 /// reach it, and linking another one.
 fn links_section(ctx: &Ctx, p: &db::Project, base: &str, here: &str, manages: bool) -> Markup {
     let by_name = |n: &str| ctx.projects.iter().find(|o| o.name == n);
-    let port_of = |o: &db::Project| o.connection().map(|c| c.2).or_else(|| o.ports.first().map(|m| m.container));
-    let incoming: Vec<&str> = ctx.projects.iter().filter(|o| o.links.contains(&p.name)).map(|o| o.name.as_str()).collect();
-    let candidates: Vec<&db::Project> = ctx.projects.iter().filter(|o| o.name != p.name && !p.links.contains(&o.name)).collect();
+    let port_of = |o: &db::Project| {
+        o.connection()
+            .map(|c| c.2)
+            .or_else(|| o.ports.first().map(|m| m.container))
+    };
+    let incoming: Vec<&str> = ctx
+        .projects
+        .iter()
+        .filter(|o| o.links.contains(&p.name))
+        .map(|o| o.name.as_str())
+        .collect();
+    let candidates: Vec<&db::Project> = ctx
+        .projects
+        .iter()
+        .filter(|o| o.name != p.name && !p.links.contains(&o.name))
+        .collect();
     html! {
         section.card.card-b.nlinks {
             div.nhero-h {
@@ -601,7 +712,12 @@ fn links_section(ctx: &Ctx, p: &db::Project, base: &str, here: &str, manages: bo
     }
 }
 
-pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn network(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let password_mode = crate::auth::password_mode(&st);
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
@@ -612,11 +728,19 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
     let running = x.s.state == "running";
     let since = {
         let c = st.db.lock().unwrap();
-        db::audit_query(&c, &db::AuditFilter { project: Some(n.clone()), ..Default::default() }, 50, 0)
-            .0
-            .into_iter()
-            .find(|r| r.action == "project.set-public")
-            .map(|r| r.ts)
+        db::audit_query(
+            &c,
+            &db::AuditFilter {
+                project: Some(n.clone()),
+                ..Default::default()
+            },
+            50,
+            0,
+        )
+        .0
+        .into_iter()
+        .find(|r| r.action == "project.set-public")
+        .map(|r| r.ts)
     };
     let dns = match &st.cfg.apps_domain {
         Some(a) => dns_status(a).await,
@@ -626,24 +750,47 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
     let (d, reach) = (&st.docker, st.reach());
     // Something listening? (UDP can't be probed: Bedrock answers its own ping, shown in the hero.)
     let open = futures_util::future::join_all(x.p.ports.iter().map(|m| async move {
-        if !running { Some(false) } else if m.udp { None } else { Some(docker::port_open(d, reach, n, m.container, m.host).await) }
+        if !running {
+            Some(false)
+        } else if m.udp {
+            None
+        } else {
+            Some(docker::port_open(d, reach, n, m.container, m.host).await)
+        }
     }))
     .await;
-    let game = if x.p.is_game() { game_status(&st, &x).await } else { None };
-    let https = futures_util::future::join_all(x.domains.iter().map(|(h, _)| crate::tls::status(h))).await;
+    let game = if x.p.is_game() {
+        game_status(&st, &x).await
+    } else {
+        None
+    };
+    let https =
+        futures_util::future::join_all(x.domains.iter().map(|(h, _)| crate::tls::status(h))).await;
     // A Bedrock server that answered its ping is listening on its UDP port.
-    let open: Vec<Option<bool>> = open.into_iter().zip(&x.p.ports).map(|(o, m)| if m.udp && game.is_some() { Some(true) } else { o }).collect();
+    let open: Vec<Option<bool>> = open
+        .into_iter()
+        .zip(&x.p.ports)
+        .map(|(o, m)| {
+            if m.udp && game.is_some() {
+                Some(true)
+            } else {
+                o
+            }
+        })
+        .collect();
     let game_port = x.p.public_ports().next().cloned();
     let host_of = |url: &str| url.split("://").nth(1).unwrap_or(url).to_string();
     let auto = x.p.auto_domain;
     let site = main_url(&ctx, &x).unwrap_or_default();
     let auto_host = host_of(&proxy::url_for(&st, &x.p, None));
     let err = q.get("err");
-    let state = |o: Option<bool>| html! {
-        @match o {
-            Some(true) => span.nstate { span.dot.running {} "Répond" },
-            Some(false) => span.nstate.dim { span.dot.exited {} @if running { "Rien n'écoute" } @else { "Arrêté" } },
-            None => span.nstate.dim { "—" },
+    let state = |o: Option<bool>| {
+        html! {
+            @match o {
+                Some(true) => span.nstate { span.dot.running {} "Répond" },
+                Some(false) => span.nstate.dim { span.dot.exited {} @if running { "Rien n'écoute" } @else { "Arrêté" } },
+                None => span.nstate.dim { "—" },
+            }
         }
     };
     let copy = |v: &str, label: &str| html! { button.btn.sm type="button" data-copy=(v) aria-label={"Copier " (label)} { (icon_c("copy", "sm")) "Copier" } };
@@ -874,12 +1021,29 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
 
 /// Size of /workspace for the delete card. `du` walks the whole tree (seconds on a
 /// Minecraft world or node_modules), so the page fetches it after it has rendered.
-pub async fn workspace_size(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<String, Response> {
+pub async fn workspace_size(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<String, Response> {
     crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
-    let out = docker::exec(&st.docker, &name, "du -sh /workspace 2>/dev/null | cut -f1", Some("/"), std::time::Duration::from_secs(10)).await;
+    let out = docker::exec(
+        &st.docker,
+        &name,
+        "du -sh /workspace 2>/dev/null | cut -f1",
+        Some("/"),
+        std::time::Duration::from_secs(10),
+    )
+    .await;
     Ok(out
         .ok()
-        .map(|r| r.output.trim().replace('K', " Ko").replace('M', " Mo").replace('G', " Go"))
+        .map(|r| {
+            r.output
+                .trim()
+                .replace('K', " Ko")
+                .replace('M', " Mo")
+                .replace('G', " Go")
+        })
         .filter(|s| !s.is_empty())
         .map(|s| format!(", {s}"))
         .unwrap_or_default())
@@ -897,7 +1061,11 @@ pub fn console(ctx: &Ctx, x: &P, tall: bool, logs: &str) -> Markup {
     // Services (PocketMine, custom images run as a service) read the console on stdin.
     let stdin = x.p.is_service() && x.p.template != "minecraft";
     let running = x.s.state == "running";
-    let can = if game { ctx.profile.manages(n) } else { ctx.profile.shell(n) };
+    let can = if game {
+        ctx.profile.manages(n)
+    } else {
+        ctx.profile.shell(n)
+    };
     let id = if tall { "console-tall" } else { "console" };
     html! {
         div.term.console {
@@ -944,8 +1112,14 @@ pub async fn console_run(
 ) -> Response {
     use axum::Json;
     use serde_json::json;
-    let Ok(p) = crate::ops::load(&st, &name) else { return StatusCode::NOT_FOUND.into_response() };
-    let need = if p.is_game() { crate::auth::Need::Manage } else { crate::auth::Need::Shell };
+    let Ok(p) = crate::ops::load(&st, &name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let need = if p.is_game() {
+        crate::auth::Need::Manage
+    } else {
+        crate::auth::Need::Shell
+    };
     let who = match crate::auth::require_project(&st, &jar, &name, need) {
         Ok(w) => w,
         Err(r) => return r,
@@ -956,7 +1130,12 @@ pub async fn console_run(
     }
     if p.is_service() && !p.is_game() {
         // A custom image run as a service: the line goes to its stdin, its answer to the logs.
-        db::audit(&st.db.lock().unwrap(), &who.actor(), &format!("{name}:console"), cmd);
+        db::audit(
+            &st.db.lock().unwrap(),
+            &who.actor(),
+            &format!("{name}:console"),
+            cmd,
+        );
         return Json(match stdin_command(&st, &name, cmd).await {
             Ok(out) => json!({ "ok": true, "output": out, "in_logs": true }),
             Err(e) => json!({ "ok": false, "output": e, "in_logs": false }),
@@ -964,7 +1143,12 @@ pub async fn console_run(
         .into_response();
     }
     if p.is_game() {
-        db::audit(&st.db.lock().unwrap(), &who.actor(), &format!("{name}:console"), cmd);
+        db::audit(
+            &st.db.lock().unwrap(),
+            &who.actor(),
+            &format!("{name}:console"),
+            cmd,
+        );
         let in_logs = p.template == "pocketmine";
         return Json(match mc_command(&st, &name, cmd).await {
             Ok(out) => json!({ "ok": true, "output": out, "in_logs": in_logs }),
@@ -972,32 +1156,67 @@ pub async fn console_run(
         })
         .into_response();
     }
-    db::audit(&st.db.lock().unwrap(), &who.actor(), &format!("{name}:run_command"), cmd);
-    match docker::exec(&st.docker, &name, cmd, Some("/workspace"), std::time::Duration::from_secs(60)).await {
+    db::audit(
+        &st.db.lock().unwrap(),
+        &who.actor(),
+        &format!("{name}:run_command"),
+        cmd,
+    );
+    match docker::exec(
+        &st.docker,
+        &name,
+        cmd,
+        Some("/workspace"),
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    {
         Ok(r) => {
             let mut out = r.output.trim_end().to_string();
             let note = if r.timed_out {
-                Some("[arrêté après 60 s : lance les commandes longues dans le shell interactif]".to_string())
+                Some(
+                    "[arrêté après 60 s : lance les commandes longues dans le shell interactif]"
+                        .to_string(),
+                )
             } else {
                 (r.exit_code != 0).then(|| format!("[code de sortie {}]", r.exit_code))
             };
             if let Some(n) = note {
-                out = if out.is_empty() { n } else { format!("{out}\n{n}") };
+                out = if out.is_empty() {
+                    n
+                } else {
+                    format!("{out}\n{n}")
+                };
             }
-            Json(json!({ "ok": r.exit_code == 0 && !r.timed_out, "output": out, "in_logs": false })).into_response()
+            Json(json!({ "ok": r.exit_code == 0 && !r.timed_out, "output": out, "in_logs": false }))
+                .into_response()
         }
-        Err(e) => Json(json!({ "ok": false, "output": format!("{e:#}"), "in_logs": false })).into_response(),
+        Err(e) => Json(json!({ "ok": false, "output": format!("{e:#}"), "in_logs": false }))
+            .into_response(),
     }
 }
 
-pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
+pub async fn terminal(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     let n = &x.p.name;
-    let logs = if x.s.state == "absent" { String::new() } else { docker::logs(&st.docker, n, 400).await };
+    let logs = if x.s.state == "absent" {
+        String::new()
+    } else {
+        docker::logs(&st.docker, n, 400).await
+    };
     let shell = ctx.profile.shell(n);
     // An image without a shell (distroless, scratch): say so instead of a terminal that can't open.
-    let no_shell = shell && x.s.state == "running" && matches!(docker::shell_of(&st.docker, &docker::container_name(n)).await, Ok(None));
+    let no_shell = shell
+        && x.s.state == "running"
+        && matches!(
+            docker::shell_of(&st.docker, &docker::container_name(n)).await,
+            Ok(None)
+        );
     let body = html! {
         (console(&ctx, &x, true, &logs))
         p.help style="margin:10px 0 24px" {
@@ -1030,12 +1249,20 @@ pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     Ok(frame(&ctx, &x, Tab::Terminal, body))
 }
 
-pub async fn logs(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
+pub async fn logs(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     let n = &x.p.name;
     let base = format!("/projects/{n}");
-    let logs = if x.s.state == "absent" { String::new() } else { docker::logs(&st.docker, n, 400).await };
+    let logs = if x.s.state == "absent" {
+        String::new()
+    } else {
+        docker::logs(&st.docker, n, 400).await
+    };
     let body = html! {
         div.row style="margin-bottom:14px" {
             span.label { "Journaux du conteneur" }
@@ -1103,7 +1330,10 @@ if(location.hash==='#shell'){det.open=true}
 
 pub(super) fn is_secret(key: &str) -> bool {
     let k = key.to_ascii_uppercase();
-    ["SECRET", "KEY", "TOKEN", "PASSWORD", "PASS", "PRIVATE"].iter().any(|w| k.contains(w)) || k.ends_with("_URL") && k.contains("DATABASE")
+    ["SECRET", "KEY", "TOKEN", "PASSWORD", "PASS", "PRIVATE"]
+        .iter()
+        .any(|w| k.contains(w))
+        || k.ends_with("_URL") && k.contains("DATABASE")
 }
 
 pub(super) fn mask(v: &str) -> String {
@@ -1115,7 +1345,12 @@ pub(super) fn mask(v: &str) -> String {
     }
 }
 
-pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn settings(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
@@ -1125,7 +1360,12 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let h = &ctx.host;
     let def_mb = ctx.default_mb();
     let def_cpu = ctx.default_cpus();
-    let others: i64 = ctx.projects.iter().filter(|p| &p.name != n).map(|p| p.memory_mb.unwrap_or(def_mb)).sum();
+    let others: i64 = ctx
+        .projects
+        .iter()
+        .filter(|p| &p.name != n)
+        .map(|p| p.memory_mb.unwrap_or(def_mb))
+        .sum();
     let all_mb = others + x.p.memory_mb.unwrap_or(def_mb);
     let all_cpu: f64 = ctx.projects.iter().map(|p| p.cpus.unwrap_or(def_cpu)).sum();
     let mem_max = mb(x.s.mem_limit);
@@ -1317,7 +1557,11 @@ fn docker_access_row(x: &P, base: &str, here: &str) -> Markup {
     }
 }
 
-pub async fn logs_download(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Response, Response> {
+pub async fn logs_download(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Response, Response> {
     let ctx = ctx(&st, &jar)?;
     if !ctx.projects.iter().any(|p| p.name == name) {
         return Err(StatusCode::NOT_FOUND.into_response());
@@ -1325,8 +1569,14 @@ pub async fn logs_download(State(st): State<AppState>, jar: CookieJar, Path(name
     let logs = docker::logs(&st.docker, &name, 20000).await;
     Ok((
         [
-            (header::CONTENT_TYPE, "text/plain; charset=utf-8".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}-logs.txt\"")),
+            (
+                header::CONTENT_TYPE,
+                "text/plain; charset=utf-8".to_string(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}-logs.txt\""),
+            ),
         ],
         logs,
     )
@@ -1345,18 +1595,40 @@ struct McStatus {
 }
 
 async fn mc_status(st: &AppState, name: &str) -> Option<McStatus> {
-    let r = docker::exec(&st.docker, name, "mc-monitor status --host 127.0.0.1 --port 25565 2>&1", Some("/"), std::time::Duration::from_secs(4)).await.ok()?;
+    let r = docker::exec(
+        &st.docker,
+        name,
+        "mc-monitor status --host 127.0.0.1 --port 25565 2>&1",
+        Some("/"),
+        std::time::Duration::from_secs(4),
+    )
+    .await
+    .ok()?;
     if r.exit_code != 0 || !r.output.contains("online=") {
         return None;
     }
     // Values can contain spaces ("version=Paper 26.3"): read up to the next " key=".
     let field = |k: &str| {
         let rest = r.output.split(&format!("{k}=")).nth(1).unwrap_or("?");
-        let end = ["version=", "online=", "max=", "motd="].iter().filter_map(|n| rest.find(&format!(" {n}"))).min().unwrap_or(rest.len());
+        let end = ["version=", "online=", "max=", "motd="]
+            .iter()
+            .filter_map(|n| rest.find(&format!(" {n}")))
+            .min()
+            .unwrap_or(rest.len());
         rest[..end].trim().trim_matches('\'').to_string()
     };
-    let motd = r.output.split("motd=").nth(1).map(|m| m.trim().trim_matches('\'').to_string()).unwrap_or_default();
-    Some(McStatus { version: field("version"), online: field("online"), max: field("max"), motd })
+    let motd = r
+        .output
+        .split("motd=")
+        .nth(1)
+        .map(|m| m.trim().trim_matches('\'').to_string())
+        .unwrap_or_default();
+    Some(McStatus {
+        version: field("version"),
+        online: field("online"),
+        max: field("max"),
+        motd,
+    })
 }
 
 /// Server card at the top of a game project: address to share, players, console.
@@ -1370,7 +1642,12 @@ async fn game_status(st: &AppState, x: &P) -> Option<McStatus> {
         let m = x.p.public_ports().find(|m| m.udp)?;
         docker::bedrock_ping(&st.docker, st.reach(), &x.p.name, m.container, m.host)
             .await
-            .map(|s| McStatus { version: s.version, online: s.online, max: s.max, motd: s.motd })
+            .map(|s| McStatus {
+                version: s.version,
+                online: s.online,
+                max: s.max,
+                motd: s.motd,
+            })
     } else {
         mc_status(st, &x.p.name).await
     }
@@ -1386,7 +1663,11 @@ async fn minecraft_card(st: &AppState, x: &P) -> Markup {
     let status = game_status(st, x).await;
     let host = proxy::public_host(st);
     let env = |k: &str| x.p.env.get(k).cloned().unwrap_or_else(|| "?".into());
-    let (proto, default_port) = if bedrock { ("udp", 19132) } else { ("tcp", 25565) };
+    let (proto, default_port) = if bedrock {
+        ("udp", 19132)
+    } else {
+        ("tcp", 25565)
+    };
     html! {
         div.card style="margin-bottom:20px" {
             div.card-h {
@@ -1446,7 +1727,9 @@ pub async fn stdin_command(st: &AppState, name: &str, cmd: &str) -> Result<Strin
     let since = db::now();
     docker::console_write(&st.docker, name, cmd)
         .await
-        .map_err(|e| format!("entrée standard indisponible (clique sur Recréer pour l'activer) : {e:#}"))?;
+        .map_err(|e| {
+            format!("entrée standard indisponible (clique sur Recréer pour l'activer) : {e:#}")
+        })?;
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
     Ok(docker::logs_since(&st.docker, name, since).await)
 }
@@ -1457,7 +1740,9 @@ pub async fn mc_command(st: &AppState, name: &str, cmd: &str) -> Result<String, 
     if cmd.is_empty() || cmd.len() > 300 || cmd.contains(['\n', '\r']) {
         return Err("commande invalide".into());
     }
-    let pocketmine = crate::ops::load(st, name).map(|p| p.template == "pocketmine").unwrap_or(false);
+    let pocketmine = crate::ops::load(st, name)
+        .map(|p| p.template == "pocketmine")
+        .unwrap_or(false);
     let r = if pocketmine {
         // PocketMine reads commands on its stdin; its answer shows up in the logs.
         let out = stdin_command(st, name, cmd).await?;
@@ -1471,12 +1756,22 @@ pub async fn mc_command(st: &AppState, name: &str, cmd: &str) -> Result<String, 
             .filter(|l| !l.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        docker::ExecResult { exit_code: 0, output: out, timed_out: false }
+        docker::ExecResult {
+            exit_code: 0,
+            output: out,
+            timed_out: false,
+        }
     } else {
         let quoted = format!("'{}'", cmd.replace('\'', "'\\''"));
-        docker::exec(&st.docker, name, &format!("rcon-cli {quoted}"), Some("/"), std::time::Duration::from_secs(10))
-            .await
-            .map_err(|e| format!("{e:#}"))?
+        docker::exec(
+            &st.docker,
+            name,
+            &format!("rcon-cli {quoted}"),
+            Some("/"),
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?
     };
     let mut out = String::new();
     let mut chars = r.output.chars().peekable();
@@ -1503,18 +1798,34 @@ pub async fn mc_command(st: &AppState, name: &str, cmd: &str) -> Result<String, 
     }
     let out = out.trim().to_string();
     if r.exit_code != 0 {
-        return Err(if out.is_empty() { "le serveur ne répond pas encore (RCON)".into() } else { out });
+        return Err(if out.is_empty() {
+            "le serveur ne répond pas encore (RCON)".into()
+        } else {
+            out
+        });
     }
-    Ok(if out.is_empty() { "(commande exécutée, pas de réponse)".into() } else { out })
+    Ok(if out.is_empty() {
+        "(commande exécutée, pas de réponse)".into()
+    } else {
+        out
+    })
 }
 
 // ---------- Volumes ----------
 
-pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn volumes(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     let base = format!("/projects/{}", x.p.name);
-    let (vols, image_vols) = tokio::join!(super::volumes::list(&st), crate::docker::image_volumes(&st.docker, &x.p.image));
+    let (vols, image_vols) = tokio::join!(
+        super::volumes::list(&st),
+        crate::docker::image_volumes(&st.docker, &x.p.image)
+    );
     let here = format!("{base}/volumes");
     let map = super::volmap::section(&ctx, &x.p.name, &vols, &here).await;
     let body = html! {
@@ -1531,5 +1842,9 @@ pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
 /// "limite " before a number: a lowercase word alone, which the dictionary only translates
 /// as a whole text.
 fn limit_word() -> &'static str {
-    if crate::i18n::en() { "limit " } else { "limite " }
+    if crate::i18n::en() {
+        "limit "
+    } else {
+        "limite "
+    }
 }

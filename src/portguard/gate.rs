@@ -21,8 +21,12 @@ const BINARY: &str = "devhub-bedrock-gate";
 /// The gate's signaling, on loopback only.
 const SIGNAL: &str = "127.0.0.1:47132";
 
-fn udp_port() -> u16 {
-    std::env::var("DEVHUB_BEDROCK_GATE_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(19140)
+/// The gate's public UDP port: DevHub keeps it from projects (`ops::map_ports`).
+pub fn udp_port() -> u16 {
+    std::env::var("DEVHUB_BEDROCK_GATE_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(19140)
 }
 
 /// Started once (then supervised): None if it can't run here (no binary, no public IPv4).
@@ -70,7 +74,11 @@ async fn ready(st: &AppState) -> Option<SocketAddr> {
 }
 
 fn which(name: &str) -> Option<std::path::PathBuf> {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
+    std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join(name))
+            .find(|f| f.is_file())
+    })
 }
 
 async fn supervise(ip: IpAddr, key: String) {
@@ -78,7 +86,16 @@ async fn supervise(ip: IpAddr, key: String) {
     loop {
         let started = std::time::Instant::now();
         let child = tokio::process::Command::new(BINARY)
-            .args(["-signal", SIGNAL, "-udp", &format!("0.0.0.0:{}", udp_port()), "-public-ip", &ip.to_string(), "-key", &key])
+            .args([
+                "-signal",
+                SIGNAL,
+                "-udp",
+                &format!("0.0.0.0:{}", udp_port()),
+                "-public-ip",
+                &ip.to_string(),
+                "-key",
+                &key,
+            ])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -89,7 +106,10 @@ async fn supervise(ip: IpAddr, key: String) {
                     tokio::spawn(async move {
                         let mut lines = tokio::io::BufReader::new(e);
                         let mut line = String::new();
-                        while tokio::io::AsyncBufReadExt::read_line(&mut lines, &mut line).await.is_ok_and(|n| n > 0) {
+                        while tokio::io::AsyncBufReadExt::read_line(&mut lines, &mut line)
+                            .await
+                            .is_ok_and(|n| n > 0)
+                        {
                             tracing::warn!("porte Bedrock : {}", line.trim_end());
                             line.clear();
                         }
@@ -102,7 +122,11 @@ async fn supervise(ip: IpAddr, key: String) {
             }
             Err(e) => tracing::warn!("porte Bedrock : ne démarre pas ({e})"),
         }
-        wait = if started.elapsed() > Duration::from_secs(60) { 1 } else { (wait * 2).min(60) };
+        wait = if started.elapsed() > Duration::from_secs(60) {
+            1
+        } else {
+            (wait * 2).min(60)
+        };
         tokio::time::sleep(Duration::from_secs(wait)).await;
     }
 }
@@ -110,7 +134,10 @@ async fn supervise(ip: IpAddr, key: String) {
 /// The first request with DevHub's header put right after its request line.
 pub fn with_message(first: &[u8], message: &str) -> Option<Vec<u8>> {
     let end = first.windows(2).position(|w| w == b"\r\n")? + 2;
-    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, message.as_bytes());
+    let b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        message.as_bytes(),
+    );
     let mut out = Vec::with_capacity(first.len() + b64.len() + 24);
     out.extend_from_slice(&first[..end]);
     out.extend_from_slice(format!("X-DevHub-Message: {b64}\r\n").as_bytes());
@@ -128,13 +155,23 @@ pub async fn relay(st: &AppState, mut s: TcpStream, mut first: Vec<u8>, message:
             _ => return false,
         }
     }
-    let Some(head) = with_message(&first, message) else { return false };
-    let Some(addr) = ready(st).await else { return false };
-    let Ok(mut up) = TcpStream::connect(addr).await else { return false };
+    let Some(head) = with_message(&first, message) else {
+        return false;
+    };
+    let Some(addr) = ready(st).await else {
+        return false;
+    };
+    let Ok(mut up) = TcpStream::connect(addr).await else {
+        return false;
+    };
     if up.write_all(&head).await.is_err() {
         return false;
     }
-    let _ = tokio::time::timeout(Duration::from_secs(30), tokio::io::copy_bidirectional(&mut s, &mut up)).await;
+    let _ = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::io::copy_bidirectional(&mut s, &mut up),
+    )
+    .await;
     true
 }
 
@@ -143,7 +180,9 @@ mod tests {
     #[test]
     fn the_message_goes_right_after_the_request_line() {
         let req = b"POST /v1/join/123 HTTP/1.1\r\nHost: play.example.com:19132\r\nX-DevHub-Message: bWluZQ==\r\n\r\nv=0";
-        let out = String::from_utf8(super::with_message(req, "Va sur dev.example.com/a/K7F3QZ").unwrap()).unwrap();
+        let out =
+            String::from_utf8(super::with_message(req, "Va sur dev.example.com/a/K7F3QZ").unwrap())
+                .unwrap();
         assert!(out.starts_with("POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Message: VmEgc3VyIGRldi5leGFtcGxlLmNvbS9hL0s3RjNRWg==\r\nHost:"), "{out}");
         assert!(out.ends_with("\r\n\r\nv=0"));
         assert!(super::with_message(b"POST /v1/join/1", "x").is_none());

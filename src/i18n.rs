@@ -44,7 +44,11 @@ pub fn wants_en(h: &HeaderMap) -> bool {
         .find_map(|c| c.trim().strip_prefix("lang=").map(str::to_owned));
     match chosen.as_deref() {
         Some(l) => l == "en",
-        None => browser_en(h.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or("")),
+        None => browser_en(
+            h.get(header::ACCEPT_LANGUAGE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or(""),
+        ),
     }
 }
 
@@ -55,7 +59,10 @@ fn browser_en(accept: &str) -> bool {
         .filter_map(|part| {
             let mut it = part.split(';');
             let tag = it.next()?.trim().to_ascii_lowercase();
-            let q = it.find_map(|p| p.trim().strip_prefix("q=")).and_then(|q| q.parse::<f32>().ok()).unwrap_or(1.0);
+            let q = it
+                .find_map(|p| p.trim().strip_prefix("q="))
+                .and_then(|q| q.parse::<f32>().ok())
+                .unwrap_or(1.0);
             (!tag.is_empty() && tag != "*" && q > 0.0).then_some((tag, q))
         })
         .fold(None::<(String, f32)>, |best, (tag, q)| match best {
@@ -81,7 +88,10 @@ pub struct Dict {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn word(c: char) -> bool {
@@ -95,7 +105,9 @@ impl Dict {
             if line.starts_with('#') {
                 continue;
             }
-            let Some((fr, en)) = line.split_once('\t') else { continue };
+            let Some((fr, en)) = line.split_once('\t') else {
+                continue;
+            };
             let (fr, node) = fr.strip_prefix('>').map_or((fr, false), |f| (f, true));
             let unescape = |s: &str| s.replace("\\n", "\n").replace("\\\\", "\\");
             // A typographic apostrophe: an English one would end a quoted JavaScript string.
@@ -104,13 +116,24 @@ impl Dict {
                 continue;
             }
             let t = fr.trim();
-            let strict = !t.contains(char::is_whitespace) && t.chars().next().is_some_and(char::is_lowercase);
+            let strict = !t.contains(char::is_whitespace)
+                && t.chars().next().is_some_and(char::is_lowercase);
             // As written in the code (scripts, JSON), and as maud escapes it in the page.
             let (efr, een) = (escape(&fr), escape(&en));
             if efr != fr {
-                entries.push(Entry { fr: efr, en: een, strict, node });
+                entries.push(Entry {
+                    fr: efr,
+                    en: een,
+                    strict,
+                    node,
+                });
             }
-            entries.push(Entry { fr, en, strict, node });
+            entries.push(Entry {
+                fr,
+                en,
+                strict,
+                node,
+            });
         }
         let mut index: HashMap<[u8; 2], Vec<usize>> = HashMap::new();
         for (i, e) in entries.iter().enumerate() {
@@ -134,14 +157,42 @@ impl Dict {
         let open = |c: Option<char>| match c {
             None => false,
             Some(c) if !e.strict => word(c),
-            Some(c) => !matches!(c, '>' | '"' | '\'' | '`' | '(' | '[' | '«' | '“' | '·' | '|'),
+            Some(c) => !matches!(
+                c,
+                '>' | '"' | '\'' | '`' | '(' | '[' | '«' | '“' | '·' | '|'
+            ),
         };
         let close = |c: Option<char>| match c {
             None => false,
             Some(c) if !e.strict => word(c),
-            Some(c) => !matches!(c, '<' | '"' | '\'' | '`' | ')' | ']' | '»' | '”' | '·' | '|' | '.' | ',' | ':' | ';' | '!' | '?' | '…'),
+            Some(c) => !matches!(
+                c,
+                '<' | '"'
+                    | '\''
+                    | '`'
+                    | ')'
+                    | ']'
+                    | '»'
+                    | '”'
+                    | '·'
+                    | '|'
+                    | '.'
+                    | ','
+                    | ':'
+                    | ';'
+                    | '!'
+                    | '?'
+                    | '…'
+            ),
         };
-        let (prev, next) = if e.strict { (before.trim_end().chars().next_back(), after.trim_start().chars().next()) } else { (before.chars().next_back(), after.chars().next()) };
+        let (prev, next) = if e.strict {
+            (
+                before.trim_end().chars().next_back(),
+                after.trim_start().chars().next(),
+            )
+        } else {
+            (before.chars().next_back(), after.chars().next())
+        };
         let (first, last) = (e.fr.chars().next(), e.fr.chars().next_back());
         !(first.is_some_and(word) && open(prev) || last.is_some_and(word) && close(next))
     }
@@ -155,7 +206,8 @@ impl Dict {
                 if let Some(c) = self.index.get(&[b[i], b[i + 1]]) {
                     for &k in c {
                         let e = &self.entries[k];
-                        if b[i..].starts_with(e.fr.as_bytes()) && self.fits(s, i, i + e.fr.len(), e) {
+                        if b[i..].starts_with(e.fr.as_bytes()) && self.fits(s, i, i + e.fr.len(), e)
+                        {
                             out.push_str(&s[last..i]);
                             out.push_str(&e.en);
                             i += e.fr.len();
@@ -194,7 +246,11 @@ impl Dict {
                 i = e;
                 continue;
             }
-            let name: String = s[i + 1..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '!').collect::<String>().to_ascii_lowercase();
+            let name: String = s[i + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '!')
+                .collect::<String>()
+                .to_ascii_lowercase();
             i += self.tag(&s[i..], &mut out);
             let raw = match name.as_str() {
                 "script" => Some((true, "</script")),
@@ -205,7 +261,11 @@ impl Dict {
             };
             if let Some((translate, end)) = raw {
                 let e = find_ci(&s[i..], end).map_or(s.len(), |k| i + k);
-                if translate { self.text(&s[i..e], &mut out) } else { out.push_str(&s[i..e]) }
+                if translate {
+                    self.text(&s[i..e], &mut out)
+                } else {
+                    out.push_str(&s[i..e])
+                }
                 i = e;
             }
         }
@@ -260,13 +320,22 @@ impl Dict {
                 k += 1;
             }
             out.push_str(&t[vs..k]);
-            let read = matches!(name.as_str(), "title" | "aria-label" | "placeholder" | "alt" | "label" | "content")
-                || name.starts_with("data-") && name != "data-copy";
+            let read = matches!(
+                name.as_str(),
+                "title" | "aria-label" | "placeholder" | "alt" | "label" | "content"
+            ) || name.starts_with("data-") && name != "data-copy";
             if k < n && (b[k] == b'"' || b[k] == b'\'') {
                 let q = b[k];
-                let e = t[k + 1..].bytes().position(|c| c == q).map_or(n, |p| k + 1 + p);
+                let e = t[k + 1..]
+                    .bytes()
+                    .position(|c| c == q)
+                    .map_or(n, |p| k + 1 + p);
                 out.push(q as char);
-                if read { self.text(&t[k + 1..e], out) } else { out.push_str(&t[k + 1..e]) }
+                if read {
+                    self.text(&t[k + 1..e], out)
+                } else {
+                    out.push_str(&t[k + 1..e])
+                }
                 if e < n {
                     out.push(q as char);
                 }
@@ -283,14 +352,23 @@ impl Dict {
 
     /// The ok/err messages of a redirect's address, shown by the next page.
     fn location(&self, loc: &str) -> Option<String> {
-        let (base, frag) = loc.split_once('#').map_or((loc, String::new()), |(b, f)| (b, format!("#{f}")));
+        let (base, frag) = loc
+            .split_once('#')
+            .map_or((loc, String::new()), |(b, f)| (b, format!("#{f}")));
         let (path, query) = base.split_once('?')?;
-        if !query.split('&').any(|p| p.starts_with("ok=") || p.starts_with("err=")) {
+        if !query
+            .split('&')
+            .any(|p| p.starts_with("ok=") || p.starts_with("err="))
+        {
             return None;
         }
         let mut q = url::form_urlencoded::Serializer::new(String::new());
         for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
-            let v = if k == "ok" || k == "err" { self.plain(&v) } else { v.into_owned() };
+            let v = if k == "ok" || k == "err" {
+                self.plain(&v)
+            } else {
+                v.into_owned()
+            };
             q.append_pair(&k, &v);
         }
         Some(format!("{path}?{}{frag}", q.finish()))
@@ -318,7 +396,8 @@ pub fn script_en(js: &str) -> &'static str {
 pub async fn layer(req: Request, next: Next) -> Response {
     let en = wants_en(req.headers());
     // JSON read by the pages: the guide's answers, and live states (a project's current step).
-    let json = req.uri().path().starts_with("/setup/") || matches!(req.uri().path(), "/live/stats" | "/projects/port-check");
+    let json = req.uri().path().starts_with("/setup/")
+        || matches!(req.uri().path(), "/live/stats" | "/projects/port-check");
     let res = EN.scope(en, next.run(req)).await;
     if !en || res.extensions().get::<Untouched>().is_some() {
         return res;
@@ -328,13 +407,21 @@ pub async fn layer(req: Request, next: Next) -> Response {
 
 async fn translate(mut res: Response, json: bool) -> Response {
     if res.status().is_redirection() {
-        let loc = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| dict().location(l));
+        let loc = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|l| dict().location(l));
         if let Some(v) = loc.and_then(|l| header::HeaderValue::from_str(&l).ok()) {
             res.headers_mut().insert(header::LOCATION, v);
         }
         return res;
     }
-    let ty = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ty = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let html = ty.starts_with("text/html");
     if !html && !(json && ty.starts_with("application/json")) {
         return res;
@@ -354,26 +441,58 @@ async fn translate(mut res: Response, json: bool) -> Response {
 
 /// /lang/en, /lang/fr: remembers the choice (also on the projects' subdomains, for their
 /// private page) and goes back to the page it came from.
-pub async fn switch(State(st): State<crate::AppState>, Path(code): Path<String>, h: HeaderMap) -> Response {
+pub async fn switch(
+    State(st): State<crate::AppState>,
+    Path(code): Path<String>,
+    h: HeaderMap,
+) -> Response {
     let lang = if code == "en" { "en" } else { "fr" };
-    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let host = h
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let back = h
         .get(header::REFERER)
         .and_then(|v| v.to_str().ok())
         .and_then(|r| url::Url::parse(r).ok())
-        .filter(|u| u.host_str().is_some_and(|x| host.split(':').next() == Some(x)))
-        .map(|u| format!("{}{}", u.path(), u.query().map(|q| format!("?{q}")).unwrap_or_default()))
+        .filter(|u| {
+            u.host_str()
+                .is_some_and(|x| host.split(':').next() == Some(x))
+        })
+        .map(|u| {
+            format!(
+                "{}{}",
+                u.path(),
+                u.query().map(|q| format!("?{q}")).unwrap_or_default()
+            )
+        })
         .filter(|p| p.starts_with('/') && !p.starts_with("//") && !p.starts_with("/lang/"))
         .unwrap_or_else(|| "/".into());
-    let secure = if st.cfg.origin.starts_with("https") { "; Secure" } else { "" };
-    let domain = if !st.cfg.ip_mode && st.cfg.domain.contains('.') { format!("; Domain={}", st.cfg.domain) } else { String::new() };
+    let secure = if st.cfg.origin.starts_with("https") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let domain = if !st.cfg.ip_mode && st.cfg.domain.contains('.') {
+        format!("; Domain={}", st.cfg.domain)
+    } else {
+        String::new()
+    };
     let cookie = format!("{COOKIE}={lang}; Path=/; Max-Age=31536000; SameSite=Lax{secure}{domain}");
-    (StatusCode::SEE_OTHER, [(header::SET_COOKIE, cookie), (header::LOCATION, back)]).into_response()
+    (
+        StatusCode::SEE_OTHER,
+        [(header::SET_COOKIE, cookie), (header::LOCATION, back)],
+    )
+        .into_response()
 }
 
 /// The link to the other language, labelled in that language.
 pub fn other() -> (&'static str, &'static str) {
-    if en() { ("/lang/fr", "Français") } else { ("/lang/en", "English") }
+    if en() {
+        ("/lang/fr", "Français")
+    } else {
+        ("/lang/en", "English")
+    }
 }
 
 #[cfg(test)]
@@ -402,14 +521,20 @@ mod tests {
         assert!(super::wants_en(&h(None, Some("en-US,en;q=0.9"))));
         assert!(super::wants_en(&h(None, Some("de-DE"))));
         assert!(!super::wants_en(&h(None, Some("en;q=0.5, fr-CA"))));
-        assert!(!super::wants_en(&h(Some("theme=dark; lang=fr"), Some("en-US"))));
+        assert!(!super::wants_en(&h(
+            Some("theme=dark; lang=fr"),
+            Some("en-US")
+        )));
         assert!(super::wants_en(&h(Some("lang=en"), Some("fr-FR"))));
     }
 
     #[test]
     fn words_and_longest_first() {
         let d = d();
-        assert_eq!(d.plain("Nouveau projet · Projets"), "New project · Projects");
+        assert_eq!(
+            d.plain("Nouveau projet · Projets"),
+            "New project · Projects"
+        );
         assert_eq!(d.plain("MesProjets Projetsx"), "MesProjets Projetsx");
         assert_eq!(d.plain("Redémarrer web"), "Restart web");
     }
@@ -418,10 +543,19 @@ mod tests {
     fn single_lowercase_words_only_alone() {
         let d = d();
         assert_eq!(d.html("<span>connecté</span>"), "<span>connected</span>");
-        assert_eq!(d.html("<p>il est connecté ici</p>"), "<p>il est connecté ici</p>");
-        assert_eq!(d.html("<b>?</b> échecs <span>3</span>"), "<b>?</b> failures <span>3</span>");
+        assert_eq!(
+            d.html("<p>il est connecté ici</p>"),
+            "<p>il est connecté ici</p>"
+        );
+        assert_eq!(
+            d.html("<b>?</b> échecs <span>3</span>"),
+            "<b>?</b> failures <span>3</span>"
+        );
         assert_eq!(d.plain("t('connecté')"), "t('connected')");
-        assert_eq!(d.html("<code>a</code> et <code>b</code> · ici et là"), "<code>a</code> and <code>b</code> · ici et là");
+        assert_eq!(
+            d.html("<code>a</code> et <code>b</code> · ici et là"),
+            "<code>a</code> and <code>b</code> · ici et là"
+        );
     }
 
     #[test]
@@ -436,13 +570,19 @@ mod tests {
 
     #[test]
     fn apostrophes_dont_break_scripts() {
-        assert_eq!(Dict::parse("Ça marche\tIt's fine\n").plain("x('Ça marche')"), "x('It’s fine')");
+        assert_eq!(
+            Dict::parse("Ça marche\tIt's fine\n").plain("x('Ça marche')"),
+            "x('It’s fine')"
+        );
     }
 
     #[test]
     fn redirect_messages() {
         let d = d();
-        assert_eq!(d.location("/address?err=Code+incorrect#x").as_deref(), Some("/address?err=Wrong+code#x"));
+        assert_eq!(
+            d.location("/address?err=Code+incorrect#x").as_deref(),
+            Some("/address?err=Wrong+code#x")
+        );
         assert_eq!(d.location("/address?step=2"), None);
     }
 

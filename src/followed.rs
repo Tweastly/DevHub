@@ -37,8 +37,17 @@ pub fn network_for(st: &AppState, project: &str) -> Option<String> {
 /// of one container that aren't in one. (name, true for several containers).
 pub fn targets(st: &AppState) -> Vec<(String, bool)> {
     let c = st.db.lock().unwrap();
-    let mut out: Vec<(String, bool)> = db::list_stacks(&c).into_iter().map(|s| (s.name, true)).collect();
-    out.extend(db::list_projects(&c).unwrap_or_default().into_iter().filter(|p| p.stack.is_none()).map(|p| (p.name, false)));
+    let mut out: Vec<(String, bool)> = db::list_stacks(&c)
+        .into_iter()
+        .map(|s| (s.name, true))
+        .collect();
+    out.extend(
+        db::list_projects(&c)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.stack.is_none())
+            .map(|p| (p.name, false)),
+    );
     out.sort();
     out
 }
@@ -46,7 +55,10 @@ pub fn targets(st: &AppState) -> Vec<(String, bool)> {
 /// Follows `o` in `project`: shown there, and on its network right away.
 pub async fn follow(st: &AppState, o: &docker::Other, project: &str, actor: &str) -> R<()> {
     if !o.attachable() {
-        return Err(format!("{} ne peut pas rejoindre un projet : il appartient à DevHub ou à un autre DevHub", o.name));
+        return Err(format!(
+            "{} ne peut pas rejoindre un projet : il appartient à DevHub ou à un autre DevHub",
+            o.name
+        ));
     }
     let net = network_for(st, project).ok_or_else(|| format!("projet introuvable : {project}"))?;
     if o.networks.iter().any(|n| n == "host") {
@@ -54,14 +66,26 @@ pub async fn follow(st: &AppState, o: &docker::Other, project: &str, actor: &str
     }
     let before = db::followed_in(&st.db.lock().unwrap(), &o.name);
     db::follow(&st.db.lock().unwrap(), &o.name, project).map_err(|e| format!("{e:#}"))?;
-    if let Some(old) = before.as_deref().filter(|b| *b != project).and_then(|b| network_for(st, b)) {
+    if let Some(old) = before
+        .as_deref()
+        .filter(|b| *b != project)
+        .and_then(|b| network_for(st, b))
+    {
         docker::leave_named(&st.docker, &o.id, &old).await;
     }
     // The network of a project of one container exists once its container does.
-    if let Err(e) = docker::ensure_network(&st.docker, &net).await.and(docker::join_named(&st.docker, &o.id, &net, &aliases(o)).await) {
+    if let Err(e) = docker::ensure_network(&st.docker, &net)
+        .await
+        .and(docker::join_named(&st.docker, &o.id, &net, &aliases(o)).await)
+    {
         tracing::warn!("{} : réseau {net} non rejoint ({e:#})", o.name);
     }
-    db::audit(&st.db.lock().unwrap(), actor, "container.follow", &format!("{} → {project}", o.name));
+    db::audit(
+        &st.db.lock().unwrap(),
+        actor,
+        "container.follow",
+        &format!("{} → {project}", o.name),
+    );
     Ok(())
 }
 
@@ -72,7 +96,12 @@ pub async fn unfollow(st: &AppState, o: &docker::Other, actor: &str) {
         docker::leave_named(&st.docker, &o.id, &net).await;
     }
     db::unfollow(&st.db.lock().unwrap(), &o.name);
-    db::audit(&st.db.lock().unwrap(), actor, "container.unfollow", &format!("{} ({})", o.name, project.unwrap_or_default()));
+    db::audit(
+        &st.db.lock().unwrap(),
+        actor,
+        "container.unfollow",
+        &format!("{} ({})", o.name, project.unwrap_or_default()),
+    );
 }
 
 /// Its names on the project's network: its short name, and its own name.
@@ -88,13 +117,31 @@ fn aliases(o: &docker::Other) -> Vec<String> {
 /// network of DevHub: (container, networks to join, networks to leave). A container made
 /// again by compose, a project renamed or taken apart, are caught up this way. Containers
 /// not followed are left as they are (one may have been put on a project's network by hand).
-pub fn drift(others: &[docker::Other], followed: &[(String, String)], net_of: &dyn Fn(&str) -> Option<String>) -> Vec<(String, Vec<String>, Vec<String>)> {
+pub fn drift(
+    others: &[docker::Other],
+    followed: &[(String, String)],
+    net_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(String, Vec<String>, Vec<String>)> {
     let mut out = Vec::new();
-    for o in others.iter().filter(|o| o.attachable() && o.state == "running") {
-        let Some((_, project)) = followed.iter().find(|(c, _)| *c == o.name) else { continue };
+    for o in others
+        .iter()
+        .filter(|o| o.attachable() && o.state == "running")
+    {
+        let Some((_, project)) = followed.iter().find(|(c, _)| *c == o.name) else {
+            continue;
+        };
         let target = net_of(project);
-        let join: Vec<String> = target.iter().filter(|t| !o.networks.contains(t)).cloned().collect();
-        let leave: Vec<String> = o.networks.iter().filter(|n| docker::is_devhub_network(n) && Some(*n) != target.as_ref()).cloned().collect();
+        let join: Vec<String> = target
+            .iter()
+            .filter(|t| !o.networks.contains(t))
+            .cloned()
+            .collect();
+        let leave: Vec<String> = o
+            .networks
+            .iter()
+            .filter(|n| docker::is_devhub_network(n) && Some(*n) != target.as_ref())
+            .cloned()
+            .collect();
         if !join.is_empty() || !leave.is_empty() {
             out.push((o.name.clone(), join, leave));
         }
@@ -109,7 +156,9 @@ pub async fn reconcile(st: &AppState, others: &[docker::Other]) {
         return;
     }
     for (name, join, leave) in drift(others, &followed, &|p| network_for(st, p)) {
-        let Some(o) = others.iter().find(|o| o.name == name) else { continue };
+        let Some(o) = others.iter().find(|o| o.name == name) else {
+            continue;
+        };
         for n in &leave {
             docker::leave_named(&st.docker, &o.id, n).await;
         }
@@ -143,25 +192,54 @@ mod tests {
     #[test]
     fn followed_containers_follow_their_project_network() {
         let others = vec![
-            other("shop-db-1", OtherKind::Compose("shop".into()), &["shop_default"]),
+            other(
+                "shop-db-1",
+                OtherKind::Compose("shop".into()),
+                &["shop_default"],
+            ),
             other("old-1", OtherKind::Plain, &["bridge", "devhub-net-gone"]),
-            other("devhub-updater", OtherKind::Helper("mise à jour"), &["devhub-net-x"]),
+            other(
+                "devhub-updater",
+                OtherKind::Helper("mise à jour"),
+                &["devhub-net-x"],
+            ),
             other("ok-1", OtherKind::Plain, &["bridge", "devhub-stack-blog"]),
-            other("by-hand-1", OtherKind::Plain, &["bridge", "devhub-net-shop"]),
+            other(
+                "by-hand-1",
+                OtherKind::Plain,
+                &["bridge", "devhub-net-shop"],
+            ),
         ];
         let followed = vec![
             ("shop-db-1".to_string(), "shop".to_string()),
             ("ok-1".to_string(), "blog".to_string()),
             ("old-1".to_string(), "renamed".to_string()),
         ];
-        let net_of = |p: &str| Some(if p == "blog" { docker::stack_network(p) } else { docker::network_name(p) });
+        let net_of = |p: &str| {
+            Some(if p == "blog" {
+                docker::stack_network(p)
+            } else {
+                docker::network_name(p)
+            })
+        };
         let d = drift(&others, &followed, &net_of);
         // Joins its project's network, and leaves the one of the project's former name;
         // DevHub's helpers, containers already in place and those not followed stay as they are.
-        assert_eq!(d, vec![
-            ("shop-db-1".to_string(), vec!["devhub-net-shop".to_string()], vec![]),
-            ("old-1".to_string(), vec!["devhub-net-renamed".to_string()], vec!["devhub-net-gone".to_string()]),
-        ]);
+        assert_eq!(
+            d,
+            vec![
+                (
+                    "shop-db-1".to_string(),
+                    vec!["devhub-net-shop".to_string()],
+                    vec![]
+                ),
+                (
+                    "old-1".to_string(),
+                    vec!["devhub-net-renamed".to_string()],
+                    vec!["devhub-net-gone".to_string()]
+                ),
+            ]
+        );
     }
 
     #[test]

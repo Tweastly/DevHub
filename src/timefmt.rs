@@ -32,7 +32,14 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
         return None;
     }
     let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, mo, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let (y, mo, d, h, mi, se) = (
+        n(0..4)?,
+        n(5..7)?,
+        n(8..10)?,
+        n(11..13)?,
+        n(14..16)?,
+        n(17..19)?,
+    );
     if y < 1970 {
         return None;
     }
@@ -40,7 +47,8 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let tail = &s[19..];
     let tz = tail.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
     if let Some(sign) = tz.chars().next().filter(|c| *c == '+' || *c == '-') {
-        let off = tz.get(1..3)?.parse::<i64>().ok()? * 3600 + tz.get(4..6)?.parse::<i64>().ok()? * 60;
+        let off =
+            tz.get(1..3)?.parse::<i64>().ok()? * 3600 + tz.get(4..6)?.parse::<i64>().ok()? * 60;
         ts -= if sign == '+' { off } else { -off };
     }
     Some(ts)
@@ -57,15 +65,54 @@ pub fn hm(ts: i64) -> String {
     format!("{:02}:{:02}", s / 3600, s / 60 % 60)
 }
 
-const MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-const MONTHS_LONG: [&str; 12] =
-    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
-const WEEKDAYS: [&str; 7] = ["jeudi", "vendredi", "samedi", "dimanche", "lundi", "mardi", "mercredi"];
+const MONTHS: [&str; 12] = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+    "déc.",
+];
+const MONTHS_LONG: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
+const WEEKDAYS: [&str; 7] = [
+    "jeudi", "vendredi", "samedi", "dimanche", "lundi", "mardi", "mercredi",
+];
 // The same in English, for a panel shown in English (i18n.rs).
-const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS_LONG_EN: [&str; 12] =
-    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const WEEKDAYS_EN: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
+const MONTHS_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const MONTHS_LONG_EN: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const WEEKDAYS_EN: [&str; 7] = [
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+];
 
 fn en() -> bool {
     crate::i18n::en()
@@ -82,16 +129,38 @@ pub fn axis(ts: i64, span: i64) -> String {
     let (_, m, d) = civil_from_days(day);
     let wd = day.rem_euclid(7) as usize;
     match span {
-        s if s < 6 * 3600 => if en() { format!("{}:00", ts.rem_euclid(86400) / 3600) } else { format!("{} h", ts.rem_euclid(86400) / 3600) },
-        s if s < 86400 => if en() { format!("{} {d}", &WEEKDAYS_EN[wd][..3]) } else { format!("{}. {d}", &WEEKDAYS[wd][..3]) },
-        _ => if en() { format!("{} {d}", month(m)) } else { format!("{d} {}", month(m)) },
+        s if s < 6 * 3600 => {
+            if en() {
+                format!("{}:00", ts.rem_euclid(86400) / 3600)
+            } else {
+                format!("{} h", ts.rem_euclid(86400) / 3600)
+            }
+        }
+        s if s < 86400 => {
+            if en() {
+                format!("{} {d}", &WEEKDAYS_EN[wd][..3])
+            } else {
+                format!("{}. {d}", &WEEKDAYS[wd][..3])
+            }
+        }
+        _ => {
+            if en() {
+                format!("{} {d}", month(m))
+            } else {
+                format!("{d} {}", month(m))
+            }
+        }
     }
 }
 
 /// "12 oct. 2026"
 pub fn date_short(ts: i64) -> String {
     let (y, m, d) = civil_from_days(ts.div_euclid(86400));
-    if en() { format!("{} {d}, {y}", month(m)) } else { format!("{d} {} {y}", month(m)) }
+    if en() {
+        format!("{} {d}, {y}", month(m))
+    } else {
+        format!("{d} {} {y}", month(m))
+    }
 }
 
 /// Day header for the journal: "AUJOURD'HUI · DIMANCHE 25 OCTOBRE".
@@ -101,9 +170,19 @@ pub fn day_header(ts: i64) -> String {
     let (_, m, d) = civil_from_days(day);
     let wd = day.rem_euclid(7) as usize;
     let (name, prefix) = if en() {
-        (format!("{} {} {d}", WEEKDAYS_EN[wd], MONTHS_LONG_EN[(m - 1) as usize]), ["Today · ", "Yesterday · "])
+        (
+            format!(
+                "{} {} {d}",
+                WEEKDAYS_EN[wd],
+                MONTHS_LONG_EN[(m - 1) as usize]
+            ),
+            ["Today · ", "Yesterday · "],
+        )
     } else {
-        (format!("{} {d} {}", WEEKDAYS[wd], MONTHS_LONG[(m - 1) as usize]), ["Aujourd'hui · ", "Hier · "])
+        (
+            format!("{} {d} {}", WEEKDAYS[wd], MONTHS_LONG[(m - 1) as usize]),
+            ["Aujourd'hui · ", "Hier · "],
+        )
     };
     let prefix = match today - day {
         0 => prefix[0],
@@ -120,11 +199,41 @@ pub fn relative(ts: i64) -> String {
     let en = en();
     match d {
         d if d < 45 => (if en { "just now" } else { "à l'instant" }).into(),
-        d if d < 3600 => if en { format!("{} min ago", (d + 30) / 60) } else { format!("il y a {} min", (d + 30) / 60) },
-        d if d < 6 * 3600 => if en { format!("{} h ago", d / 3600) } else { format!("il y a {} h", d / 3600) },
-        _ if day(now()) == day(ts) => if en { format!("today {}", hm(ts)) } else { format!("aujourd'hui {}", hm(ts)) },
-        _ if day(now()) - day(ts) == 1 => if en { format!("yesterday {}", hm(ts)) } else { format!("hier {}", hm(ts)) },
-        d if d < 7 * 86400 => if en { format!("{} d ago", d / 86400) } else { format!("il y a {} j", d / 86400) },
+        d if d < 3600 => {
+            if en {
+                format!("{} min ago", (d + 30) / 60)
+            } else {
+                format!("il y a {} min", (d + 30) / 60)
+            }
+        }
+        d if d < 6 * 3600 => {
+            if en {
+                format!("{} h ago", d / 3600)
+            } else {
+                format!("il y a {} h", d / 3600)
+            }
+        }
+        _ if day(now()) == day(ts) => {
+            if en {
+                format!("today {}", hm(ts))
+            } else {
+                format!("aujourd'hui {}", hm(ts))
+            }
+        }
+        _ if day(now()) - day(ts) == 1 => {
+            if en {
+                format!("yesterday {}", hm(ts))
+            } else {
+                format!("hier {}", hm(ts))
+            }
+        }
+        d if d < 7 * 86400 => {
+            if en {
+                format!("{} d ago", d / 86400)
+            } else {
+                format!("il y a {} j", d / 86400)
+            }
+        }
         _ => date_short(ts),
     }
 }
@@ -133,7 +242,11 @@ pub fn relative(ts: i64) -> String {
 pub fn duration(secs: i64) -> String {
     let (d, h, m) = (secs / 86400, secs % 86400 / 3600, secs % 3600 / 60);
     if d > 0 {
-        if en() { format!("{d} d {h} h") } else { format!("{d} j {h} h") }
+        if en() {
+            format!("{d} d {h} h")
+        } else {
+            format!("{d} j {h} h")
+        }
     } else if h > 0 {
         format!("{h} h {m} min")
     } else {
@@ -148,7 +261,10 @@ mod tests {
     #[test]
     fn parses_docker_and_github_dates() {
         assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(parse_rfc3339("2026-10-25T18:27:29.260294586Z"), Some(1792952849));
+        assert_eq!(
+            parse_rfc3339("2026-10-25T18:27:29.260294586Z"),
+            Some(1792952849)
+        );
         assert_eq!(parse_rfc3339("2026-10-25T20:27:29+02:00"), Some(1792952849));
         assert_eq!(parse_rfc3339("0001-01-01T00:00:00Z"), None);
         assert_eq!(ymd_hm(1792952849), "2026-10-25 18:27");

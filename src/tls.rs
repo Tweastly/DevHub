@@ -12,7 +12,11 @@ pub async fn status(host: &str) -> Option<Result<(), String>> {
         return None;
     }
     let h = host.to_string();
-    let ok = tokio::time::timeout(Duration::from_secs(8), tokio::task::spawn_blocking(move || handshake("127.0.0.1", &h))).await;
+    let ok = tokio::time::timeout(
+        Duration::from_secs(8),
+        tokio::task::spawn_blocking(move || handshake("127.0.0.1", &h)),
+    )
+    .await;
     match ok {
         Ok(Ok(Ok(()))) => Some(Ok(())),
         _ => Some(Err(last_error(host))),
@@ -27,10 +31,22 @@ fn handshake(target: &str, host: &str) -> Result<(), String> {
     tcp.set_read_timeout(Some(Duration::from_secs(6))).ok();
     let mut b = SslConnector::builder(SslMethod::tls()).map_err(|e| e.to_string())?;
     b.set_verify(SslVerifyMode::NONE);
-    let ssl = b.build().configure().map_err(|e| e.to_string())?.verify_hostname(false);
+    let ssl = b
+        .build()
+        .configure()
+        .map_err(|e| e.to_string())?
+        .verify_hostname(false);
     let s = ssl.connect(host, tcp).map_err(|e| e.to_string())?;
-    let issuer = s.ssl().peer_certificate().map(|c| format!("{:?}", c.issuer_name())).unwrap_or_default();
-    if issuer.contains("Caddy Local Authority") { Err("certificat provisoire de Caddy (pas encore émis par Let's Encrypt)".into()) } else { Ok(()) }
+    let issuer = s
+        .ssl()
+        .peer_certificate()
+        .map(|c| format!("{:?}", c.issuer_name()))
+        .unwrap_or_default();
+    if issuer.contains("Caddy Local Authority") {
+        Err("certificat provisoire de Caddy (pas encore émis par Let's Encrypt)".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// The latest error Caddy logged about this host, made readable. Nothing at all means
@@ -41,9 +57,19 @@ fn last_error(host: &str) -> String {
         if !line.contains(host) {
             continue;
         }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
         if matches!(v["level"].as_str(), Some("error" | "warn")) {
-            found = Some(format!("{} {}", v["msg"].as_str().unwrap_or(""), v["error"].as_str().unwrap_or("")).trim().to_string());
+            found = Some(
+                format!(
+                    "{} {}",
+                    v["msg"].as_str().unwrap_or(""),
+                    v["error"].as_str().unwrap_or("")
+                )
+                .trim()
+                .to_string(),
+            );
         }
     }
     found.map(|m| explain(&m)).unwrap_or_else(|| {
@@ -56,7 +82,8 @@ fn explain(e: &str) -> String {
         "Let's Encrypt limite les essais (trop d'échecs ou de certificats récents) : réessaie plus tard. "
     } else if e.contains("NXDOMAIN") || e.contains("DNS problem") {
         "Le DNS ne pointe pas (encore) vers le serveur. "
-    } else if e.contains("Connection refused") || e.contains("Timeout") || e.contains("connection") {
+    } else if e.contains("Connection refused") || e.contains("Timeout") || e.contains("connection")
+    {
         "Let's Encrypt n'arrive pas à joindre le serveur sur le port 80/443. "
     } else if e.contains("decision") || e.contains("not allowed") || e.contains("ask") {
         "DevHub a refusé ce nom à Caddy. "
@@ -67,7 +94,6 @@ fn explain(e: &str) -> String {
     format!("{hint}{short}")
 }
 
-
 /// How Caddy handles the project subdomains (for administrators): the mode it was started
 /// with, whether a Cloudflare token is set (never its value), whether its DNS module is
 /// built in, the certificate policies of its config and its latest errors about them.
@@ -76,9 +102,19 @@ pub async fn caddy_report(st: &AppState) -> Option<serde_json::Value> {
         return None;
     }
     let listen = std::env::var("DEVHUB_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
-    let modules = tokio::process::Command::new("caddy").arg("list-modules").output().await.ok()?;
+    let modules = tokio::process::Command::new("caddy")
+        .arg("list-modules")
+        .output()
+        .await
+        .ok()?;
     let adapted = tokio::process::Command::new("caddy")
-        .args(["adapt", "--config", &caddy::config_file(st), "--adapter", "caddyfile"])
+        .args([
+            "adapt",
+            "--config",
+            &caddy::config_file(st),
+            "--adapter",
+            "caddyfile",
+        ])
         .envs(caddy::env(st, &listen))
         .output()
         .await
@@ -87,10 +123,27 @@ pub async fn caddy_report(st: &AppState) -> Option<serde_json::Value> {
     // Latest certificate errors that are not about one custom domain.
     let mut errors: Vec<String> = Vec::new();
     for line in caddy::log_lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
         let logger = v["logger"].as_str().unwrap_or("");
-        if matches!(v["level"].as_str(), Some("error" | "warn")) && (logger.starts_with("tls") || line.contains("cloudflare") || line.contains("*.")) {
-            errors.push(format!("{} {} {}", v["msg"].as_str().unwrap_or(""), v["identifier"].as_str().or(v["identifiers"][0].as_str()).unwrap_or(""), v["error"].as_str().unwrap_or("")).chars().take(400).collect());
+        if matches!(v["level"].as_str(), Some("error" | "warn"))
+            && (logger.starts_with("tls") || line.contains("cloudflare") || line.contains("*."))
+        {
+            errors.push(
+                format!(
+                    "{} {} {}",
+                    v["msg"].as_str().unwrap_or(""),
+                    v["identifier"]
+                        .as_str()
+                        .or(v["identifiers"][0].as_str())
+                        .unwrap_or(""),
+                    v["error"].as_str().unwrap_or("")
+                )
+                .chars()
+                .take(400)
+                .collect(),
+            );
             if errors.len() > 5 {
                 errors.remove(0);
             }

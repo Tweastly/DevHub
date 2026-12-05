@@ -10,7 +10,11 @@ fn short(s: &str) -> &str {
 }
 
 fn took(secs: i64) -> String {
-    if secs < 60 { format!("{secs} s") } else { format!("{} min {:02}", secs / 60, secs % 60) }
+    if secs < 60 {
+        format!("{secs} s")
+    } else {
+        format!("{} min {:02}", secs / 60, secs % 60)
+    }
 }
 
 /// Why an update failed, in one sentence, from its error lines.
@@ -19,8 +23,16 @@ fn why(error: &str) -> Option<(&'static str, Option<(&'static str, &'static str)
     if e.contains("bus error") || e.contains("no space") || e.contains("signal 7") {
         Some(("Le disque du serveur est plein : le téléchargement de la nouvelle image a été coupé. Libère de la place (images inutilisées, volumes orphelins) puis réessaie.", Some(("/images", "Nettoyer les images"))))
     } else if e.contains("could not compile") || e.contains("error[e") {
-        Some(("Le code de ce commit ne compile pas. Corrige-le et pousse un nouveau commit.", None))
-    } else if e.contains("inaccessible") || (e.contains("git") && (e.contains("denied") || e.contains("authentication") || e.contains("could not read"))) {
+        Some((
+            "Le code de ce commit ne compile pas. Corrige-le et pousse un nouveau commit.",
+            None,
+        ))
+    } else if e.contains("inaccessible")
+        || (e.contains("git")
+            && (e.contains("denied")
+                || e.contains("authentication")
+                || e.contains("could not read")))
+    {
         Some(("Le serveur n'a pas pu récupérer la nouvelle version sur GitHub : le paquet d'images doit être public.", None))
     } else if e.contains("toujours absente") {
         Some(("GitHub n'a pas encore publié l'image de ce commit (sa construction a peut-être échoué) : regarde l'onglet Actions du dépôt, puis réessaie.", None))
@@ -65,17 +77,33 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
     let last = deploys.first();
     let local = u.local.clone().unwrap_or_default();
     let target = u.target.clone().unwrap_or_default();
-    let branch = if u.branch.is_empty() { "main" } else { &u.branch };
+    let branch = if u.branch.is_empty() {
+        "main"
+    } else {
+        &u.branch
+    };
     let gh = u.repo.as_ref().map(|r| format!("https://github.com/{r}"));
     let auto = updater::auto_deploy(&st);
-    let failed = !u.running && u.available() && last.is_some_and(|d| d.ok == Some(false) && target.starts_with(&d.sha));
-    let state = if u.running { "running" } else if failed { "failed" } else if u.available() { "available" } else { "ok" };
+    let failed = !u.running
+        && u.available()
+        && last.is_some_and(|d| d.ok == Some(false) && target.starts_with(&d.sha));
+    let state = if u.running {
+        "running"
+    } else if failed {
+        "failed"
+    } else if u.available() {
+        "available"
+    } else {
+        "ok"
+    };
     let steps = updater::steps(&u.last_log, failed);
     let prog = u.running.then(|| updater::progress(&st, u));
     let pct = prog.as_ref().map_or(100.0, |p| p.pct);
     let former_dir = db::setting(&st.db.lock().unwrap(), updater::FORMER_DIR);
     let compose_dir = updater::compose_dir(&st).await;
-    let running_since = last.filter(|d| d.finished_at.is_none()).map(|d| db::now() - d.started_at);
+    let running_since = last
+        .filter(|d| d.finished_at.is_none())
+        .map(|d| db::now() - d.started_at);
     let apply = html! {
         form.inline method="post" action="/update/apply" data-confirm={"Mettre à jour DevHub vers " (short(&target)) " ?"} data-confirm-body="DevHub télécharge la nouvelle image, puis le panel redémarre en quelques secondes ; tes projets continuent de tourner." data-tone="neutral" data-confirm-ok="Mettre à jour" {
             button.btn.primary.lg { @if failed { (icon("refresh")) "Réessayer" } @else { "Mettre à jour" } }
@@ -234,12 +262,20 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
         }
         @if state == "running" { script { (PreEscaped(POLL_JS)) } }
     };
-    Ok(render(&ctx, Shell {
-        title: "Mise à jour",
-        nav: Nav::Update,
-        crumbs: vec![("DevHub".into(), Some("/".into())), ("Paramètres".into(), None), ("Mise à jour".into(), None)],
-        actions: html! {},
-    }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Mise à jour",
+            nav: Nav::Update,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Paramètres".into(), None),
+                ("Mise à jour".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// While an update runs: the card is refetched every 2 s for where the update stands (the

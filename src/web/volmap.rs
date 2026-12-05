@@ -55,7 +55,9 @@ pub(crate) struct Piece {
 }
 
 pub(crate) fn short(volume: &str) -> &str {
-    volume.strip_prefix(docker::volume_prefix()).unwrap_or(volume)
+    volume
+        .strip_prefix(docker::volume_prefix())
+        .unwrap_or(volume)
 }
 
 fn owner_of(p: &Project) -> &str {
@@ -65,7 +67,13 @@ fn owner_of(p: &Project) -> &str {
 /// The picture's facts. `members`: the project's containers, in their order; `everyone`:
 /// all the projects of the server (a volume one of them mounts is no orphan, even when the
 /// profile doesn't see it); `image_vols`: the folders each member's image declares.
-pub(crate) fn facts<'a>(ctx: &'a Ctx, members: &[&'a Project], everyone: &[Project], vols: &[Vol], image_vols: &[Vec<String>]) -> (Vec<Ctn<'a>>, Vec<Disk>, Vec<Piece>) {
+pub(crate) fn facts<'a>(
+    ctx: &'a Ctx,
+    members: &[&'a Project],
+    everyone: &[Project],
+    vols: &[Vol],
+    image_vols: &[Vec<String>],
+) -> (Vec<Ctn<'a>>, Vec<Disk>, Vec<Piece>) {
     use super::stack::{container_icon, Role};
     let stack = members.first().and_then(|p| ctx.stack_of(p));
     let entry: Option<String> = stack.and_then(|s| {
@@ -77,13 +85,30 @@ pub(crate) fn facts<'a>(ctx: &'a Ctx, members: &[&'a Project], everyone: &[Proje
         .zip(image_vols.iter().chain(std::iter::repeat(&Vec::new())))
         .map(|(p, iv)| {
             let role = Role::of(p, entry.as_deref());
-            let mut folders = vec![Folder { path: crate::ops::reserved_paths(p.is_game()).join(", "), volume: p.main_volume(), main: true }];
-            folders.extend(p.mounts.iter().map(|m| Folder { path: m.path.clone(), volume: m.volume.clone(), main: false }));
+            let mut folders = vec![Folder {
+                path: crate::ops::reserved_paths(p.is_game()).join(", "),
+                volume: p.main_volume(),
+                main: true,
+            }];
+            folders.extend(p.mounts.iter().map(|m| Folder {
+                path: m.path.clone(),
+                volume: m.volume.clone(),
+                main: false,
+            }));
             let reserved = crate::ops::reserved_paths(p.is_game());
-            let suggest = iv.iter().find(|v| !reserved.contains(&v.as_str()) && !p.mounts.iter().any(|m| &m.path == *v)).cloned();
+            let suggest = iv
+                .iter()
+                .find(|v| {
+                    !reserved.contains(&v.as_str()) && !p.mounts.iter().any(|m| &m.path == *v)
+                })
+                .cloned();
             Ctn {
                 p,
-                name: if stack.is_some() { p.short_label().to_string() } else { ctx.label(&p.name).to_string() },
+                name: if stack.is_some() {
+                    p.short_label().to_string()
+                } else {
+                    ctx.label(&p.name).to_string()
+                },
                 icon: container_icon(ctx, p, role),
                 what: role.label().to_string(),
                 folders,
@@ -100,13 +125,26 @@ pub(crate) fn facts<'a>(ctx: &'a Ctx, members: &[&'a Project], everyone: &[Proje
                 Some(d) => d.users.push((i, k)),
                 None => {
                     let mut elsewhere: Vec<String> = Vec::new();
-                    for (n, _) in uses(&ctx.projects, &f.volume).into_iter().filter(|(n, _)| !mine(n)) {
-                        let label = ctx.projects.iter().find(|p| p.name == n).map(|p| ctx.label(owner_of(p)).to_string()).unwrap_or_else(|| n.to_string());
+                    for (n, _) in uses(&ctx.projects, &f.volume)
+                        .into_iter()
+                        .filter(|(n, _)| !mine(n))
+                    {
+                        let label = ctx
+                            .projects
+                            .iter()
+                            .find(|p| p.name == n)
+                            .map(|p| ctx.label(owner_of(p)).to_string())
+                            .unwrap_or_else(|| n.to_string());
                         if !elsewhere.contains(&label) {
                             elsewhere.push(label);
                         }
                     }
-                    disks.push(Disk { volume: f.volume.clone(), short: short(&f.volume).to_string(), users: vec![(i, k)], elsewhere });
+                    disks.push(Disk {
+                        volume: f.volume.clone(),
+                        short: short(&f.volume).to_string(),
+                        users: vec![(i, k)],
+                        elsewhere,
+                    });
                 }
             }
         }
@@ -121,7 +159,12 @@ pub(crate) fn facts<'a>(ctx: &'a Ctx, members: &[&'a Project], everyone: &[Proje
         let all = uses(everyone, &v.name);
         if all.is_empty() {
             if ctx.profile.admin {
-                pieces.push(Piece { volume: v.name.clone(), short: short(&v.name).to_string(), from: None, path: None });
+                pieces.push(Piece {
+                    volume: v.name.clone(),
+                    short: short(&v.name).to_string(),
+                    from: None,
+                    path: None,
+                });
             }
             continue;
         }
@@ -129,17 +172,36 @@ pub(crate) fn facts<'a>(ctx: &'a Ctx, members: &[&'a Project], everyone: &[Proje
             continue;
         }
         let (n, path) = &all[0];
-        let from = ctx.projects.iter().find(|p| p.name == *n).map(|p| ctx.label(owner_of(p)).to_string()).unwrap_or_else(|| n.to_string());
+        let from = ctx
+            .projects
+            .iter()
+            .find(|p| p.name == *n)
+            .map(|p| ctx.label(owner_of(p)).to_string())
+            .unwrap_or_else(|| n.to_string());
         let path = path.split(", ").next().map(String::from);
-        pieces.push(Piece { volume: v.name.clone(), short: short(&v.name).to_string(), from: Some(from), path });
+        pieces.push(Piece {
+            volume: v.name.clone(),
+            short: short(&v.name).to_string(),
+            from: Some(from),
+            path,
+        });
     }
     // Orphans first (data waiting for a project), then by project.
-    pieces.sort_by(|a, b| (a.from.is_some(), &a.from, &a.short).cmp(&(b.from.is_some(), &b.from, &b.short)));
+    pieces.sort_by(|a, b| {
+        (a.from.is_some(), &a.from, &a.short).cmp(&(b.from.is_some(), &b.from, &b.short))
+    });
     (ctns, disks, pieces)
 }
 
 /// The picture, its pieces and its windows. `back`: where the forms come back to.
-pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], pieces: &[Piece], back: &str) -> Markup {
+pub(crate) fn render(
+    ctx: &Ctx,
+    title: &str,
+    ctns: &[Ctn],
+    disks: &[Disk],
+    pieces: &[Piece],
+    back: &str,
+) -> Markup {
     let say = crate::lan::say;
     let manage = ctns.iter().any(|c| c.manage);
     let back_f = html! { input type="hidden" name="back" value=(back); };
@@ -156,20 +218,41 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
     // In plain words, under the volume's name.
     let note = |d: &Disk| -> String {
         let users = users_of(d);
-        let main_of = d.users.iter().find(|(i, k)| ctns[*i].folders[*k].main).map(|(i, _)| ctns[*i].name.clone());
+        let main_of = d
+            .users
+            .iter()
+            .find(|(i, k)| ctns[*i].folders[*k].main)
+            .map(|(i, _)| ctns[*i].name.clone());
         let mut s = match (&main_of, users.len()) {
-            (_, n) if n > 1 => say(format!("partagé : {}", users.join(", ")), format!("shared: {}", users.join(", "))),
+            (_, n) if n > 1 => say(
+                format!("partagé : {}", users.join(", ")),
+                format!("shared: {}", users.join(", ")),
+            ),
             (Some(c), _) => say(format!("fichiers de {c}"), format!("files of {c}")),
-            (None, _) => say(format!("données de {}", users.join(", ")), format!("data of {}", users.join(", "))),
+            (None, _) => say(
+                format!("données de {}", users.join(", ")),
+                format!("data of {}", users.join(", ")),
+            ),
         };
         if !d.elsewhere.is_empty() {
-            s.push_str(&say(format!(" · aussi chez {}", d.elsewhere.join(", ")), format!(" · also in {}", d.elsewhere.join(", "))));
+            s.push_str(&say(
+                format!(" · aussi chez {}", d.elsewhere.join(", ")),
+                format!(" · also in {}", d.elsewhere.join(", ")),
+            ));
         }
         s
     };
     // The containers a volume isn't mounted on yet may receive it (data-has refuses the others).
-    let has = |c: &Ctn| c.folders.iter().map(|f| format!("vol:{}", f.volume)).collect::<Vec<_>>().join(" ");
-    let at = |pos: Option<(i32, i32, i32)>| pos.map(|(x, y, w)| format!("left:{x}px;top:{y}px;width:{w}px"));
+    let has = |c: &Ctn| {
+        c.folders
+            .iter()
+            .map(|f| format!("vol:{}", f.volume))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let at = |pos: Option<(i32, i32, i32)>| {
+        pos.map(|(x, y, w)| format!("left:{x}px;top:{y}px;width:{w}px"))
+    };
     let rm_id = |i: usize, k: usize| format!("vm-rm-{i}-{k}");
 
     let ctn_box = |i: usize, c: &Ctn, pos: Option<(i32, i32, i32)>| {
@@ -205,7 +288,18 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
         }
     };
     let disk_box = |d: &Disk, pos: Option<(i32, i32, i32)>| {
-        let path = d.users.first().map(|(i, k)| ctns[*i].folders[*k].path.split(", ").next().unwrap_or("").to_string()).unwrap_or_default();
+        let path = d
+            .users
+            .first()
+            .map(|(i, k)| {
+                ctns[*i].folders[*k]
+                    .path
+                    .split(", ")
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .unwrap_or_default();
         html! {
             div class={"vm-disk" (if shared(d) { " shared" } else if d.users.iter().all(|(i, k)| ctns[*i].folders[*k].main) { " own" } else { "" })} style=[at(pos)]
                 data-piece=[manage.then_some("vol")] data-value=[manage.then_some(d.volume.as_str())] data-vm-path=[manage.then_some(path.as_str())]
@@ -249,7 +343,9 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
     let mut dtops: Vec<i32> = Vec::new();
     let mut next = TOP;
     for d in disks {
-        let want = d.users.iter().map(|(i, k)| row_y(*i, *k)).sum::<i32>() / d.users.len().max(1) as i32 - DH / 2;
+        let want = d.users.iter().map(|(i, k)| row_y(*i, *k)).sum::<i32>()
+            / d.users.len().max(1) as i32
+            - DH / 2;
         let t = want.max(next);
         dtops.push(t);
         next = t + DH + 12;
@@ -263,12 +359,25 @@ pub(crate) fn render(ctx: &Ctx, title: &str, ctns: &[Ctn], disks: &[Disk], piece
     for (d, t) in disks.iter().zip(&dtops) {
         let n = d.users.len() as i32;
         for (j, (i, k)) in d.users.iter().enumerate() {
-            let class = if shared(d) { "shared" } else if ctns[*i].folders[*k].main { "main" } else { "data" };
+            let class = if shared(d) {
+                "shared"
+            } else if ctns[*i].folders[*k].main {
+                "main"
+            } else {
+                "data"
+            };
             let to = t + DH / 2 + (j as i32 * 2 - (n - 1)) * 5;
             cables.push((class, curve(CX + CW, row_y(*i, *k), DX, to)));
         }
     }
-    let zone = if ctns.len() > 1 { say(format!("Projet : {title}"), format!("Project: {title}")) } else { say(format!("Conteneur : {title}"), format!("Container: {title}")) };
+    let zone = if ctns.len() > 1 {
+        say(format!("Projet : {title}"), format!("Project: {title}"))
+    } else {
+        say(
+            format!("Conteneur : {title}"),
+            format!("Container: {title}"),
+        )
+    };
     let wide = html! {
         div.rs-scroll {
             div.vm style={"width:" (WIDTH) "px;height:" (height) "px"} {
@@ -427,13 +536,22 @@ pub(crate) async fn section(ctx: &Ctx, sel: &str, vols: &[Vol], back: &str) -> M
         return html! {};
     }
     let everyone = db::list_projects(&ctx.st.db.lock().unwrap()).unwrap_or_default();
-    let image_vols = futures_util::future::join_all(members.iter().map(|p| docker::image_volumes(&ctx.st.docker, &p.image))).await;
+    let image_vols = futures_util::future::join_all(
+        members
+            .iter()
+            .map(|p| docker::image_volumes(&ctx.st.docker, &p.image)),
+    )
+    .await;
     let (ctns, disks, pieces) = facts(ctx, &members, &everyone, vols, &image_vols);
     render(ctx, ctx.label(sel), &ctns, &disks, &pieces, back)
 }
 
 /// POST /volumes/mount: one more volume on a container (new when `volume` is empty).
-pub async fn mount(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<HashMap<String, String>>) -> Result<axum::response::Redirect, Response> {
+pub async fn mount(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::Form(f): axum::Form<HashMap<String, String>>,
+) -> Result<axum::response::Redirect, Response> {
     let field = |k: &str| f.get(k).map(|s| s.trim()).unwrap_or("");
     let name = field("container").to_string();
     let who = crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
@@ -442,18 +560,36 @@ pub async fn mount(State(st): State<AppState>, jar: CookieJar, axum::Form(f): ax
     let volume = field("volume");
     let r = async {
         if path.is_empty() {
-            return Err("Choisis le dossier du conteneur où monter le volume (par ex. /data).".to_string());
+            return Err(
+                "Choisis le dossier du conteneur où monter le volume (par ex. /data).".to_string(),
+            );
         }
         let p = crate::ops::load(&st, &name)?;
-        let entry = if volume.is_empty() { path.to_string() } else { format!("{volume}:{path}") };
+        let entry = if volume.is_empty() {
+            path.to_string()
+        } else {
+            format!("{volume}:{path}")
+        };
         let text = format!("{}\n{entry}", crate::ops::volumes_text(&p));
         crate::ops::volumes_allowed(&st, &who, &name, &text)?;
         crate::ops::apply(&st, &name, crate::ops::Change::Volumes(text), &who.actor()).await?;
         let label = p.short_label().to_string();
         Ok(if volume.is_empty() {
-            crate::lan::say(format!("Nouveau volume monté sur {path} de {label}, conteneur redémarré."), format!("New volume mounted on {path} of {label}, container restarted."))
+            crate::lan::say(
+                format!("Nouveau volume monté sur {path} de {label}, conteneur redémarré."),
+                format!("New volume mounted on {path} of {label}, container restarted."),
+            )
         } else {
-            crate::lan::say(format!("« {} » monté sur {path} de {label}, conteneur redémarré.", short(volume)), format!("« {} » mounted on {path} of {label}, container restarted.", short(volume)))
+            crate::lan::say(
+                format!(
+                    "« {} » monté sur {path} de {label}, conteneur redémarré.",
+                    short(volume)
+                ),
+                format!(
+                    "« {} » mounted on {path} of {label}, container restarted.",
+                    short(volume)
+                ),
+            )
         })
     }
     .await;
@@ -465,7 +601,11 @@ pub async fn mount(State(st): State<AppState>, jar: CookieJar, axum::Form(f): ax
 
 /// POST /volumes/unmount: a folder of a container no longer kept in its volume (the volume
 /// and its files stay).
-pub async fn unmount(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<HashMap<String, String>>) -> Result<axum::response::Redirect, Response> {
+pub async fn unmount(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::Form(f): axum::Form<HashMap<String, String>>,
+) -> Result<axum::response::Redirect, Response> {
     let field = |k: &str| f.get(k).map(|s| s.trim()).unwrap_or("");
     let name = field("container").to_string();
     let who = crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
@@ -476,11 +616,23 @@ pub async fn unmount(State(st): State<AppState>, jar: CookieJar, axum::Form(f): 
         let before = p.mounts.len();
         p.mounts.retain(|m| m.path != path);
         if p.mounts.len() == before {
-            return Err(crate::lan::say(format!("{path} n'est pas monté sur ce conteneur."), format!("{path} isn't mounted on this container.")));
+            return Err(crate::lan::say(
+                format!("{path} n'est pas monté sur ce conteneur."),
+                format!("{path} isn't mounted on this container."),
+            ));
         }
         let text = crate::ops::volumes_text(&p);
         crate::ops::apply(&st, &name, crate::ops::Change::Volumes(text), &who.actor()).await?;
-        Ok(crate::lan::say(format!("{path} détaché de {}, ses fichiers restent dans le volume.", p.short_label()), format!("{path} detached from {}, its files stay in the volume.", p.short_label())))
+        Ok(crate::lan::say(
+            format!(
+                "{path} détaché de {}, ses fichiers restent dans le volume.",
+                p.short_label()
+            ),
+            format!(
+                "{path} detached from {}, its files stay in the volume.",
+                p.short_label()
+            ),
+        ))
     }
     .await;
     Ok(axum::response::Redirect::to(&match r {
@@ -503,55 +655,148 @@ mod tests {
     use crate::compose::tests::{row, state};
 
     fn vol(name: &str) -> Vol {
-        Vol { name: docker::volume_name(name), created: None }
+        Vol {
+            name: docker::volume_name(name),
+            created: None,
+        }
     }
 
     #[test]
     fn where_the_data_of_a_project_is_kept() {
         let st = state(":memory:");
-        let m = |v: &str, path: &str| db::VolumeMount { volume: docker::volume_name(v), path: path.into() };
+        let m = |v: &str, path: &str| db::VolumeMount {
+            volume: docker::volume_name(v),
+            path: path.into(),
+        };
         {
             let c = st.db.lock().unwrap();
             db::create_session(&c, "t", 3600, None, Some(1)).unwrap();
-            db::save_stack(&c, &db::Stack { name: "shop".into(), ..Default::default() }).unwrap();
+            db::save_stack(
+                &c,
+                &db::Stack {
+                    name: "shop".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             let mut front = row("shop-front");
             front.stack = Some("shop".into());
             front.mounts = vec![m("shop.uploads", "/usr/share/nginx/html/uploads")];
-            front.ports = vec![db::PortMap { container: 80, host: 20001, tcp: false, udp: false, ..Default::default() }];
+            front.ports = vec![db::PortMap {
+                container: 80,
+                host: 20001,
+                tcp: false,
+                udp: false,
+                ..Default::default()
+            }];
             let mut api = row("shop-api");
             api.stack = Some("shop".into());
-            api.mounts = vec![m("shop.uploads", "/app/uploads"), m("shop.cache", "/app/cache")];
+            api.mounts = vec![
+                m("shop.uploads", "/app/uploads"),
+                m("shop.cache", "/app/cache"),
+            ];
             let mut blog = row("blog");
-            blog.mounts = vec![m("blog.media", "/var/www/media"), m("shop.uploads", "/srv/shop")];
+            blog.mounts = vec![
+                m("blog.media", "/var/www/media"),
+                m("shop.uploads", "/srv/shop"),
+            ];
             for p in [front, api, blog] {
                 db::save_project(&c, &p).unwrap();
             }
         }
-        let jar = CookieJar::new().add(axum_extra::extract::cookie::Cookie::new(crate::auth::COOKIE, "t"));
+        let jar = CookieJar::new().add(axum_extra::extract::cookie::Cookie::new(
+            crate::auth::COOKIE,
+            "t",
+        ));
         let ctx = super::super::ctx(&st, &jar).map_err(|_| "denied").unwrap();
         let everyone = db::list_projects(&st.db.lock().unwrap()).unwrap();
-        let vols: Vec<Vol> = ["shop-front", "shop-api", "shop.uploads", "shop.cache", "blog", "blog.media", "old.data"].into_iter().map(vol).collect();
+        let vols: Vec<Vol> = [
+            "shop-front",
+            "shop-api",
+            "shop.uploads",
+            "shop.cache",
+            "blog",
+            "blog.media",
+            "old.data",
+        ]
+        .into_iter()
+        .map(vol)
+        .collect();
         let members = members_of(&ctx, "shop");
-        let (ctns, disks, pieces) = facts(&ctx, &members, &everyone, &vols, &[vec!["/data".into()], vec![]]);
+        let (ctns, disks, pieces) = facts(
+            &ctx,
+            &members,
+            &everyone,
+            &vols,
+            &[vec!["/data".into()], vec![]],
+        );
         // Each container with its own files first (they don't come off), then its folders.
-        assert_eq!(ctns.iter().map(|c| c.folders.iter().map(|f| (f.path.as_str(), f.main)).collect::<Vec<_>>()).collect::<Vec<_>>(), vec![
-            vec![("/workspace", true), ("/usr/share/nginx/html/uploads", false)],
-            vec![("/workspace", true), ("/app/uploads", false), ("/app/cache", false)],
-        ]);
-        assert_eq!(ctns[0].suggest.as_deref(), Some("/data"), "the folder its image declares");
+        assert_eq!(
+            ctns.iter()
+                .map(|c| c
+                    .folders
+                    .iter()
+                    .map(|f| (f.path.as_str(), f.main))
+                    .collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            vec![
+                vec![
+                    ("/workspace", true),
+                    ("/usr/share/nginx/html/uploads", false)
+                ],
+                vec![
+                    ("/workspace", true),
+                    ("/app/uploads", false),
+                    ("/app/cache", false)
+                ],
+            ]
+        );
+        assert_eq!(
+            ctns[0].suggest.as_deref(),
+            Some("/data"),
+            "the folder its image declares"
+        );
         // One box per volume: the uploads behind two folders, and used by Blog too.
         let up = disks.iter().find(|d| d.short == "shop.uploads").unwrap();
-        assert_eq!((up.users.clone(), up.elsewhere.clone()), (vec![(0, 1), (1, 1)], vec!["blog".to_string()]));
+        assert_eq!(
+            (up.users.clone(), up.elsewhere.clone()),
+            (vec![(0, 1), (1, 1)], vec!["blog".to_string()])
+        );
         assert_eq!(disks.len(), 4);
         // To drag in: the orphan first (admin), then the other projects' volumes, never its own.
-        assert_eq!(pieces.iter().map(|p| (p.short.as_str(), p.from.as_deref())).collect::<Vec<_>>(), vec![("old.data", None), ("blog", Some("blog")), ("blog.media", Some("blog"))]);
+        assert_eq!(
+            pieces
+                .iter()
+                .map(|p| (p.short.as_str(), p.from.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("old.data", None),
+                ("blog", Some("blog")),
+                ("blog.media", Some("blog"))
+            ]
+        );
         assert_eq!(pieces[2].path.as_deref(), Some("/var/www/media"));
         // Drawn wide and narrow, with the pieces, a form per folder that comes off, and the window.
-        let html = render(&ctx, "Shop", &ctns, &disks, &pieces, "/stacks/shop/volumes").into_string();
+        let html =
+            render(&ctx, "Shop", &ctns, &disks, &pieces, "/stacks/shop/volumes").into_string();
         assert!(html.contains("vm-wide") && html.contains("vm-tall") && html.contains("data-dnd"));
-        assert_eq!(html.matches(r#"action="/volumes/unmount""#).count(), 3, "three folders that come off, none of /workspace");
-        assert!(html.contains(r#"id="vm-mount""#) && html.contains(r#"data-value="devhub-vol-old.data""#));
-        assert!(html.contains(r#"data-has="vol:devhub-vol-shop-front vol:devhub-vol-shop.uploads""#), "a volume already there is refused");
-        assert_eq!(html.matches(r#"class="c shared""#).count(), 2, "the shared volume's two cables");
+        assert_eq!(
+            html.matches(r#"action="/volumes/unmount""#).count(),
+            3,
+            "three folders that come off, none of /workspace"
+        );
+        assert!(
+            html.contains(r#"id="vm-mount""#)
+                && html.contains(r#"data-value="devhub-vol-old.data""#)
+        );
+        assert!(
+            html.contains(r#"data-has="vol:devhub-vol-shop-front vol:devhub-vol-shop.uploads""#),
+            "a volume already there is refused"
+        );
+        assert_eq!(
+            html.matches(r#"class="c shared""#).count(),
+            2,
+            "the shared volume's two cables"
+        );
     }
 }

@@ -38,7 +38,9 @@ fn clear_setup(st: &AppState) {
 pub fn new_setup_code() -> String {
     use rand::Rng;
     let mut r = rand::thread_rng();
-    let c: String = (0..8).map(|_| CODE_CHARS[r.gen_range(0..CODE_CHARS.len())] as char).collect();
+    let c: String = (0..8)
+        .map(|_| CODE_CHARS[r.gen_range(0..CODE_CHARS.len())] as char)
+        .collect();
     format!("{}-{}", &c[..4], &c[4..])
 }
 
@@ -66,7 +68,10 @@ pub fn setup_banner(code: &str, origin: &str, intro: &str) -> String {
     let mut out = format!("\n{LOGO}\n    {intro}\n\n");
     out += &format!("    ╭{}╮\n", "─".repeat(inner));
     for r in &rows {
-        out += &format!("    │   {r}{}│\n", " ".repeat(inner - 3 - r.chars().count()));
+        out += &format!(
+            "    │   {r}{}│\n",
+            " ".repeat(inner - 3 - r.chars().count())
+        );
     }
     out += &format!("    ╰{}╯\n\n", "─".repeat(inner));
     out += &format!("    CODE D'INSTALLATION : {code}   (une seule fois · perdu ? docker logs devhub | grep CODE)\n");
@@ -74,21 +79,33 @@ pub fn setup_banner(code: &str, origin: &str, intro: &str) -> String {
 }
 
 fn code_key(s: &str) -> String {
-    s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 /// Checks the installation code, ignoring case, spaces and dashes. Too many wrong tries
 /// replace it with a new one, printed in the logs.
 pub fn setup_code_ok(st: &AppState, typed: &str) -> bool {
     let mut code = st.setup_token.lock().unwrap();
-    let Some(c) = code.as_deref() else { return false };
+    let Some(c) = code.as_deref() else {
+        return false;
+    };
     if !typed.is_empty() && code_key(c) == code_key(typed) {
         return true;
     }
     if CODE_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 >= CODE_TRIES {
         CODE_FAILS.store(0, std::sync::atomic::Ordering::Relaxed);
         let new = new_setup_code();
-        println!("{}", setup_banner(&new, &st.cfg.origin, "Trop d'essais faux : l'ancien code ne marche plus, voici le nouveau."));
+        println!(
+            "{}",
+            setup_banner(
+                &new,
+                &st.cfg.origin,
+                "Trop d'essais faux : l'ancien code ne marche plus, voici le nouveau."
+            )
+        );
         let _ = db::set_setting(&st.db.lock().unwrap(), SETUP_CODE, Some(&new));
         *code = Some(new);
     }
@@ -123,12 +140,19 @@ pub fn recent(st: &AppState, jar: &CookieJar) -> bool {
 /// Where to sign in again before such an action, then come back to `next` (a path of DevHub).
 pub fn confirm_url(st: &AppState, next: &str) -> String {
     let next = format!("{}/{}", st.cfg.origin, next.trim_start_matches('/'));
-    format!("/login?{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("confirm", "1").append_pair("next", &next).finish())
+    format!(
+        "/login?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("confirm", "1")
+            .append_pair("next", &next)
+            .finish()
+    )
 }
 
 /// Profile behind the current session.
 pub fn current_profile(st: &AppState, jar: &CookieJar) -> Option<db::Profile> {
-    jar.get(COOKIE).and_then(|c| db::session_profile(&st.db.lock().unwrap(), c.value()))
+    jar.get(COOKIE)
+        .and_then(|c| db::session_profile(&st.db.lock().unwrap(), c.value()))
 }
 
 pub fn forbidden(st: &AppState, jar: &CookieJar) -> Response {
@@ -139,13 +163,26 @@ pub fn forbidden(st: &AppState, jar: &CookieJar) -> Response {
 /// session cookie, and adds the security headers. Project pages live on subdomains of
 /// the same site, so the SameSite cookie alone doesn't stop one of them from posting a
 /// form to the dashboard while its owner is signed in.
-pub async fn guard(State(st): State<AppState>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+pub async fn guard(
+    State(st): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
     use axum::http::{header, HeaderValue, Method};
     let changes = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let has_session = CookieJar::from_headers(req.headers()).get(COOKIE).is_some();
     if changes && has_session && !same_origin(&st, req.headers()) {
-        db::audit(&st.db.lock().unwrap(), "?", "csrf.blocked", req.uri().path());
-        return (StatusCode::FORBIDDEN, "requête refusée : elle ne vient pas de DevHub").into_response();
+        db::audit(
+            &st.db.lock().unwrap(),
+            "?",
+            "csrf.blocked",
+            req.uri().path(),
+        );
+        return (
+            StatusCode::FORBIDDEN,
+            "requête refusée : elle ne vient pas de DevHub",
+        )
+            .into_response();
     }
     // The guide and the address page watch for DevHub answering on its new address.
     let moving = req.uri().path().starts_with("/setup") || req.uri().path().starts_with("/address");
@@ -153,9 +190,20 @@ pub async fn guard(State(st): State<AppState>, req: axum::extract::Request, next
     let h = res.headers_mut();
     // Nothing embeds the dashboard: no clickjacking from a project page.
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(if moving { CSP_MOVING } else { CSP }));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(if moving {
+            CSP_MOVING
+        } else {
+            CSP
+        }));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
     res
 }
 
@@ -195,8 +243,15 @@ pub enum Need {
 }
 
 /// Guard for project routes. A project the profile cannot see answers 404, as if it did not exist.
-pub fn require_project(st: &AppState, jar: &CookieJar, project: &str, need: Need) -> Result<db::Profile, Response> {
-    let Some(p) = current_profile(st, jar) else { return Err(Redirect::to("/login").into_response()) };
+pub fn require_project(
+    st: &AppState,
+    jar: &CookieJar,
+    project: &str,
+    need: Need,
+) -> Result<db::Profile, Response> {
+    let Some(p) = current_profile(st, jar) else {
+        return Err(Redirect::to("/login").into_response());
+    };
     if !p.sees(project) {
         return Err(crate::web::Oops::project(project).response(st, jar));
     }
@@ -207,13 +262,23 @@ pub fn require_project(st: &AppState, jar: &CookieJar, project: &str, need: Need
     };
     // A project with the server's Docker is the whole server: only the owner, who gave it
     // that access, changes it or works in it.
-    let host_wide = need != Need::See && !p.is_owner() && db::get_project(&st.db.lock().unwrap(), project).ok().flatten().is_some_and(|x| x.docker_access);
-    if ok && !host_wide { Ok(p) } else { Err(forbidden(st, jar)) }
+    let host_wide = need != Need::See
+        && !p.is_owner()
+        && db::get_project(&st.db.lock().unwrap(), project)
+            .ok()
+            .flatten()
+            .is_some_and(|x| x.docker_access);
+    if ok && !host_wide {
+        Ok(p)
+    } else {
+        Err(forbidden(st, jar))
+    }
 }
 
 /// Passkey (id, name) behind the current session.
 pub fn current_passkey(st: &AppState, jar: &CookieJar) -> Option<(i64, String)> {
-    jar.get(COOKIE).and_then(|c| db::session_passkey(&st.db.lock().unwrap(), c.value()))
+    jar.get(COOKIE)
+        .and_then(|c| db::session_passkey(&st.db.lock().unwrap(), c.value()))
 }
 
 /// Client IP with the last two IPv4 octets hidden ("90.12.x.x"), from Caddy's X-Forwarded-For.
@@ -236,7 +301,12 @@ pub fn masked_ip(h: &HeaderMap) -> String {
 
 /// The client's address as Caddy saw it (first X-Forwarded-For entry).
 pub fn client_ip(h: &HeaderMap) -> String {
-    h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).map(str::trim).unwrap_or("").to_string()
+    h.get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Setting: "password" = sign in with a password even with a domain name. Passkeys
@@ -255,7 +325,10 @@ pub fn password_mode(st: &AppState) -> bool {
 /// The owner can sign in: a passkey (with a domain name) or a password (when sign-in goes
 /// through it). Until then DevHub is in first-setup mode (installation code in the logs).
 pub fn owner_ready(c: &rusqlite::Connection, ip_mode: bool) -> bool {
-    let passkey = !ip_mode && db::passkey_rows(c).iter().any(|k| k.profile_id == db::OWNER);
+    let passkey = !ip_mode
+        && db::passkey_rows(c)
+            .iter()
+            .any(|k| k.profile_id == db::OWNER);
     passkey || (password_mode_in(c, ip_mode) && db::password_updated(c, db::OWNER).is_some())
 }
 
@@ -265,11 +338,20 @@ fn owner_can_sign_in(st: &AppState) -> bool {
 
 /// Mon profil, administrators: sign in with a password instead of a passkey, or back. Each
 /// way needs what it signs in with first, so nobody locks themselves out.
-pub async fn login_mode_set(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<std::collections::HashMap<String, String>>) -> Result<Response, Response> {
+pub async fn login_mode_set(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::Form(f): axum::Form<std::collections::HashMap<String, String>>,
+) -> Result<Response, Response> {
     let me = require_admin(&st, &jar)?;
-    let back = |kind: &str, msg: &str| Redirect::to(&crate::with_param("/security#login-mode", kind, msg)).into_response();
+    let back = |kind: &str, msg: &str| {
+        Redirect::to(&crate::with_param("/security#login-mode", kind, msg)).into_response()
+    };
     if st.cfg.ip_mode {
-        return Ok(back("err", "sans nom de domaine, la connexion se fait toujours par mot de passe"));
+        return Ok(back(
+            "err",
+            "sans nom de domaine, la connexion se fait toujours par mot de passe",
+        ));
     }
     if !recent(&st, &jar) {
         return Ok(Redirect::to(&confirm_url(&st, "/security#login-mode")).into_response());
@@ -277,14 +359,30 @@ pub async fn login_mode_set(State(st): State<AppState>, jar: CookieJar, axum::Fo
     let password = f.get("mode").map(String::as_str) == Some("password");
     let c = st.db.lock().unwrap();
     if password && db::password_updated(&c, me.id).is_none() {
-        return Ok(back("err", "choisis d'abord ton mot de passe, juste en dessous"));
+        return Ok(back(
+            "err",
+            "choisis d'abord ton mot de passe, juste en dessous",
+        ));
     }
     if !password && !db::passkey_rows(&c).iter().any(|k| k.profile_id == me.id) {
         return Ok(back("err", "ajoute d'abord un passkey sur cet appareil"));
     }
-    db::set_setting(&c, LOGIN_MODE, password.then_some("password")).map_err(|e| AppError(e).into_response())?;
-    db::audit(&c, &me.actor(), "login.mode", if password { "mot de passe" } else { "passkey" });
-    Ok(back("ok", if password { "Connexion par mot de passe activée. Tes passkeys restent utilisables en secours." } else { "Connexion par passkey rétablie." }))
+    db::set_setting(&c, LOGIN_MODE, password.then_some("password"))
+        .map_err(|e| AppError(e).into_response())?;
+    db::audit(
+        &c,
+        &me.actor(),
+        "login.mode",
+        if password { "mot de passe" } else { "passkey" },
+    );
+    Ok(back(
+        "ok",
+        if password {
+            "Connexion par mot de passe activée. Tes passkeys restent utilisables en secours."
+        } else {
+            "Connexion par passkey rétablie."
+        },
+    ))
 }
 
 const NO_PASSKEYS: &str = "pas de passkey sans nom de domaine : connecte-toi avec le mot de passe";
@@ -301,32 +399,62 @@ pub struct PasswordLogin {
 }
 
 /// Sign-in by password: tries the profiles that have one (usually just the owner).
-pub async fn password_login(State(st): State<AppState>, jar: CookieJar, headers: HeaderMap, Json(b): Json<PasswordLogin>) -> Result<Response, AppError> {
+pub async fn password_login(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(b): Json<PasswordLogin>,
+) -> Result<Response, AppError> {
     if !password_mode(&st) {
-        return Ok((StatusCode::NOT_FOUND, "connexion par mot de passe désactivée : utilise ton passkey").into_response());
+        return Ok((
+            StatusCode::NOT_FOUND,
+            "connexion par mot de passe désactivée : utilise ton passkey",
+        )
+            .into_response());
     }
     let (ip, shown) = (client_ip(&headers), masked_ip(&headers));
     let now = db::now();
     let wait = crate::password::wait_for(&ip, now);
     if wait > 0 {
-        return Ok((StatusCode::TOO_MANY_REQUESTS, format!("trop d'essais : réessaie dans {} min", wait / 60 + 1)).into_response());
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("trop d'essais : réessaie dans {} min", wait / 60 + 1),
+        )
+            .into_response());
     }
     let stored = db::passwords(&st.db.lock().unwrap());
     let typed = b.password;
     let _turn = crate::password::CHECKS.acquire().await?;
-    let found = tokio::task::spawn_blocking(move || stored.into_iter().find(|(_, h)| crate::password::verify(&typed, h)).map(|(id, _)| id)).await?;
+    let found = tokio::task::spawn_blocking(move || {
+        stored
+            .into_iter()
+            .find(|(_, h)| crate::password::verify(&typed, h))
+            .map(|(id, _)| id)
+    })
+    .await?;
     let Some(profile_id) = found else {
         crate::password::failed(&ip, now);
-        db::audit(&st.db.lock().unwrap(), "?", "login.fail", &format!("mot de passe · {shown}"));
+        db::audit(
+            &st.db.lock().unwrap(),
+            "?",
+            "login.fail",
+            &format!("mot de passe · {shown}"),
+        );
         return Ok((StatusCode::UNAUTHORIZED, "mot de passe incorrect").into_response());
     };
     crate::password::succeeded(&ip);
     {
         let c = st.db.lock().unwrap();
-        let who = db::profile(&c, profile_id).map(|p| p.actor()).unwrap_or_else(|| "?".into());
+        let who = db::profile(&c, profile_id)
+            .map(|p| p.actor())
+            .unwrap_or_else(|| "?".into());
         db::audit(&c, &who, "login.ok", &format!("mot de passe · {shown}"));
     }
-    Ok((new_session(&st, jar, None, Some(profile_id))?, Json(json!({"ok": true}))).into_response())
+    Ok((
+        new_session(&st, jar, None, Some(profile_id))?,
+        Json(json!({"ok": true})),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -337,7 +465,11 @@ pub struct PasswordSetup {
 }
 
 /// First setup without a domain: the installation code, then the owner's name and password.
-pub async fn password_setup(State(st): State<AppState>, jar: CookieJar, Json(b): Json<PasswordSetup>) -> Result<Response, AppError> {
+pub async fn password_setup(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Json(b): Json<PasswordSetup>,
+) -> Result<Response, AppError> {
     if !st.cfg.ip_mode || st.setup_token.lock().unwrap().is_none() {
         return Ok((StatusCode::CONFLICT, "déjà installé").into_response());
     }
@@ -361,37 +493,62 @@ pub async fn password_setup(State(st): State<AppState>, jar: CookieJar, Json(b):
         db::audit(&c, "owner", "password.set", "installation");
     }
     clear_setup(&st);
-    Ok((new_session(&st, jar, None, Some(db::OWNER))?, Json(json!({"ok": true}))).into_response())
+    Ok((
+        new_session(&st, jar, None, Some(db::OWNER))?,
+        Json(json!({"ok": true})),
+    )
+        .into_response())
 }
 
 /// Mon profil: a new password (the current one first, if there is one). Other password
 /// sessions of the profile are signed out.
-pub async fn password_change(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<std::collections::HashMap<String, String>>) -> Result<Response, Response> {
-    let Some(me) = current_profile(&st, &jar) else { return Err(Redirect::to("/login").into_response()) };
-    let back = |kind: &str, msg: &str| Redirect::to(&crate::with_param("/security#password", kind, msg)).into_response();
+pub async fn password_change(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::Form(f): axum::Form<std::collections::HashMap<String, String>>,
+) -> Result<Response, Response> {
+    let Some(me) = current_profile(&st, &jar) else {
+        return Err(Redirect::to("/login").into_response());
+    };
+    let back = |kind: &str, msg: &str| {
+        Redirect::to(&crate::with_param("/security#password", kind, msg)).into_response()
+    };
     let get = |k: &str| f.get(k).cloned().unwrap_or_default();
     let (current, new) = (get("current"), get("new"));
     if let Err(e) = crate::password::check_new(&new) {
         return Ok(back("err", &e));
     }
     if new != get("confirm") {
-        return Ok(back("err", "les deux nouveaux mots de passe ne sont pas identiques"));
+        return Ok(back(
+            "err",
+            "les deux nouveaux mots de passe ne sont pas identiques",
+        ));
     }
-    let stored = db::passwords(&st.db.lock().unwrap()).into_iter().find(|(id, _)| *id == me.id).map(|(_, h)| h);
+    let stored = db::passwords(&st.db.lock().unwrap())
+        .into_iter()
+        .find(|(id, _)| *id == me.id)
+        .map(|(_, h)| h);
     if let Some(h) = stored {
-        let ok = tokio::task::spawn_blocking(move || crate::password::verify(&current, &h)).await.unwrap_or(false);
+        let ok = tokio::task::spawn_blocking(move || crate::password::verify(&current, &h))
+            .await
+            .unwrap_or(false);
         if !ok {
             return Ok(back("err", "mot de passe actuel incorrect"));
         }
     }
-    let hash = hash_blocking(new).await.map_err(|e| AppError(e).into_response())?;
+    let hash = hash_blocking(new)
+        .await
+        .map_err(|e| AppError(e).into_response())?;
     let c = st.db.lock().unwrap();
     db::set_password(&c, me.id, &hash).map_err(|e| AppError(e).into_response())?;
     if let Some(token) = jar.get(COOKIE) {
         let _ = db::drop_password_sessions(&c, me.id, token.value());
     }
     db::audit(&c, &me.actor(), "password.set", "");
-    Ok(back("ok", "Mot de passe changé. Les autres appareils connectés par mot de passe sont déconnectés."))
+    Ok(back(
+        "ok",
+        "Mot de passe changé. Les autres appareils connectés par mot de passe sont déconnectés.",
+    ))
 }
 
 fn stored_passkeys(st: &AppState) -> anyhow::Result<Vec<(i64, Passkey)>> {
@@ -410,7 +567,11 @@ pub struct RegStart {
 }
 
 /// Who the new passkey is for: the owner on first setup, the invited profile, or the signed-in one.
-pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b): Json<RegStart>) -> Result<Response, AppError> {
+pub async fn register_start(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Json(b): Json<RegStart>,
+) -> Result<Response, AppError> {
     if st.cfg.ip_mode {
         return Ok((StatusCode::BAD_REQUEST, NO_PASSKEYS).into_response());
     }
@@ -418,7 +579,11 @@ pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b):
     let (profile_id, invite) = if let Some(t) = b.invite.filter(|t| !t.is_empty()) {
         match db::invite_profile(&st.db.lock().unwrap(), &t) {
             Some((pid, _)) => (pid, Some(t)),
-            None => return Ok((StatusCode::FORBIDDEN, "invitation expirée ou déjà utilisée").into_response()),
+            None => {
+                return Ok(
+                    (StatusCode::FORBIDDEN, "invitation expirée ou déjà utilisée").into_response(),
+                )
+            }
         }
     } else if !owner_can_sign_in(&st) {
         if !setup_code_ok(&st, b.setup_token.as_deref().unwrap_or("")) {
@@ -433,7 +598,8 @@ pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b):
     } else {
         return Ok((StatusCode::UNAUTHORIZED, "connecte-toi d'abord").into_response());
     };
-    let profile = db::profile(&st.db.lock().unwrap(), profile_id).ok_or_else(|| anyhow::anyhow!("profil introuvable"))?;
+    let profile = db::profile(&st.db.lock().unwrap(), profile_id)
+        .ok_or_else(|| anyhow::anyhow!("profil introuvable"))?;
     let exclude: Vec<CredentialID> = existing.iter().map(|(_, p)| p.cred_id().clone()).collect();
     let (opts, state) = st.webauthn.start_passkey_registration(
         user_id(profile_id),
@@ -442,7 +608,16 @@ pub async fn register_start(State(st): State<AppState>, jar: CookieJar, Json(b):
         Some(exclude),
     )?;
     let id = random_token(16);
-    if !remember(&mut st.reg_states.lock().unwrap(), id.clone(), PendingRegistration { name: b.name, profile_id, invite, state }) {
+    if !remember(
+        &mut st.reg_states.lock().unwrap(),
+        id.clone(),
+        PendingRegistration {
+            name: b.name,
+            profile_id,
+            invite,
+            state,
+        },
+    ) {
         return Ok((StatusCode::TOO_MANY_REQUESTS, BUSY).into_response());
     }
     Ok(Json(json!({ "id": id, "options": opts })).into_response())
@@ -454,8 +629,21 @@ pub struct Finish {
     credential: Value,
 }
 
-pub async fn register_finish(State(st): State<AppState>, jar: CookieJar, Json(b): Json<Finish>) -> Result<Response, AppError> {
-    let Some((_, PendingRegistration { name, profile_id, invite, state })) = st.reg_states.lock().unwrap().remove(&b.id) else {
+pub async fn register_finish(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Json(b): Json<Finish>,
+) -> Result<Response, AppError> {
+    let Some((
+        _,
+        PendingRegistration {
+            name,
+            profile_id,
+            invite,
+            state,
+        },
+    )) = st.reg_states.lock().unwrap().remove(&b.id)
+    else {
         return Ok((StatusCode::BAD_REQUEST, "cérémonie inconnue").into_response());
     };
     let cred: RegisterPublicKeyCredential = serde_json::from_value(b.credential)?;
@@ -466,12 +654,16 @@ pub async fn register_finish(State(st): State<AppState>, jar: CookieJar, Json(b)
         if let Some(t) = &invite {
             // Single use: checked again in case it expired or was revoked during the ceremony.
             if db::invite_profile(&c, t).is_none() {
-                return Ok((StatusCode::FORBIDDEN, "invitation expirée ou révoquée").into_response());
+                return Ok(
+                    (StatusCode::FORBIDDEN, "invitation expirée ou révoquée").into_response()
+                );
             }
             db::delete_invite(&c, t);
         }
         let id = db::add_passkey(&c, &name, &serde_json::to_string(&pk)?, profile_id)?;
-        let who = db::profile(&c, profile_id).map(|p| p.actor()).unwrap_or_else(|| "owner".into());
+        let who = db::profile(&c, profile_id)
+            .map(|p| p.actor())
+            .unwrap_or_else(|| "owner".into());
         db::audit(&c, &who, "passkey.add", &name);
         id
     };
@@ -481,7 +673,11 @@ pub async fn register_finish(State(st): State<AppState>, jar: CookieJar, Json(b)
     // First registration and invitations log you straight in.
     if first || invite.is_some() {
         db::passkey_used(&st.db.lock().unwrap(), id);
-        Ok((new_session(&st, jar, Some(id), None)?, Json(json!({"ok": true, "name": name}))).into_response())
+        Ok((
+            new_session(&st, jar, Some(id), None)?,
+            Json(json!({"ok": true, "name": name})),
+        )
+            .into_response())
     } else {
         Ok(Json(json!({"ok": true, "name": name})).into_response())
     }
@@ -494,7 +690,11 @@ const CEREMONIES: usize = 1000;
 const BUSY: &str = "trop de connexions en cours : réessaie dans quelques minutes";
 
 /// Keeps a ceremony's state; false when too many are under way.
-pub fn remember<T>(map: &mut std::collections::HashMap<String, (i64, T)>, id: String, state: T) -> bool {
+pub fn remember<T>(
+    map: &mut std::collections::HashMap<String, (i64, T)>,
+    id: String,
+    state: T,
+) -> bool {
     let now = db::now();
     map.retain(|_, (since, _)| now - *since < CEREMONY_TTL);
     if map.len() >= CEREMONIES {
@@ -520,7 +720,12 @@ pub async fn login_start(State(st): State<AppState>) -> Result<Response, AppErro
     Ok(Json(json!({ "id": id, "options": opts })).into_response())
 }
 
-pub async fn login_finish(State(st): State<AppState>, jar: CookieJar, headers: HeaderMap, Json(b): Json<Finish>) -> Result<Response, AppError> {
+pub async fn login_finish(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(b): Json<Finish>,
+) -> Result<Response, AppError> {
     let ip = masked_ip(&headers);
     let Some((_, state)) = st.auth_states.lock().unwrap().remove(&b.id) else {
         return Ok((StatusCode::BAD_REQUEST, "cérémonie inconnue").into_response());
@@ -529,7 +734,12 @@ pub async fn login_finish(State(st): State<AppState>, jar: CookieJar, headers: H
     let res = match st.webauthn.finish_passkey_authentication(&cred, &state) {
         Ok(r) => r,
         Err(e) => {
-            db::audit(&st.db.lock().unwrap(), "?", "login.fail", &format!("{e} · {ip}"));
+            db::audit(
+                &st.db.lock().unwrap(),
+                "?",
+                "login.fail",
+                &format!("{e} · {ip}"),
+            );
             return Ok((StatusCode::UNAUTHORIZED, "échec").into_response());
         }
     };
@@ -537,7 +747,14 @@ pub async fn login_finish(State(st): State<AppState>, jar: CookieJar, headers: H
     let mut used = None;
     for (id, mut pk) in stored_passkeys(&st)? {
         if pk.cred_id() == res.cred_id() {
-            used = Some((id, db::passkeys(&st.db.lock().unwrap())?.into_iter().find(|k| k.0 == id).map(|k| k.1).unwrap_or_default()));
+            used = Some((
+                id,
+                db::passkeys(&st.db.lock().unwrap())?
+                    .into_iter()
+                    .find(|k| k.0 == id)
+                    .map(|k| k.1)
+                    .unwrap_or_default(),
+            ));
         }
         if pk.update_credential(&res) == Some(true) {
             db::update_passkey(&st.db.lock().unwrap(), id, &serde_json::to_string(&pk)?)?;
@@ -561,12 +778,27 @@ pub async fn login_finish(State(st): State<AppState>, jar: CookieJar, headers: H
     let Some((id, _)) = used else {
         return Ok((StatusCode::UNAUTHORIZED, "passkey supprimé").into_response());
     };
-    Ok((new_session(&st, jar, Some(id), None)?, Json(json!({"ok": true}))).into_response())
+    Ok((
+        new_session(&st, jar, Some(id), None)?,
+        Json(json!({"ok": true})),
+    )
+        .into_response())
 }
 
-fn new_session(st: &AppState, jar: CookieJar, passkey_id: Option<i64>, profile_id: Option<i64>) -> anyhow::Result<CookieJar> {
+fn new_session(
+    st: &AppState,
+    jar: CookieJar,
+    passkey_id: Option<i64>,
+    profile_id: Option<i64>,
+) -> anyhow::Result<CookieJar> {
     let token = random_token(32);
-    db::create_session(&st.db.lock().unwrap(), &token, SESSION_TTL, passkey_id, profile_id)?;
+    db::create_session(
+        &st.db.lock().unwrap(),
+        &token,
+        SESSION_TTL,
+        passkey_id,
+        profile_id,
+    )?;
     let c = Cookie::build((COOKIE, token))
         .http_only(true)
         .secure(st.cfg.origin.starts_with("https"))
@@ -576,7 +808,11 @@ fn new_session(st: &AppState, jar: CookieJar, passkey_id: Option<i64>, profile_i
     // Share the cookie with project subdomains (the proxy strips it before forwarding).
     // Not possible on bare "localhost", so private projects need a real domain. With an IP
     // address the cookie stays on it, and reaches the projects on its other ports.
-    let c = if !st.cfg.ip_mode && st.cfg.domain.contains('.') { c.domain(st.cfg.domain.clone()) } else { c };
+    let c = if !st.cfg.ip_mode && st.cfg.domain.contains('.') {
+        c.domain(st.cfg.domain.clone())
+    } else {
+        c
+    };
     Ok(jar.add(c.build()))
 }
 
@@ -605,7 +841,10 @@ mod tests {
         let c = new_setup_code();
         assert_eq!(c.len(), 9);
         assert_eq!(&c[4..5], "-");
-        assert!(c.chars().filter(|&x| x != '-').all(|x| CODE_CHARS.contains(&(x as u8))));
+        assert!(c
+            .chars()
+            .filter(|&x| x != '-')
+            .all(|x| CODE_CHARS.contains(&(x as u8))));
         assert_eq!(code_key("7kq2 xf9m"), code_key("7KQ2-XF9M"));
         assert_ne!(code_key("7KQ2-XF9N"), code_key("7KQ2-XF9M"));
     }
@@ -640,7 +879,8 @@ mod tests {
         }
         assert!(!super::remember(&mut m, "one more".into(), ()));
         // Old ones go: room again.
-        m.values_mut().for_each(|(since, _)| *since -= super::CEREMONY_TTL);
+        m.values_mut()
+            .for_each(|(since, _)| *since -= super::CEREMONY_TTL);
         assert!(super::remember(&mut m, "later".into(), ()) && m.len() == 1);
     }
 
@@ -648,10 +888,16 @@ mod tests {
     fn banner() {
         let b = super::setup_banner("7KQ2-XF9M", "https://dev.example.com", "Bienvenue !");
         // install.sh and the guide's hint read this line.
-        assert!(b.lines().any(|l| l.trim_start().starts_with("CODE D'INSTALLATION : 7KQ2-XF9M ")));
+        assert!(b.lines().any(|l| l
+            .trim_start()
+            .starts_with("CODE D'INSTALLATION : 7KQ2-XF9M ")));
         assert!(b.contains("7 K Q 2 - X F 9 M") && b.contains("https://dev.example.com/setup"));
         // Every line of the frame has the same width.
-        let widths: Vec<usize> = b.lines().filter(|l| l.trim_start().starts_with(['╭', '│', '╰'])).map(|l| l.chars().count()).collect();
+        let widths: Vec<usize> = b
+            .lines()
+            .filter(|l| l.trim_start().starts_with(['╭', '│', '╰']))
+            .map(|l| l.chars().count())
+            .collect();
         assert!(widths.len() > 2 && widths.iter().all(|w| *w == widths[0]));
     }
 }

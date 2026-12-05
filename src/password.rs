@@ -15,16 +15,29 @@ pub fn hash(password: &str) -> anyhow::Result<String> {
     openssl::rand::rand_bytes(&mut salt)?;
     let key = derive(password, &salt, ITERATIONS)?;
     let b64 = base64::engine::general_purpose::STANDARD_NO_PAD;
-    Ok(format!("pbkdf2-sha256${ITERATIONS}${}${}", b64.encode(salt), b64.encode(key)))
+    Ok(format!(
+        "pbkdf2-sha256${ITERATIONS}${}${}",
+        b64.encode(salt),
+        b64.encode(key)
+    ))
 }
 
 pub fn verify(password: &str, stored: &str) -> bool {
     let b64 = base64::engine::general_purpose::STANDARD_NO_PAD;
     let mut parts = stored.split('$');
-    let (Some("pbkdf2-sha256"), Some(iter), Some(salt), Some(key), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else {
+    let (Some("pbkdf2-sha256"), Some(iter), Some(salt), Some(key), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
         return false;
     };
-    let (Ok(iter), Ok(salt), Ok(key)) = (iter.parse::<usize>(), b64.decode(salt), b64.decode(key)) else { return false };
+    let (Ok(iter), Ok(salt), Ok(key)) = (iter.parse::<usize>(), b64.decode(salt), b64.decode(key))
+    else {
+        return false;
+    };
     match derive(password, &salt, iter) {
         Ok(k) => k.len() == key.len() && openssl::memcmp::eq(&k, &key),
         Err(_) => false,
@@ -33,14 +46,22 @@ pub fn verify(password: &str, stored: &str) -> bool {
 
 fn derive(password: &str, salt: &[u8], iterations: usize) -> anyhow::Result<[u8; 32]> {
     let mut key = [0u8; 32];
-    openssl::pkcs5::pbkdf2_hmac(password.as_bytes(), salt, iterations, openssl::hash::MessageDigest::sha256(), &mut key)?;
+    openssl::pkcs5::pbkdf2_hmac(
+        password.as_bytes(),
+        salt,
+        iterations,
+        openssl::hash::MessageDigest::sha256(),
+        &mut key,
+    )?;
     Ok(key)
 }
 
 /// A password DevHub accepts: long enough, not only spaces.
 pub fn check_new(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_LEN || password.trim().is_empty() {
-        return Err(format!("mot de passe trop court : {MIN_LEN} caractères minimum"));
+        return Err(format!(
+            "mot de passe trop court : {MIN_LEN} caractères minimum"
+        ));
     }
     Ok(())
 }
@@ -61,7 +82,10 @@ fn key(ip: &str) -> String {
             let s = v6.segments();
             format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
         }
-        Ok(std::net::IpAddr::V6(v6)) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_default(),
+        Ok(std::net::IpAddr::V6(v6)) => v6
+            .to_ipv4_mapped()
+            .map(|v4| v4.to_string())
+            .unwrap_or_default(),
         _ => ip.to_string(),
     }
 }
@@ -86,7 +110,11 @@ pub fn failed(ip: &str, now: i64) {
     let mut g = FAILS.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
     if m.len() >= KEPT {
-        if let Some(oldest) = m.iter().min_by_key(|(_, (_, since))| *since).map(|(k, _)| k.clone()) {
+        if let Some(oldest) = m
+            .iter()
+            .min_by_key(|(_, (_, since))| *since)
+            .map(|(k, _)| k.clone())
+        {
             m.remove(&oldest);
         }
     }

@@ -9,7 +9,9 @@ use bollard::container::{
 };
 use bollard::exec::{CreateExecOptions, StartExecResults};
 use bollard::image::CreateImageOptions;
-use bollard::models::{HostConfig, Mount, MountTypeEnum, PortBinding, RestartPolicy, RestartPolicyNameEnum};
+use bollard::models::{
+    HostConfig, Mount, MountTypeEnum, PortBinding, RestartPolicy, RestartPolicyNameEnum,
+};
 use bollard::network::{ConnectNetworkOptions, CreateNetworkOptions, DisconnectNetworkOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
@@ -17,17 +19,45 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 pub const TEMPLATES: &[(&str, &str, &str)] = &[
-    ("site", "python:3.12-bookworm", "Page web (modèle avec le nom du projet)"),
+    (
+        "site",
+        "python:3.12-bookworm",
+        "Page web (modèle avec le nom du projet)",
+    ),
     ("node", "node:22-bookworm", "Node.js 22 (npm, git)"),
     ("rust", "rust:1-bookworm", "Rust stable (cargo, git)"),
     ("python", "python:3.12-bookworm", "Python 3.12 (pip, git)"),
     ("go", "golang:1.23-bookworm", "Go 1.23 (git)"),
-    ("base", "buildpack-deps:bookworm", "Debian + outils de build (git, curl)"),
-    ("minecraft", "itzg/minecraft-server", "Serveur Minecraft Java (Paper par défaut)"),
-    ("pocketmine", "ghcr.io/pmmp/pocketmine-mp", "Serveur Minecraft Bedrock (PocketMine-MP, UDP 19132)"),
-    ("postgres", "postgres:17-alpine", "Base de données PostgreSQL 17, joignable par les projets liés"),
-    ("redis", "redis:7-alpine", "Redis 7 (cache, files d'attente), joignable par les projets liés"),
-    ("mariadb", "mariadb:11", "Base de données MariaDB 11 (MySQL), joignable par les projets liés"),
+    (
+        "base",
+        "buildpack-deps:bookworm",
+        "Debian + outils de build (git, curl)",
+    ),
+    (
+        "minecraft",
+        "itzg/minecraft-server",
+        "Serveur Minecraft Java (Paper par défaut)",
+    ),
+    (
+        "pocketmine",
+        "ghcr.io/pmmp/pocketmine-mp",
+        "Serveur Minecraft Bedrock (PocketMine-MP, UDP 19132)",
+    ),
+    (
+        "postgres",
+        "postgres:17-alpine",
+        "Base de données PostgreSQL 17, joignable par les projets liés",
+    ),
+    (
+        "redis",
+        "redis:7-alpine",
+        "Redis 7 (cache, files d'attente), joignable par les projets liés",
+    ),
+    (
+        "mariadb",
+        "mariadb:11",
+        "Base de données MariaDB 11 (MySQL), joignable par les projets liés",
+    ),
 ];
 
 pub fn image_for(template: &str) -> Option<&'static str> {
@@ -38,7 +68,12 @@ pub fn image_for(template: &str) -> Option<&'static str> {
 /// DevHub running inside a project with the server's Docker, so the two never share a name.
 pub fn prefix() -> &'static str {
     static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    P.get_or_init(|| std::env::var("DEVHUB_NAME_PREFIX").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "devhub".into()))
+    P.get_or_init(|| {
+        std::env::var("DEVHUB_NAME_PREFIX")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "devhub".into())
+    })
 }
 
 /// This DevHub runs inside another one's project: it leaves the server-wide chores to it.
@@ -99,7 +134,8 @@ pub enum Reach {
     Address,
 }
 
-static ADDRESSES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::net::IpAddr>>> = std::sync::LazyLock::new(Default::default);
+static ADDRESSES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::net::IpAddr>>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// A project container's address on its network. `fresh`: ask Docker again (it changes when
 /// the container is recreated), else the last one seen.
@@ -109,16 +145,28 @@ pub async fn container_address(d: &Docker, project: &str, fresh: bool) -> Option
             return Some(*ip);
         }
     }
-    let info = d.inspect_container(&container_name(project), None::<InspectContainerOptions>).await.ok()?;
+    let info = d
+        .inspect_container(&container_name(project), None::<InspectContainerOptions>)
+        .await
+        .ok()?;
     let nets = info.network_settings?.networks?;
-    let net = nets.get(&network_name(project)).or_else(|| nets.values().next())?;
+    let net = nets
+        .get(&network_name(project))
+        .or_else(|| nets.values().next())?;
     let ip: std::net::IpAddr = net.ip_address.as_deref()?.parse().ok()?;
     ADDRESSES.lock().unwrap().insert(project.to_string(), ip);
     Some(ip)
 }
 
 /// "host:port" where DevHub reaches a project's port.
-pub async fn project_addr(d: &Docker, reach: Reach, project: &str, container_port: u16, host_port: u16, fresh: bool) -> String {
+pub async fn project_addr(
+    d: &Docker,
+    reach: Reach,
+    project: &str,
+    container_port: u16,
+    host_port: u16,
+    fresh: bool,
+) -> String {
     match reach {
         Reach::Published => format!("127.0.0.1:{host_port}"),
         Reach::Name => format!("{}:{container_port}", container_name(project)),
@@ -134,7 +182,12 @@ const SOCKET: &str = "/var/run/docker.sock";
 /// Where the server's Docker socket is: the source of DevHub's own socket mount.
 async fn host_socket(d: &Docker, me: Option<&str>) -> String {
     let Some(me) = me else { return SOCKET.into() };
-    let Ok(c) = d.inspect_container(me, None::<InspectContainerOptions>).await else { return SOCKET.into() };
+    let Ok(c) = d
+        .inspect_container(me, None::<InspectContainerOptions>)
+        .await
+    else {
+        return SOCKET.into();
+    };
     c.mounts
         .unwrap_or_default()
         .into_iter()
@@ -146,14 +199,20 @@ async fn host_socket(d: &Docker, me: Option<&str>) -> String {
 /// DevHub's own image ("ghcr.io/tweastly/devhub:latest", "devhub").
 pub fn is_devhub_image(image: &str) -> bool {
     let repo = image.split('@').next().unwrap_or(image);
-    let repo = repo.rsplit_once(':').filter(|(_, tag)| !tag.contains('/')).map_or(repo, |x| x.0);
+    let repo = repo
+        .rsplit_once(':')
+        .filter(|(_, tag)| !tag.contains('/'))
+        .map_or(repo, |x| x.0);
     repo.rsplit('/').next() == Some("devhub")
 }
 
 /// Settings for a DevHub run as a project with the server's Docker: its own address, data
 /// in /workspace, its own names and ports, and proxying through its container's name.
 fn nested_devhub_env(p: &Project, lim: &Limits) -> Vec<(&'static str, String)> {
-    let (scheme, base) = lim.origin.split_once("://").unwrap_or(("https", &lim.origin));
+    let (scheme, base) = lim
+        .origin
+        .split_once("://")
+        .unwrap_or(("https", &lim.origin));
     let host = format!("{}.{base}", p.name);
     let (lo, hi) = lim.port_range;
     let span = hi.saturating_sub(lo).max(99);
@@ -165,7 +224,10 @@ fn nested_devhub_env(p: &Project, lim: &Limits) -> Vec<(&'static str, String)> {
         ("DEVHUB_ORIGIN", format!("{scheme}://{host}")),
         ("DEVHUB_DATA", "/workspace/devhub-data".into()),
         ("DEVHUB_NAME_PREFIX", format!("{}-in-{}", prefix(), p.name)),
-        ("DEVHUB_PORT_RANGE", format!("{lo2}-{}", lo2.saturating_add(span))),
+        (
+            "DEVHUB_PORT_RANGE",
+            format!("{lo2}-{}", lo2.saturating_add(span)),
+        ),
         ("DEVHUB_SELF_CONTAINER", container_name(&p.name)),
     ]
 }
@@ -181,16 +243,27 @@ const PULL_STALL: std::time::Duration = std::time::Duration::from_secs(300);
 /// (unlike `docker pull`): gigabytes for itzg/minecraft-server or pocketmine-mp.
 pub fn with_tag(image: &str) -> String {
     let last = image.rsplit('/').next().unwrap_or(image);
-    if image.contains('@') || last.contains(':') { image.to_string() } else { format!("{image}:latest") }
+    if image.contains('@') || last.contains(':') {
+        image.to_string()
+    } else {
+        format!("{image}:latest")
+    }
 }
 
 /// Untags the extra versions an untagged pull brought for the game templates (fixed since),
 /// keeping `latest` and anything a container uses. Run once at startup.
 pub async fn prune_template_tags(d: &Docker) {
     use bollard::image::{ListImagesOptions, RemoveImageOptions};
-    let repos: Vec<String> = TEMPLATES.iter().filter(|t| !t.1.rsplit('/').next().unwrap_or("").contains(':')).map(|t| t.1.to_string()).collect();
+    let repos: Vec<String> = TEMPLATES
+        .iter()
+        .filter(|t| !t.1.rsplit('/').next().unwrap_or("").contains(':'))
+        .map(|t| t.1.to_string())
+        .collect();
     let used: Vec<String> = d
-        .list_containers(Some(bollard::container::ListContainersOptions::<String> { all: true, ..Default::default() }))
+        .list_containers(Some(bollard::container::ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
         .await
         .unwrap_or_default()
         .into_iter()
@@ -198,12 +271,30 @@ pub async fn prune_template_tags(d: &Docker) {
         .collect();
     for repo in repos {
         let filters = HashMap::from([("reference".to_string(), vec![repo.clone()])]);
-        let Ok(images) = d.list_images(Some(ListImagesOptions { filters, ..Default::default() })).await else { continue };
+        let Ok(images) = d
+            .list_images(Some(ListImagesOptions {
+                filters,
+                ..Default::default()
+            }))
+            .await
+        else {
+            continue;
+        };
         for tag in images.iter().flat_map(|i| i.repo_tags.iter()) {
             if tag.ends_with(":latest") || used.contains(tag) {
                 continue;
             }
-            if d.remove_image(tag, Some(RemoveImageOptions { force: false, noprune: false }), None).await.is_ok() {
+            if d.remove_image(
+                tag,
+                Some(RemoveImageOptions {
+                    force: false,
+                    noprune: false,
+                }),
+                None,
+            )
+            .await
+            .is_ok()
+            {
                 tracing::info!("image inutile retirée : {tag}");
             }
         }
@@ -228,7 +319,11 @@ impl PullProgress {
         if self.layers == 0 {
             return 0.0;
         }
-        let bytes = if self.total > 0 { self.got as f64 / self.total as f64 } else { self.downloaded as f64 / self.layers as f64 };
+        let bytes = if self.total > 0 {
+            self.got as f64 / self.total as f64
+        } else {
+            self.downloaded as f64 / self.layers as f64
+        };
         (0.85 * bytes.min(1.0) + 0.15 * self.extracted as f64 / self.layers as f64).min(1.0)
     }
 }
@@ -237,19 +332,37 @@ impl std::fmt::Display for PullProgress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mb = |b: i64| b / 1_048_576;
         if self.downloaded == self.layers {
-            write!(f, "décompression {}/{} couches", self.extracted, self.layers)
+            write!(
+                f,
+                "décompression {}/{} couches",
+                self.extracted, self.layers
+            )
         } else {
-            write!(f, "{}/{} couches · {} / {} Mo", self.downloaded, self.layers, mb(self.got), mb(self.total))
+            write!(
+                f,
+                "{}/{} couches · {} / {} Mo",
+                self.downloaded,
+                self.layers,
+                mb(self.got),
+                mb(self.total)
+            )
         }
     }
 }
 
-pub async fn pull_with(docker: &Docker, image: &str, progress: impl Fn(&PullProgress)) -> anyhow::Result<()> {
+pub async fn pull_with(
+    docker: &Docker,
+    image: &str,
+    progress: impl Fn(&PullProgress),
+) -> anyhow::Result<()> {
     let tagged = with_tag(image);
     let image = tagged.as_str();
     // Private ghcr.io images: the GitHub account connected in "Mon profil".
     let mut s = docker.create_image(
-        Some(CreateImageOptions { from_image: image, ..Default::default() }),
+        Some(CreateImageOptions {
+            from_image: image,
+            ..Default::default()
+        }),
         None,
         crate::github::docker_auth(image),
     );
@@ -258,7 +371,11 @@ pub async fn pull_with(docker: &Docker, image: &str, progress: impl Fn(&PullProg
     loop {
         let next = tokio::time::timeout(PULL_STALL, s.next())
             .await
-            .map_err(|_| anyhow::anyhow!("téléchargement de {image} bloqué depuis 5 min (réseau ou registre)"))?;
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "téléchargement de {image} bloqué depuis 5 min (réseau ou registre)"
+                )
+            })?;
         let Some(r) = next else { break };
         let info = r.map_err(|e| {
             // DockerStreamError's Display is just "Docker stream error": show the registry's message.
@@ -268,7 +385,9 @@ pub async fn pull_with(docker: &Docker, image: &str, progress: impl Fn(&PullProg
             };
             anyhow::anyhow!("téléchargement de {image} : {}", pull_error(&msg))
         })?;
-        let (Some(id), Some(status)) = (info.id, info.status) else { continue };
+        let (Some(id), Some(status)) = (info.id, info.status) else {
+            continue;
+        };
         if id == image || id.contains(':') {
             continue; // image-level lines, not layers
         }
@@ -288,7 +407,10 @@ pub async fn pull_with(docker: &Docker, image: &str, progress: impl Fn(&PullProg
             _ => {}
         }
         progress(&PullProgress {
-            got: layers.values().map(|l| if l.2 { l.1.max(l.0) } else { l.0 }).sum(),
+            got: layers
+                .values()
+                .map(|l| if l.2 { l.1.max(l.0) } else { l.0 })
+                .sum(),
             total: layers.values().map(|l| l.1.max(l.0)).sum(),
             layers: layers.len(),
             downloaded: layers.values().filter(|l| l.2).count(),
@@ -306,9 +428,15 @@ fn pull_error(e: &str) -> String {
         format!("le serveur n'arrive pas à résoudre le registre (DNS). {e}")
     } else if e.contains("no space left") {
         "disque plein sur le serveur.".into()
-    } else if (e.contains("unauthorized") || e.contains("denied")) && crate::github::cred().is_none() {
+    } else if (e.contains("unauthorized") || e.contains("denied"))
+        && crate::github::cred().is_none()
+    {
         format!("image privée ou introuvable. Pour une image ghcr.io privée, connecte GitHub dans Mon profil. {e}")
-    } else if e.contains("not found") || e.contains("manifest unknown") || e.contains("denied") || e.contains("unauthorized") {
+    } else if e.contains("not found")
+        || e.contains("manifest unknown")
+        || e.contains("denied")
+        || e.contains("unauthorized")
+    {
         format!("image introuvable ou privée. {e}")
     } else {
         e.to_string()
@@ -319,7 +447,13 @@ fn pull_error(e: &str) -> String {
 pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Result<()> {
     let name = container_name(&p.name);
     let _ = docker
-        .remove_container(&name, Some(RemoveContainerOptions { force: true, ..Default::default() }))
+        .remove_container(
+            &name,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
         .await;
 
     let net = network_name(&p.name);
@@ -345,15 +479,28 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         if m.is_public() && m.guarded && lim.guard {
             continue;
         }
-        let ip = if m.is_public() { "0.0.0.0".to_string() } else { lim.bind_ip.clone() };
-        bindings.insert(key, Some(vec![PortBinding { host_ip: Some(ip), host_port: Some(m.host.to_string()) }]));
+        let ip = if m.is_public() {
+            "0.0.0.0".to_string()
+        } else {
+            lim.bind_ip.clone()
+        };
+        bindings.insert(
+            key,
+            Some(vec![PortBinding {
+                host_ip: Some(ip),
+                host_port: Some(m.host.to_string()),
+            }]),
+        );
     }
     // Its project's variables, then its own (which win on a same name).
     let all_env = p.effective_env();
     let mut env: Vec<String> = all_env.iter().map(|(k, v)| format!("{k}={v}")).collect();
     if p.template == "minecraft" && !all_env.contains_key("MEMORY") {
         // Java heap at ~75 % of the container limit, the rest for the JVM itself.
-        env.push(format!("MEMORY={}M", memory_bytes(p, lim) / 1_048_576 * 3 / 4));
+        env.push(format!(
+            "MEMORY={}M",
+            memory_bytes(p, lim) / 1_048_576 * 3 / 4
+        ));
     }
     let mut mounts = vec![Mount {
         target: Some("/workspace".into()),
@@ -361,7 +508,12 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         typ: Some(MountTypeEnum::VOLUME),
         ..Default::default()
     }];
-    let vol = |target: &str, source: String| Mount { target: Some(target.into()), source: Some(source), typ: Some(MountTypeEnum::VOLUME), ..Default::default() };
+    let vol = |target: &str, source: String| Mount {
+        target: Some(target.into()),
+        source: Some(source),
+        typ: Some(MountTypeEnum::VOLUME),
+        ..Default::default()
+    };
     if p.is_game() {
         // Both images keep the world in /data: same volume, so the Files tab shows it.
         mounts.push(vol("/data", p.main_volume()));
@@ -376,18 +528,35 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
 
     if p.docker_access {
         let sock = host_socket(docker, lim.self_container.as_deref()).await;
-        mounts.push(Mount { target: Some(SOCKET.into()), source: Some(sock), typ: Some(MountTypeEnum::BIND), ..Default::default() });
+        mounts.push(Mount {
+            target: Some(SOCKET.into()),
+            source: Some(sock),
+            typ: Some(MountTypeEnum::BIND),
+            ..Default::default()
+        });
         if is_devhub_image(&p.image) {
-            env.extend(nested_devhub_env(p, lim).into_iter().filter(|(k, _)| !all_env.contains_key(*k)).map(|(k, v)| format!("{k}={v}")));
+            env.extend(
+                nested_devhub_env(p, lim)
+                    .into_iter()
+                    .filter(|(k, _)| !all_env.contains_key(*k))
+                    .map(|(k, v)| format!("{k}={v}")),
+            );
         }
     }
 
     let labels = HashMap::from([("devhub.project".to_string(), p.name.clone())]);
     // On its own network, the project also answers to its bare name: a linked project
     // reaches "ma-base:5432".
-    let aliases = std::iter::once(p.name.clone()).chain(p.alias.clone()).collect();
-    let endpoint = bollard::models::EndpointSettings { aliases: Some(aliases), ..Default::default() };
-    let networking = bollard::container::NetworkingConfig { endpoints_config: HashMap::from([(net.clone(), endpoint)]) };
+    let aliases = std::iter::once(p.name.clone())
+        .chain(p.alias.clone())
+        .collect();
+    let endpoint = bollard::models::EndpointSettings {
+        aliases: Some(aliases),
+        ..Default::default()
+    };
+    let networking = bollard::container::NetworkingConfig {
+        endpoints_config: HashMap::from([(net.clone(), endpoint)]),
+    };
 
     let cfg = Config {
         image: Some(p.image.clone()),
@@ -406,15 +575,18 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
             ])
         } else if p.is_service() && !p.command.is_empty() {
             Some(p.command.clone())
-        } else { (!p.is_service()).then(|| {
+        } else {
+            (!p.is_service()).then(|| {
             vec![
                 "sh".into(),
                 "-c".into(),
                 "[ -x /workspace/start.sh ] && (cd /workspace && ./start.sh > /tmp/start.log 2>&1 &); exec sleep infinity".into(),
             ]
-        }) },
+        })
+        },
         // A service imported with its compose `entrypoint` ([""] clears the image's, as in compose).
-        entrypoint: (p.is_service() && p.template == "custom" && !p.entrypoint.is_empty()).then(|| p.entrypoint.clone()),
+        entrypoint: (p.is_service() && p.template == "custom" && !p.entrypoint.is_empty())
+            .then(|| p.entrypoint.clone()),
         working_dir: (!p.is_service()).then(|| "/workspace".into()),
         // Services read their console on stdin: DevHub sends commands by attaching to it
         // (Minecraft Java uses RCON instead).
@@ -431,15 +603,32 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
             pids_limit: Some(2048),
             init: Some(true),
             security_opt: Some(vec!["no-new-privileges".into()]),
-            cap_drop: Some(vec!["NET_RAW".into(), "SYS_ADMIN".into(), "SYS_PTRACE".into()]),
-            restart_policy: Some(RestartPolicy { name: Some(if p.autostart { RestartPolicyNameEnum::UNLESS_STOPPED } else { RestartPolicyNameEnum::NO }), ..Default::default() }),
+            cap_drop: Some(vec![
+                "NET_RAW".into(),
+                "SYS_ADMIN".into(),
+                "SYS_PTRACE".into(),
+            ]),
+            restart_policy: Some(RestartPolicy {
+                name: Some(if p.autostart {
+                    RestartPolicyNameEnum::UNLESS_STOPPED
+                } else {
+                    RestartPolicyNameEnum::NO
+                }),
+                ..Default::default()
+            }),
             mounts: Some(mounts),
             ..Default::default()
         }),
         ..Default::default()
     };
     docker
-        .create_container(Some(CreateContainerOptions { name: name.clone(), platform: None }), cfg)
+        .create_container(
+            Some(CreateContainerOptions {
+                name: name.clone(),
+                platform: None,
+            }),
+            cfg,
+        )
         .await?;
     for target in &p.links {
         if let Err(e) = link(docker, &p.name, target).await {
@@ -469,7 +658,11 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
 pub(crate) async fn ensure_network(docker: &Docker, net: &str) -> anyhow::Result<()> {
     if docker.inspect_network::<String>(net, None).await.is_err() {
         let created = docker
-            .create_network(CreateNetworkOptions { name: net.to_string(), driver: "bridge".into(), ..Default::default() })
+            .create_network(CreateNetworkOptions {
+                name: net.to_string(),
+                driver: "bridge".into(),
+                ..Default::default()
+            })
             .await;
         // Two builds of the same project can race here (e.g. a rebuild during the initial build).
         if let Err(e) = created {
@@ -487,9 +680,21 @@ pub(crate) async fn ensure_network(docker: &Docker, net: &str) -> anyhow::Result
 pub async fn link(docker: &Docker, project: &str, target: &str) -> anyhow::Result<()> {
     let net = network_name(target);
     ensure_network(docker, &net).await?;
-    match docker.connect_network(&net, ConnectNetworkOptions { container: container_name(project), ..Default::default() }).await {
+    match docker
+        .connect_network(
+            &net,
+            ConnectNetworkOptions {
+                container: container_name(project),
+                ..Default::default()
+            },
+        )
+        .await
+    {
         // Already on it.
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 403 | 409,
+            ..
+        }) => Ok(()),
         r => Ok(r?),
     }
 }
@@ -504,34 +709,67 @@ pub async fn join_stack(docker: &Docker, p: &Project, stack: &str) -> anyhow::Re
     if p.short_name() != p.name {
         aliases.push(p.short_name().to_string());
     }
-    let endpoint = bollard::models::EndpointSettings { aliases: Some(aliases), ..Default::default() };
-    let opts = ConnectNetworkOptions { container: container_name(&p.name), endpoint_config: endpoint };
+    let endpoint = bollard::models::EndpointSettings {
+        aliases: Some(aliases),
+        ..Default::default()
+    };
+    let opts = ConnectNetworkOptions {
+        container: container_name(&p.name),
+        endpoint_config: endpoint,
+    };
     match docker.connect_network(&net, opts).await {
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 403 | 409,
+            ..
+        }) => Ok(()),
         r => Ok(r?),
     }
 }
 
 /// Puts `container` (a name or id) on `net`, an existing network, under `aliases`. Already on
 /// it is fine.
-pub async fn join_named(docker: &Docker, container: &str, net: &str, aliases: &[String]) -> anyhow::Result<()> {
-    let endpoint = bollard::models::EndpointSettings { aliases: Some(aliases.to_vec()), ..Default::default() };
-    let opts = ConnectNetworkOptions { container: container.to_string(), endpoint_config: endpoint };
+pub async fn join_named(
+    docker: &Docker,
+    container: &str,
+    net: &str,
+    aliases: &[String],
+) -> anyhow::Result<()> {
+    let endpoint = bollard::models::EndpointSettings {
+        aliases: Some(aliases.to_vec()),
+        ..Default::default()
+    };
+    let opts = ConnectNetworkOptions {
+        container: container.to_string(),
+        endpoint_config: endpoint,
+    };
     match docker.connect_network(net, opts).await {
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 403 | 409, .. }) => Ok(()),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 403 | 409,
+            ..
+        }) => Ok(()),
         r => Ok(r?),
     }
 }
 
 /// Takes `container` (a name or id) off `net`.
 pub async fn leave_named(docker: &Docker, container: &str, net: &str) {
-    let _ = docker.disconnect_network(net, DisconnectNetworkOptions { container: container.to_string(), force: true }).await;
+    let _ = docker
+        .disconnect_network(
+            net,
+            DisconnectNetworkOptions {
+                container: container.to_string(),
+                force: true,
+            },
+        )
+        .await;
 }
 
 /// One of the networks this DevHub makes for its projects (`devhub-net-…`, `devhub-stack-…`,
 /// and the shared ones made from the Réseau page, `devhub-lan-…`).
 pub fn is_devhub_network(net: &str) -> bool {
-    net.strip_prefix(prefix()).is_some_and(|r| r.starts_with("-net-") || r.starts_with("-stack-") || r.starts_with("-lan-"))
+    net.strip_prefix(prefix()).is_some_and(|r| {
+        r.starts_with("-net-") || r.starts_with("-stack-") || r.starts_with("-lan-")
+    })
 }
 
 /// A shared network made from the Réseau page: the projects chosen join it (`Project.networks`)
@@ -561,7 +799,15 @@ pub async fn remove_stack_network(d: &Docker, stack: &str) {
     if let Ok(n) = d.inspect_network::<String>(&net, None).await {
         for (_, c) in n.containers.unwrap_or_default() {
             if let Some(name) = c.name {
-                let _ = d.disconnect_network(&net, DisconnectNetworkOptions { container: name, force: true }).await;
+                let _ = d
+                    .disconnect_network(
+                        &net,
+                        DisconnectNetworkOptions {
+                            container: name,
+                            force: true,
+                        },
+                    )
+                    .await;
             }
         }
     }
@@ -570,12 +816,17 @@ pub async fn remove_stack_network(d: &Docker, stack: &str) {
 
 /// Takes `project`'s container off `target`'s network.
 pub async fn unlink(docker: &Docker, project: &str, target: &str) {
-    let opts = DisconnectNetworkOptions { container: container_name(project), force: true };
+    let opts = DisconnectNetworkOptions {
+        container: container_name(project),
+        force: true,
+    };
     let _ = docker.disconnect_network(&network_name(target), opts).await;
 }
 
 fn memory_bytes(p: &Project, lim: &Limits) -> i64 {
-    p.memory_mb.map(|mb| mb * 1024 * 1024).unwrap_or(lim.memory_bytes)
+    p.memory_mb
+        .map(|mb| mb * 1024 * 1024)
+        .unwrap_or(lim.memory_bytes)
 }
 
 fn nano_cpus(p: &Project, lim: &Limits) -> i64 {
@@ -584,17 +835,31 @@ fn nano_cpus(p: &Project, lim: &Limits) -> i64 {
 
 /// Applies the project's limits to its running container, without a restart.
 pub async fn update_limits(d: &Docker, p: &Project, lim: &Limits) -> anyhow::Result<()> {
-    match set_limits(d, &container_name(&p.name), memory_bytes(p, lim), nano_cpus(p, lim)).await {
+    match set_limits(
+        d,
+        &container_name(&p.name),
+        memory_bytes(p, lim),
+        nano_cpus(p, lim),
+    )
+    .await
+    {
         Ok(_) => Ok(()),
         // No container yet (still building): the limits apply when it's created.
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => Ok(()),
         Err(e) => Err(e.into()),
     }
 }
 
 /// Limits of DevHub's own container, applied live. None = no limit: Docker can't lift a
 /// limit once set, so it's raised to the whole server instead.
-pub async fn limit_container(d: &Docker, name: &str, memory_mb: Option<i64>, cpus: Option<f64>) -> anyhow::Result<()> {
+pub async fn limit_container(
+    d: &Docker,
+    name: &str,
+    memory_mb: Option<i64>,
+    cpus: Option<f64>,
+) -> anyhow::Result<()> {
     let (ncpu, mem_total) = host_resources(d).await;
     let mem = memory_mb.unwrap_or(mem_total).max(64) * 1024 * 1024;
     set_limits(d, name, mem, (cpus.unwrap_or(ncpu as f64) * 1e9) as i64).await?;
@@ -603,7 +868,12 @@ pub async fn limit_container(d: &Docker, name: &str, memory_mb: Option<i64>, cpu
 
 /// Swap = RAM, as Docker does at creation. Always explicit: with cgroup v1, runc doesn't
 /// write an "unlimited" (-1) swap, and the RAM then can't rise above the old swap limit.
-async fn set_limits(d: &Docker, name: &str, memory: i64, nano_cpus: i64) -> Result<(), bollard::errors::Error> {
+async fn set_limits(
+    d: &Docker,
+    name: &str,
+    memory: i64,
+    nano_cpus: i64,
+) -> Result<(), bollard::errors::Error> {
     let opts = bollard::container::UpdateContainerOptions::<String> {
         memory: Some(memory),
         memory_swap: Some(memory * 2),
@@ -624,7 +894,13 @@ pub async fn host_resources(d: &Docker) -> (i64, i64) {
 pub async fn join_network(docker: &Docker, net: &str, me: &str) {
     // Errors when already connected; that's fine.
     let _ = docker
-        .connect_network(net, ConnectNetworkOptions { container: me.to_string(), ..Default::default() })
+        .connect_network(
+            net,
+            ConnectNetworkOptions {
+                container: me.to_string(),
+                ..Default::default()
+            },
+        )
         .await;
 }
 
@@ -636,7 +912,8 @@ pub async fn join_all(docker: &Docker, projects: &[Project], me: &str) {
 }
 
 pub async fn start(d: &Docker, p: &str) -> anyhow::Result<()> {
-    Ok(d.start_container::<String>(&container_name(p), None).await?)
+    Ok(d.start_container::<String>(&container_name(p), None)
+        .await?)
 }
 pub async fn stop(d: &Docker, p: &str) -> anyhow::Result<()> {
     Ok(d.stop_container(&container_name(p), None).await?)
@@ -649,8 +926,20 @@ pub async fn restart(d: &Docker, p: &str) -> anyhow::Result<()> {
 pub async fn destroy(d: &Docker, p: &str, volume: Option<&str>) -> anyhow::Result<()> {
     // A container that can't be removed (Docker unreachable…) keeps the project in DevHub:
     // otherwise it would keep running, and holding its ports, with nothing to manage it.
-    match d.remove_container(&container_name(p), Some(RemoveContainerOptions { force: true, ..Default::default() })).await {
-        Ok(()) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+    match d
+        .remove_container(
+            &container_name(p),
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await
+    {
+        Ok(())
+        | Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => {}
         Err(e) => anyhow::bail!("conteneur impossible à supprimer : {e}"),
     }
     // Projects linked to it (and DevHub) are on its network: they leave it, so it can go.
@@ -658,7 +947,15 @@ pub async fn destroy(d: &Docker, p: &str, volume: Option<&str>) -> anyhow::Resul
     if let Ok(n) = d.inspect_network::<String>(&net, None).await {
         for (_, c) in n.containers.unwrap_or_default() {
             if let Some(name) = c.name {
-                let _ = d.disconnect_network(&net, DisconnectNetworkOptions { container: name, force: true }).await;
+                let _ = d
+                    .disconnect_network(
+                        &net,
+                        DisconnectNetworkOptions {
+                            container: name,
+                            force: true,
+                        },
+                    )
+                    .await;
             }
         }
     }
@@ -694,24 +991,49 @@ pub async fn detail(d: &Docker, p: &str) -> Detail {
 
 /// Same, for any container by name or id.
 pub async fn container_detail(d: &Docker, name: &str) -> Detail {
-    let Ok(info) = d.inspect_container(name, None::<InspectContainerOptions>).await else {
-        return Detail { state: "absent".into(), ..Default::default() };
+    let Ok(info) = d
+        .inspect_container(name, None::<InspectContainerOptions>)
+        .await
+    else {
+        return Detail {
+            state: "absent".into(),
+            ..Default::default()
+        };
     };
     let s = info.state.unwrap_or_default();
     Detail {
-        state: s.status.map(|x| x.to_string()).unwrap_or_else(|| "unknown".into()),
-        started_at: s.started_at.as_deref().and_then(crate::timefmt::parse_rfc3339),
-        finished_at: s.finished_at.as_deref().and_then(crate::timefmt::parse_rfc3339),
+        state: s
+            .status
+            .map(|x| x.to_string())
+            .unwrap_or_else(|| "unknown".into()),
+        started_at: s
+            .started_at
+            .as_deref()
+            .and_then(crate::timefmt::parse_rfc3339),
+        finished_at: s
+            .finished_at
+            .as_deref()
+            .and_then(crate::timefmt::parse_rfc3339),
         exit_code: s.exit_code,
         oom_killed: s.oom_killed.unwrap_or(false),
     }
 }
 
 /// Is something listening on this container port? (Proxy-style check, 300 ms max.)
-pub async fn port_open(d: &Docker, reach: Reach, project: &str, container_port: u16, host_port: u16) -> bool {
+pub async fn port_open(
+    d: &Docker,
+    reach: Reach,
+    project: &str,
+    container_port: u16,
+    host_port: u16,
+) -> bool {
     let addr = project_addr(d, reach, project, container_port, host_port, true).await;
     matches!(
-        tokio::time::timeout(Duration::from_millis(300), tokio::net::TcpStream::connect(addr)).await,
+        tokio::time::timeout(
+            Duration::from_millis(300),
+            tokio::net::TcpStream::connect(addr)
+        )
+        .await,
         Ok(Ok(_))
     )
 }
@@ -724,8 +1046,17 @@ pub struct BedrockStatus {
     pub max: String,
 }
 
-pub async fn bedrock_ping(d: &Docker, reach: Reach, project: &str, container_port: u16, host_port: u16) -> Option<BedrockStatus> {
-    const MAGIC: [u8; 16] = [0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78];
+pub async fn bedrock_ping(
+    d: &Docker,
+    reach: Reach,
+    project: &str,
+    container_port: u16,
+    host_port: u16,
+) -> Option<BedrockStatus> {
+    const MAGIC: [u8; 16] = [
+        0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56,
+        0x78,
+    ];
     let addr = project_addr(d, reach, project, container_port, host_port, true).await;
     let sock = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
     sock.connect(&addr).await.ok()?;
@@ -735,7 +1066,10 @@ pub async fn bedrock_ping(d: &Docker, reach: Reach, project: &str, container_por
     ping.extend_from_slice(&0x6465_7668_7562_0001u64.to_be_bytes());
     sock.send(&ping).await.ok()?;
     let mut buf = [0u8; 2048];
-    let n = tokio::time::timeout(Duration::from_millis(800), sock.recv(&mut buf)).await.ok()?.ok()?;
+    let n = tokio::time::timeout(Duration::from_millis(800), sock.recv(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
     // Pong: 0x1c, time (8), server guid (8), magic (16), length (2), "MCPE;motd;protocol;version;online;max;…".
     if n < 35 || buf[0] != 0x1c {
         return None;
@@ -744,14 +1078,23 @@ pub async fn bedrock_ping(d: &Docker, reach: Reach, project: &str, container_por
     let s = String::from_utf8_lossy(buf.get(35..(35 + len).min(n))?).to_string();
     let f: Vec<&str> = s.split(';').collect();
     let get = |i: usize| f.get(i).map(|x| x.to_string()).unwrap_or_default();
-    Some(BedrockStatus { motd: get(1), version: get(3), online: get(4), max: get(5) })
+    Some(BedrockStatus {
+        motd: get(1),
+        version: get(3),
+        online: get(4),
+        max: get(5),
+    })
 }
 
 /// Writes one line on the main process's stdin (PocketMine's console). The container
 /// must have been created with stdin open.
 pub async fn console_write(d: &Docker, p: &str, line: &str) -> anyhow::Result<()> {
     use tokio::io::AsyncWriteExt;
-    let opts = bollard::container::AttachContainerOptions::<String> { stdin: Some(true), stream: Some(true), ..Default::default() };
+    let opts = bollard::container::AttachContainerOptions::<String> {
+        stdin: Some(true),
+        stream: Some(true),
+        ..Default::default()
+    };
     let mut r = d.attach_container(&container_name(p), Some(opts)).await?;
     r.input.write_all(format!("{line}\n").as_bytes()).await?;
     r.input.flush().await?;
@@ -760,7 +1103,15 @@ pub async fn console_write(d: &Docker, p: &str, line: &str) -> anyhow::Result<()
 
 /// Log lines written since `since` (unix seconds), without timestamps.
 pub async fn logs_since(d: &Docker, p: &str, since: i64) -> String {
-    let mut s = d.logs::<String>(&container_name(p), Some(LogsOptions { stdout: true, stderr: true, since, ..Default::default() }));
+    let mut s = d.logs::<String>(
+        &container_name(p),
+        Some(LogsOptions {
+            stdout: true,
+            stderr: true,
+            since,
+            ..Default::default()
+        }),
+    );
     let mut out = String::new();
     while let Some(Ok(l)) = s.next().await {
         out.push_str(&l.to_string());
@@ -770,8 +1121,15 @@ pub async fn logs_since(d: &Docker, p: &str, since: i64) -> String {
 
 /// Container state only (one fast inspect call, a few ms).
 pub async fn state(d: &Docker, p: &str) -> String {
-    match d.inspect_container(&container_name(p), None::<InspectContainerOptions>).await {
-        Ok(info) => info.state.and_then(|s| s.status).map(|s| s.to_string()).unwrap_or_else(|| "unknown".into()),
+    match d
+        .inspect_container(&container_name(p), None::<InspectContainerOptions>)
+        .await
+    {
+        Ok(info) => info
+            .state
+            .and_then(|s| s.status)
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "unknown".into()),
         Err(_) => "absent".into(),
     }
 }
@@ -785,19 +1143,35 @@ pub async fn status(d: &Docker, p: &str) -> Status {
 /// Same, for any container by name (DevHub's own one, too).
 pub async fn container_status(d: &Docker, name: &str) -> Status {
     let name = name.to_string();
-    let Ok(info) = d.inspect_container(&name, None::<InspectContainerOptions>).await else {
-        return Status { state: "absent".into(), ..Default::default() };
+    let Ok(info) = d
+        .inspect_container(&name, None::<InspectContainerOptions>)
+        .await
+    else {
+        return Status {
+            state: "absent".into(),
+            ..Default::default()
+        };
     };
     let state = info
         .state
         .and_then(|s| s.status)
         .map(|s| s.to_string())
         .unwrap_or_else(|| "unknown".into());
-    let mut st = Status { state: state.clone(), ..Default::default() };
+    let mut st = Status {
+        state: state.clone(),
+        ..Default::default()
+    };
     if state == "running" {
-        let mut s = d.stats(&name, Some(StatsOptions { stream: false, one_shot: false }));
+        let mut s = d.stats(
+            &name,
+            Some(StatsOptions {
+                stream: false,
+                one_shot: false,
+            }),
+        );
         if let Some(Ok(x)) = s.next().await {
-            let cpu = x.cpu_stats.cpu_usage.total_usage as f64 - x.precpu_stats.cpu_usage.total_usage as f64;
+            let cpu = x.cpu_stats.cpu_usage.total_usage as f64
+                - x.precpu_stats.cpu_usage.total_usage as f64;
             let sys = x.cpu_stats.system_cpu_usage.unwrap_or(0) as f64
                 - x.precpu_stats.system_cpu_usage.unwrap_or(0) as f64;
             let n = x.cpu_stats.online_cpus.unwrap_or(1) as f64;
@@ -819,7 +1193,13 @@ pub async fn logs(d: &Docker, p: &str, tail: usize) -> String {
 pub async fn container_logs(d: &Docker, name: &str, tail: usize) -> String {
     let mut s = d.logs::<String>(
         name,
-        Some(LogsOptions { stdout: true, stderr: true, tail: tail.to_string(), timestamps: true, ..Default::default() }),
+        Some(LogsOptions {
+            stdout: true,
+            stderr: true,
+            tail: tail.to_string(),
+            timestamps: true,
+            ..Default::default()
+        }),
     );
     let mut out = String::new();
     while let Some(Ok(l)) = s.next().await {
@@ -863,33 +1243,80 @@ pub fn exec_not_found(text: &str) -> bool {
 
 /// The error says the image has no shell.
 pub fn no_shell(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<NotInImage>().is_some_and(|n| matches!(n.0.as_str(), "sh" | "bash"))
+    e.downcast_ref::<NotInImage>()
+        .is_some_and(|n| matches!(n.0.as_str(), "sh" | "bash"))
 }
 
 /// Runs `cmd` with bash (a login shell: nvm, conda… loaded), or sh when the image has no bash.
-pub async fn exec(d: &Docker, p: &str, cmd: &str, workdir: Option<&str>, timeout: Duration) -> anyhow::Result<ExecResult> {
+pub async fn exec(
+    d: &Docker,
+    p: &str,
+    cmd: &str,
+    workdir: Option<&str>,
+    timeout: Duration,
+) -> anyhow::Result<ExecResult> {
     exec_env(d, p, cmd, workdir, timeout, &[]).await
 }
 
 /// `exec` with extra environment variables (secrets stay out of the command line).
-pub async fn exec_env(d: &Docker, p: &str, cmd: &str, workdir: Option<&str>, timeout: Duration, env: &[String]) -> anyhow::Result<ExecResult> {
+pub async fn exec_env(
+    d: &Docker,
+    p: &str,
+    cmd: &str,
+    workdir: Option<&str>,
+    timeout: Duration,
+    env: &[String],
+) -> anyhow::Result<ExecResult> {
     let c = container_name(p);
     match exec_in(d, &c, vec!["bash", "-lc", cmd], workdir, timeout, env).await {
-        Err(e) if e.downcast_ref::<NotInImage>().is_some() => exec_in(d, &c, vec!["sh", "-c", cmd], workdir, timeout, env).await,
+        Err(e) if e.downcast_ref::<NotInImage>().is_some() => {
+            exec_in(d, &c, vec!["sh", "-c", cmd], workdir, timeout, env).await
+        }
         r => r,
     }
 }
 
 /// Like `exec`, with plain `sh` instead of a bash login shell: no profile to load (nvm,
 /// conda… can take a second), for DevHub's own quick commands (the Files tab).
-pub async fn exec_sh(d: &Docker, p: &str, cmd: &str, workdir: Option<&str>, timeout: Duration) -> anyhow::Result<ExecResult> {
-    exec_in(d, &container_name(p), vec!["sh", "-c", cmd], workdir, timeout, &[]).await
+pub async fn exec_sh(
+    d: &Docker,
+    p: &str,
+    cmd: &str,
+    workdir: Option<&str>,
+    timeout: Duration,
+) -> anyhow::Result<ExecResult> {
+    exec_in(
+        d,
+        &container_name(p),
+        vec!["sh", "-c", cmd],
+        workdir,
+        timeout,
+        &[],
+    )
+    .await
 }
 
 /// The interactive shell `container` (name or id) has: "bash", else "sh"; None without one.
 pub async fn shell_of(d: &Docker, container: &str) -> anyhow::Result<Option<&'static str>> {
-    match exec_in(d, container, vec!["sh", "-c", "command -v bash >/dev/null 2>&1 && echo bash || echo sh"], Some("/"), Duration::from_secs(5), &[]).await {
-        Ok(r) => Ok(Some(if r.output.trim() == "bash" { "bash" } else { "sh" })),
+    match exec_in(
+        d,
+        container,
+        vec![
+            "sh",
+            "-c",
+            "command -v bash >/dev/null 2>&1 && echo bash || echo sh",
+        ],
+        Some("/"),
+        Duration::from_secs(5),
+        &[],
+    )
+    .await
+    {
+        Ok(r) => Ok(Some(if r.output.trim() == "bash" {
+            "bash"
+        } else {
+            "sh"
+        })),
         Err(e) if no_shell(&e) => Ok(None),
         Err(e) => Err(e),
     }
@@ -897,7 +1324,14 @@ pub async fn shell_of(d: &Docker, container: &str) -> anyhow::Result<Option<&'st
 
 /// Runs `argv` in `container` (name or id). A program missing from the image is a
 /// `NotInImage` error, not an output.
-pub async fn exec_in(d: &Docker, container: &str, argv: Vec<&str>, workdir: Option<&str>, timeout: Duration, env: &[String]) -> anyhow::Result<ExecResult> {
+pub async fn exec_in(
+    d: &Docker,
+    container: &str,
+    argv: Vec<&str>,
+    workdir: Option<&str>,
+    timeout: Duration,
+    env: &[String],
+) -> anyhow::Result<ExecResult> {
     let missing = || anyhow::Error::new(NotInImage(argv[0].to_string()));
     let e = d
         .create_exec(
@@ -938,7 +1372,11 @@ pub async fn exec_in(d: &Docker, container: &str, argv: Vec<&str>, workdir: Opti
     if exit_code != 0 && exec_not_found(&output) && output.contains(&format!("\"{}\"", argv[0])) {
         return Err(missing());
     }
-    Ok(ExecResult { exit_code, output, timed_out })
+    Ok(ExecResult {
+        exit_code,
+        output,
+        timed_out,
+    })
 }
 
 /// Through Docker's archive API: works on images without a shell. A missing folder is
@@ -950,9 +1388,18 @@ pub async fn write_file(d: &Docker, p: &str, path: &str, content: &[u8]) -> anyh
     let dir = if dir.is_empty() { "/" } else { dir };
     match crate::archive::upload(d, &c, dir, crate::archive::tar_of(file, Some(content))?).await {
         Err(e) if crate::archive::not_found(&e) => {
-            let made = exec_in(d, &c, vec!["mkdir", "-p", "--", dir], Some("/"), Duration::from_secs(10), &[]).await;
+            let made = exec_in(
+                d,
+                &c,
+                vec!["mkdir", "-p", "--", dir],
+                Some("/"),
+                Duration::from_secs(10),
+                &[],
+            )
+            .await;
             if made.is_ok_and(|r| r.exit_code == 0) {
-                crate::archive::upload(d, &c, dir, crate::archive::tar_of(file, Some(content))?).await
+                crate::archive::upload(d, &c, dir, crate::archive::tar_of(file, Some(content))?)
+                    .await
             } else {
                 crate::archive::put(d, &c, &path, Some(content)).await
             }
@@ -964,7 +1411,9 @@ pub async fn write_file(d: &Docker, p: &str, path: &str, content: &[u8]) -> anyh
 pub async fn read_file(d: &Docker, p: &str, path: &str) -> anyhow::Result<Vec<u8>> {
     let mut s = d.download_from_container(
         &container_name(p),
-        Some(DownloadFromContainerOptions { path: absolute(path) }),
+        Some(DownloadFromContainerOptions {
+            path: absolute(path),
+        }),
     );
     let mut buf = Vec::new();
     while let Some(c) = s.next().await {
@@ -979,7 +1428,11 @@ pub async fn read_file(d: &Docker, p: &str, path: &str) -> anyhow::Result<Vec<u8
 }
 
 fn absolute(path: &str) -> String {
-    if path.starts_with('/') { path.to_string() } else { format!("/workspace/{path}") }
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/workspace/{path}")
+    }
 }
 
 /// Folders the image asks to keep (its VOLUME lines), e.g. /var/lib/postgresql/data.
@@ -1002,23 +1455,42 @@ pub async fn image_volumes(d: &Docker, image: &str) -> Vec<String> {
     let mut v: Vec<String> = info
         .config
         .and_then(|c| c.volumes)
-        .map(|m| m.into_keys().map(|p| p.trim_end_matches('/').to_string()).filter(|p| !p.is_empty()).collect())
+        .map(|m| {
+            m.into_keys()
+                .map(|p| p.trim_end_matches('/').to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        })
         .unwrap_or_default();
     v.sort();
-    seen.lock().unwrap().insert(image.to_string(), (std::time::Instant::now(), v.clone()));
+    seen.lock()
+        .unwrap()
+        .insert(image.to_string(), (std::time::Instant::now(), v.clone()));
     v
 }
 
 /// Saves what the container has at `path` (a tar, the folder itself at its root) to
 /// `file`, before the folder becomes a kept one. Ok(false): nothing there to save.
-pub async fn save_dir(d: &Docker, p: &str, path: &str, file: &std::path::Path) -> anyhow::Result<bool> {
+pub async fn save_dir(
+    d: &Docker,
+    p: &str,
+    path: &str,
+    file: &std::path::Path,
+) -> anyhow::Result<bool> {
     use tokio::io::AsyncWriteExt;
-    let mut s = d.download_from_container(&container_name(p), Some(DownloadFromContainerOptions { path: path.to_string() }));
+    let mut s = d.download_from_container(
+        &container_name(p),
+        Some(DownloadFromContainerOptions {
+            path: path.to_string(),
+        }),
+    );
     let mut out = tokio::fs::File::create(file).await?;
     while let Some(c) = s.next().await {
         match c {
             Ok(b) => out.write_all(&b).await?,
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => {
                 drop(out);
                 let _ = tokio::fs::remove_file(file).await;
                 return Ok(false);
@@ -1031,7 +1503,12 @@ pub async fn save_dir(d: &Docker, p: &str, path: &str, file: &std::path::Path) -
 }
 
 /// Puts a folder saved by save_dir back, into `parent` (where its kept folder is now mounted).
-pub async fn restore_dir(d: &Docker, p: &str, parent: &str, file: &std::path::Path) -> anyhow::Result<()> {
+pub async fn restore_dir(
+    d: &Docker,
+    p: &str,
+    parent: &str,
+    file: &std::path::Path,
+) -> anyhow::Result<()> {
     use tokio::io::AsyncReadExt;
     let f = tokio::fs::File::open(file).await?;
     let chunks = futures_util::stream::unfold(f, |mut f| async move {
@@ -1044,7 +1521,15 @@ pub async fn restore_dir(d: &Docker, p: &str, parent: &str, file: &std::path::Pa
             }
         }
     });
-    d.upload_to_container_streaming(&container_name(p), Some(UploadToContainerOptions { path: parent.to_string(), ..Default::default() }), chunks).await?;
+    d.upload_to_container_streaming(
+        &container_name(p),
+        Some(UploadToContainerOptions {
+            path: parent.to_string(),
+            ..Default::default()
+        }),
+        chunks,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1100,7 +1585,10 @@ pub enum OtherKind {
 impl Other {
     /// May DevHub start, stop or restart it? Not itself, nor its helpers mid-task.
     pub fn controllable(&self) -> bool {
-        matches!(self.kind, OtherKind::Nested(_) | OtherKind::Compose(_) | OtherKind::Plain)
+        matches!(
+            self.kind,
+            OtherKind::Nested(_) | OtherKind::Compose(_) | OtherKind::Plain
+        )
     }
     /// May it join a project (« Suivre », « Reprendre »)? Never DevHub itself, its helpers,
     /// nor the projects of another DevHub (that one manages them).
@@ -1109,12 +1597,20 @@ impl Other {
     }
     /// Its name on a project's network: its compose service ("db"), else its own name.
     pub fn short_name(&self) -> &str {
-        self.service.as_deref().filter(|s| !s.is_empty()).unwrap_or(&self.name)
+        self.service
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.name)
     }
 }
 
 /// What a container of the server is, from its name, labels and image (see `OtherKind`).
-pub fn other_kind(name: &str, labels: &HashMap<String, String>, image: &str, me: Option<&str>) -> OtherKind {
+pub fn other_kind(
+    name: &str,
+    labels: &HashMap<String, String>,
+    image: &str,
+    me: Option<&str>,
+) -> OtherKind {
     if Some(name) == me {
         OtherKind::DevHub
     } else if name == crate::updater::UPDATER {
@@ -1167,11 +1663,19 @@ pub fn forget_listing() {
 /// Every container of the server (`all`): the shared listing when it is recent (`fresh`:
 /// listed now). A listing older than LISTING_FOR still answers, and the next one is made
 /// in the background; one from before the last action never does.
-async fn listing(d: &Docker, fresh: bool) -> Option<std::sync::Arc<Vec<bollard::models::ContainerSummary>>> {
+async fn listing(
+    d: &Docker,
+    fresh: bool,
+) -> Option<std::sync::Arc<Vec<bollard::models::ContainerSummary>>> {
     use std::sync::atomic::Ordering;
     if !fresh {
         let generation = LISTING_GENERATION.load(Ordering::SeqCst);
-        let kept = LISTING.lock().unwrap().as_ref().filter(|l| l.generation == generation).map(|l| (l.at.elapsed(), l.list.clone()));
+        let kept = LISTING
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|l| l.generation == generation)
+            .map(|l| (l.at.elapsed(), l.list.clone()));
         match kept {
             Some((age, list)) if age < LISTING_FOR => return Some(list),
             Some((age, list)) if age < LISTING_STALE => {
@@ -1194,10 +1698,23 @@ async fn listing(d: &Docker, fresh: bool) -> Option<std::sync::Arc<Vec<bollard::
 async fn list_now(d: &Docker) -> Option<std::sync::Arc<Vec<bollard::models::ContainerSummary>>> {
     let generation = LISTING_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let at = std::time::Instant::now();
-    let list = std::sync::Arc::new(d.list_containers(Some(bollard::container::ListContainersOptions::<String> { all: true, ..Default::default() })).await.ok()?);
+    let list = std::sync::Arc::new(
+        d.list_containers(Some(bollard::container::ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+        .await
+        .ok()?,
+    );
     let mut held = LISTING.lock().unwrap();
-    if held.as_ref().map_or(true, |h| h.generation < generation || (h.generation == generation && h.at < at)) {
-        *held = Some(Listing { at, generation, list: list.clone() });
+    if held.as_ref().map_or(true, |h| {
+        h.generation < generation || (h.generation == generation && h.at < at)
+    }) {
+        *held = Some(Listing {
+            at,
+            generation,
+            list: list.clone(),
+        });
     }
     Some(list)
 }
@@ -1216,7 +1733,8 @@ pub async fn others_now(d: &Docker, projects: &[String], me: Option<&str>) -> Ve
 }
 
 async fn others_from(d: &Docker, projects: &[String], me: Option<&str>, fresh: bool) -> Vec<Other> {
-    let ours: std::collections::HashSet<String> = projects.iter().map(|p| container_name(p)).collect();
+    let ours: std::collections::HashSet<String> =
+        projects.iter().map(|p| container_name(p)).collect();
     let Some(list) = listing(d, fresh).await else {
         return Vec::new();
     };
@@ -1231,13 +1749,23 @@ async fn others_from(d: &Docker, projects: &[String], me: Option<&str>, fresh: b
             let labels = c.labels.unwrap_or_default();
             let image = c.image.unwrap_or_default();
             let kind = other_kind(&name, &labels, &image, me);
-            let mut networks: Vec<String> = c.network_settings.and_then(|n| n.networks).map(|n| n.into_keys().collect()).unwrap_or_default();
+            let mut networks: Vec<String> = c
+                .network_settings
+                .and_then(|n| n.networks)
+                .map(|n| n.into_keys().collect())
+                .unwrap_or_default();
             networks.sort();
             let mut ports: Vec<(u16, u16, String)> = c
                 .ports
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|p| Some((p.public_port?, p.private_port, p.typ.map(|t| t.to_string()).unwrap_or_else(|| "tcp".into()))))
+                .filter_map(|p| {
+                    Some((
+                        p.public_port?,
+                        p.private_port,
+                        p.typ.map(|t| t.to_string()).unwrap_or_else(|| "tcp".into()),
+                    ))
+                })
                 .collect();
             // Docker lists a port once per address family.
             ports.sort();
@@ -1261,7 +1789,10 @@ async fn others_from(d: &Docker, projects: &[String], me: Option<&str>, fresh: b
 
 /// One of the server's other containers by name, if it isn't a project of this DevHub.
 pub async fn other(d: &Docker, projects: &[String], me: Option<&str>, name: &str) -> Option<Other> {
-    others(d, projects, me).await.into_iter().find(|o| o.name == name)
+    others(d, projects, me)
+        .await
+        .into_iter()
+        .find(|o| o.name == name)
 }
 
 /// Key of another container in the live stats ("@name": project names can't hold "@").

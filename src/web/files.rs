@@ -26,7 +26,11 @@ fn path_crumbs(project: &str, rel: &str, root: bool) -> Markup {
     let outside = fs::outside(rel);
     let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
     // Links rebuild each level in the same notation as fs::clean.
-    let mut acc = if outside { "/".to_string() } else { String::new() };
+    let mut acc = if outside {
+        "/".to_string()
+    } else {
+        String::new()
+    };
     html! {
         span.crumb-path {
             @if root {
@@ -66,14 +70,28 @@ impl Kept {
         let reserved = crate::ops::reserved_paths(x.p.is_game());
         let mut paths: Vec<String> = reserved.iter().map(|s| s.to_string()).collect();
         paths.extend(x.p.mounts.iter().map(|m| m.path.clone()));
-        Kept { paths, reserved, project: x.p.name.clone(), can }
+        Kept {
+            paths,
+            reserved,
+            project: x.p.name.clone(),
+            can,
+        }
     }
     fn state(&self, path: &str) -> KeptState {
         if self.paths.iter().any(|k| k == path) {
             KeptState::Kept
-        } else if self.paths.iter().any(|k| path.starts_with(&format!("{k}/"))) {
+        } else if self
+            .paths
+            .iter()
+            .any(|k| path.starts_with(&format!("{k}/")))
+        {
             KeptState::Inside
-        } else if path == "/" || self.paths.iter().any(|k| k.starts_with(&format!("{path}/"))) {
+        } else if path == "/"
+            || self
+                .paths
+                .iter()
+                .any(|k| k.starts_with(&format!("{path}/")))
+        {
             KeptState::Holds
         } else {
             KeptState::Free
@@ -81,7 +99,9 @@ impl Kept {
     }
     /// Shown with a "Garder" button: free, and a folder ops::parse_volumes accepts.
     fn keepable(&self, path: &str) -> bool {
-        self.can && matches!(self.state(path), KeptState::Free) && crate::ops::parse_volumes(path, &self.project, self.reserved).is_ok()
+        self.can
+            && matches!(self.state(path), KeptState::Free)
+            && crate::ops::parse_volumes(path, &self.project, self.reserved).is_ok()
     }
 }
 
@@ -120,7 +140,14 @@ fn kept_banner(project: &str, dir: &str, kept: &Kept) -> Markup {
     }
 }
 
-fn listing(project: &str, dir: &str, b: &fs::Browse, selected: Option<&str>, kept: &Kept, root: bool) -> Markup {
+fn listing(
+    project: &str,
+    dir: &str,
+    b: &fs::Browse,
+    selected: Option<&str>,
+    kept: &Kept,
+    root: bool,
+) -> Markup {
     let entries = &b.entries;
     let base = format!("/projects/{project}/files");
     let child = |n: &str| fs::join(dir, n);
@@ -191,10 +218,19 @@ fn listing(project: &str, dir: &str, b: &fs::Browse, selected: Option<&str>, kep
     }
 }
 
-fn editor(project: &str, rel: &str, bytes: usize, text: Option<&str>, mtime: Option<i64>) -> Markup {
+fn editor(
+    project: &str,
+    rel: &str,
+    bytes: usize,
+    text: Option<&str>,
+    mtime: Option<i64>,
+) -> Markup {
     let base = format!("/projects/{project}/files");
     let file = rel.rsplit('/').next().unwrap_or(rel);
-    let ext = file.rsplit_once('.').map(|x| x.1.to_uppercase()).unwrap_or_else(|| "TXT".into());
+    let ext = file
+        .rsplit_once('.')
+        .map(|x| x.1.to_uppercase())
+        .unwrap_or_else(|| "TXT".into());
     let dl = format!("{base}/download?path={}", url_q(rel));
     html! {
         div.card {
@@ -224,7 +260,12 @@ fn editor(project: &str, rel: &str, bytes: usize, text: Option<&str>, mtime: Opt
     }
 }
 
-pub async fn browse(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn browse(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let x = load(&ctx, &name).await?;
     if x.s.state != "running" {
@@ -237,18 +278,34 @@ pub async fn browse(State(st): State<AppState>, jar: CookieJar, Path(name): Path
     let rel = fs::clean(q.get("path").map(String::as_str).unwrap_or(""))?;
     let root = ctx.profile.shell(&name);
     if fs::outside(&rel) && !root {
-        return Err((axum::http::StatusCode::FORBIDDEN, "hors de /workspace : il faut le droit Terminal et fichiers").into_response());
+        return Err((
+            axum::http::StatusCode::FORBIDDEN,
+            "hors de /workspace : il faut le droit Terminal et fichiers",
+        )
+            .into_response());
     }
     let kept = Kept::of(&x, ctx.profile.manages(&name));
     let b = fs::browse(&st, &name, &rel).await?;
     let (is_dir, entries) = (b.is_dir, &b.entries);
-    let dir = if is_dir { rel.clone() } else { fs::parent(&rel).to_string() };
+    let dir = if is_dir {
+        rel.clone()
+    } else {
+        fs::parent(&rel).to_string()
+    };
     let file_view = if is_dir {
         None
     } else {
-        let bytes = crate::docker::read_file(&st.docker, &name, &fs::abs(&rel)).await.map_err(fs::fail)?;
-        let text = (bytes.len() <= fs::EDIT_MAX).then(|| String::from_utf8(bytes.clone()).ok()).flatten().filter(|t| !t.contains('\0'));
-        let mtime = entries.iter().find(|e| Some(e.name.as_str()) == rel.rsplit('/').next()).map(|e| e.mtime);
+        let bytes = crate::docker::read_file(&st.docker, &name, &fs::abs(&rel))
+            .await
+            .map_err(fs::fail)?;
+        let text = (bytes.len() <= fs::EDIT_MAX)
+            .then(|| String::from_utf8(bytes.clone()).ok())
+            .flatten()
+            .filter(|t| !t.contains('\0'));
+        let mtime = entries
+            .iter()
+            .find(|e| Some(e.name.as_str()) == rel.rsplit('/').next())
+            .map(|e| e.mtime);
         Some(editor(&name, &rel, bytes.len(), text.as_deref(), mtime))
     };
     let body = html! {

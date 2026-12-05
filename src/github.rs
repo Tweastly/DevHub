@@ -31,7 +31,11 @@ impl Cred {
     /// `read:packages`, and GitHub then lists only `write:packages`.
     pub fn can_read_packages(&self) -> bool {
         self.scopes.trim().is_empty()
-            || self.scopes.split(',').map(str::trim).any(|s| s == "read:packages" || s == "write:packages")
+            || self
+                .scopes
+                .split(',')
+                .map(str::trim)
+                .any(|s| s == "read:packages" || s == "write:packages")
     }
 }
 
@@ -45,7 +49,11 @@ pub fn cred() -> Option<Cred> {
 pub fn load(c: &rusqlite::Connection) {
     let get = |k: &str| db::setting(c, k);
     *CRED.write().unwrap() = match (get("github_login"), get("github_token")) {
-        (Some(login), Some(token)) => Some(Cred { login, token, scopes: get("github_scopes").unwrap_or_default() }),
+        (Some(login), Some(token)) => Some(Cred {
+            login,
+            token,
+            scopes: get("github_scopes").unwrap_or_default(),
+        }),
         _ => None,
     };
 }
@@ -59,11 +67,15 @@ fn save(c: &rusqlite::Connection, cred: Option<&Cred>) -> anyhow::Result<()> {
 }
 
 fn client_id() -> Option<String> {
-    std::env::var("DEVHUB_GITHUB_CLIENT_ID").ok().filter(|v| !v.is_empty())
+    std::env::var("DEVHUB_GITHUB_CLIENT_ID")
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 fn client_secret() -> Option<String> {
-    std::env::var("DEVHUB_GITHUB_CLIENT_SECRET").ok().filter(|v| !v.is_empty())
+    std::env::var("DEVHUB_GITHUB_CLIENT_SECRET")
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 /// "Se connecter avec GitHub" is offered only when the OAuth app is configured.
@@ -94,7 +106,12 @@ pub fn git_auth(url: &str) -> Option<String> {
     if !url.starts_with("https://github.com/") {
         return None;
     }
-    cred().map(|c| format!("Authorization: Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{}", c.token))))
+    cred().map(|c| {
+        format!(
+            "Authorization: Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{}", c.token))
+        )
+    })
 }
 
 fn api(url: &str, token: &str) -> reqwest::RequestBuilder {
@@ -112,13 +129,30 @@ async fn whoami(token: &str) -> Result<Cred, String> {
     struct User {
         login: String,
     }
-    let r = api("https://api.github.com/user", token).send().await.map_err(|e| format!("GitHub injoignable : {e}"))?;
+    let r = api("https://api.github.com/user", token)
+        .send()
+        .await
+        .map_err(|e| format!("GitHub injoignable : {e}"))?;
     if r.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err("GitHub refuse ce jeton (expiré, révoqué ou mal copié).".into());
     }
-    let scopes = r.headers().get("x-oauth-scopes").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let u: User = r.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    Ok(Cred { login: u.login, token: token.to_string(), scopes })
+    let scopes = r
+        .headers()
+        .get("x-oauth-scopes")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let u: User = r
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Cred {
+        login: u.login,
+        token: token.to_string(),
+        scopes,
+    })
 }
 
 fn back(kind: &str, msg: &str) -> Response {
@@ -131,11 +165,17 @@ fn back_to(dest: &str, kind: &str, msg: &str) -> Response {
 
 /// Where to come back after connecting: Mon profil, or a step of the installation guide.
 fn return_path(next: Option<&String>) -> String {
-    next.filter(|n| n.starts_with("/setup")).cloned().unwrap_or_else(|| "/security#github".into())
+    next.filter(|n| n.starts_with("/setup"))
+        .cloned()
+        .unwrap_or_else(|| "/security#github".into())
 }
 
 /// Starts the OAuth flow: GitHub asks to authorize DevHub, then calls back.
-pub async fn connect(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Response, Response> {
+pub async fn connect(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Response, Response> {
     auth::require_admin(&st, &jar)?;
     let dest = return_path(q.get("next"));
     let Some(id) = client_id().filter(|_| oauth_ready()) else {
@@ -144,8 +184,14 @@ pub async fn connect(State(st): State<AppState>, jar: CookieJar, Query(q): Query
     let state = crate::random_token(16);
     {
         let c = st.db.lock().unwrap();
-        db::set_setting(&c, "github_oauth_state", Some(&format!("{state}:{}", db::now() + 600))).map_err(|e| crate::AppError(e).into_response())?;
-        db::set_setting(&c, "github_oauth_next", Some(&dest)).map_err(|e| crate::AppError(e).into_response())?;
+        db::set_setting(
+            &c,
+            "github_oauth_state",
+            Some(&format!("{state}:{}", db::now() + 600)),
+        )
+        .map_err(|e| crate::AppError(e).into_response())?;
+        db::set_setting(&c, "github_oauth_next", Some(&dest))
+            .map_err(|e| crate::AppError(e).into_response())?;
     }
     let q: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("client_id", &id)
@@ -156,7 +202,11 @@ pub async fn connect(State(st): State<AppState>, jar: CookieJar, Query(q): Query
     Ok(Redirect::to(&format!("https://github.com/login/oauth/authorize?{q}")).into_response())
 }
 
-pub async fn callback(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Response, Response> {
+pub async fn callback(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Response, Response> {
     let who = auth::require_admin(&st, &jar)?;
     let (expected, dest) = {
         let c = st.db.lock().unwrap();
@@ -170,9 +220,15 @@ pub async fn callback(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
     let valid = expected
         .as_deref()
         .and_then(|v| v.split_once(':'))
-        .is_some_and(|(s, exp)| q.get("state").map(String::as_str) == Some(s) && exp.parse::<i64>().is_ok_and(|e| e > db::now()));
+        .is_some_and(|(s, exp)| {
+            q.get("state").map(String::as_str) == Some(s)
+                && exp.parse::<i64>().is_ok_and(|e| e > db::now())
+        });
     if !valid {
-        return Ok(back("err", "Connexion GitHub expirée ou invalide : recommence."));
+        return Ok(back(
+            "err",
+            "Connexion GitHub expirée ou invalide : recommence.",
+        ));
     }
     let Some(code) = q.get("code") else {
         return Ok(back("err", "Connexion GitHub annulée."));
@@ -203,31 +259,60 @@ pub async fn callback(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
     }
     .await;
     let token = match resp {
-        Ok(TokenResp { access_token: Some(t), .. }) => t,
-        Ok(TokenResp { error_description, .. }) => return Ok(back("err", &format!("GitHub a refusé : {}", error_description.unwrap_or_default()))),
+        Ok(TokenResp {
+            access_token: Some(t),
+            ..
+        }) => t,
+        Ok(TokenResp {
+            error_description, ..
+        }) => {
+            return Ok(back(
+                "err",
+                &format!(
+                    "GitHub a refusé : {}",
+                    error_description.unwrap_or_default()
+                ),
+            ))
+        }
         Err(e) => return Ok(back("err", &format!("GitHub injoignable : {e}"))),
     };
     finish(&st, &who, &token, &dest).await
 }
 
 /// A personal access token pasted in the page, for a server without the OAuth app.
-pub async fn set_token(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Result<Response, Response> {
+pub async fn set_token(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Response, Response> {
     let who = auth::require_admin(&st, &jar)?;
     let dest = return_path(f.get("next"));
-    let token = f.get("token").map(|t| t.trim().to_string()).unwrap_or_default();
+    let token = f
+        .get("token")
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default();
     if token.is_empty() {
         return Ok(back_to(&dest, "err", "Colle un jeton GitHub."));
     }
     finish(&st, &who, &token, &dest).await
 }
 
-async fn finish(st: &AppState, who: &db::Profile, token: &str, dest: &str) -> Result<Response, Response> {
+async fn finish(
+    st: &AppState,
+    who: &db::Profile,
+    token: &str,
+    dest: &str,
+) -> Result<Response, Response> {
     match whoami(token).await {
         Ok(c) => {
             let db = st.db.lock().unwrap();
             save(&db, Some(&c)).map_err(|e| crate::AppError(e).into_response())?;
             db::audit(&db, &who.actor(), "github.connect", &c.login);
-            Ok(back_to(dest, "ok", &format!("GitHub connecté : @{}.", c.login)))
+            Ok(back_to(
+                dest,
+                "ok",
+                &format!("GitHub connecté : @{}.", c.login),
+            ))
         }
         Err(e) => Ok(back_to(dest, "err", &e)),
     }
@@ -250,13 +335,21 @@ pub async fn disconnect(State(st): State<AppState>, jar: CookieJar) -> Result<Re
     }
     let db = st.db.lock().unwrap();
     save(&db, None).map_err(|e| crate::AppError(e).into_response())?;
-    db::audit(&db, &who.actor(), "github.disconnect", &old.map(|c| c.login).unwrap_or_default());
+    db::audit(
+        &db,
+        &who.actor(),
+        "github.disconnect",
+        &old.map(|c| c.login).unwrap_or_default(),
+    );
     Ok(back("ok", "GitHub déconnecté."))
 }
 
 /// The connected account's repositories (most recently pushed first), for the Git field
 /// of "Nouveau projet".
-pub async fn repos(State(st): State<AppState>, jar: CookieJar) -> Result<axum::Json<Vec<serde_json::Value>>, Response> {
+pub async fn repos(
+    State(st): State<AppState>,
+    jar: CookieJar,
+) -> Result<axum::Json<Vec<serde_json::Value>>, Response> {
     auth::require_admin(&st, &jar)?;
     Ok(axum::Json(repo_list().await))
 }
@@ -270,7 +363,13 @@ pub async fn repo_list() -> Vec<serde_json::Value> {
         clone_url: String,
         private: bool,
     }
-    let list: Vec<Repo> = match api("https://api.github.com/user/repos?per_page=100&sort=pushed", &c.token).send().await {
+    let list: Vec<Repo> = match api(
+        "https://api.github.com/user/repos?per_page=100&sort=pushed",
+        &c.token,
+    )
+    .send()
+    .await
+    {
         Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
         _ => vec![],
     };
@@ -282,14 +381,20 @@ mod tests {
     use super::Cred;
 
     fn cred(scopes: &str) -> Cred {
-        Cred { login: "octocat".into(), token: "t".into(), scopes: scopes.into() }
+        Cred {
+            login: "octocat".into(),
+            token: "t".into(),
+            scopes: scopes.into(),
+        }
     }
 
     #[test]
     fn packages_read_access() {
         assert!(cred("repo, read:packages").can_read_packages());
         // write:packages includes read:packages; GitHub lists only the former.
-        assert!(cred("admin:org, delete:packages, repo, workflow, write:packages").can_read_packages());
+        assert!(
+            cred("admin:org, delete:packages, repo, workflow, write:packages").can_read_packages()
+        );
         // Fine-grained token: no scopes reported, no warning.
         assert!(cred("").can_read_packages());
         assert!(!cred("repo, workflow").can_read_packages());
