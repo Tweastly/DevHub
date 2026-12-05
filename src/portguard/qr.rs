@@ -54,6 +54,24 @@ impl Qr {
         out
     }
 
+    /// Two rows per character with the glyphs of the Bedrock gate's font pack
+    /// (`bedrock-gate/main.go`, `fontPack`): U+E900 + 2 × top dark + bottom dark, each half
+    /// black or white, so the code doesn't depend on the screen's colours.
+    pub fn glyphs(&self) -> String {
+        let mut out = String::new();
+        for y in (0..self.width).step_by(2) {
+            if y > 0 {
+                out.push('\n');
+            }
+            for x in 0..self.width {
+                let top = self.dark(x, y) as u32;
+                let bottom = (y + 1 < self.width && self.dark(x, y + 1)) as u32;
+                out.push(char::from_u32(0xE900 + 2 * top + bottom).unwrap());
+            }
+        }
+        out
+    }
+
     /// 64×64 greyscale PNG (Minecraft's server icon), modules as large as fit, centred.
     pub fn png64(&self) -> Vec<u8> {
         const SIZE: usize = 64;
@@ -148,6 +166,22 @@ mod tests {
         assert_eq!(&p[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&p[12..16], b"IHDR");
         assert_eq!(&p[p.len() - 8..p.len() - 4], b"IEND");
+    }
+
+    #[test]
+    fn the_glyph_code_packs_two_rows_per_character() {
+        let q = Qr::new("DEV.EXAMPLE.COM/A/K7F3QZ", 2).unwrap();
+        let g = q.glyphs();
+        assert_eq!(g.lines().count(), q.width.div_ceil(2));
+        assert!(g.lines().all(|l| l.chars().count() == q.width));
+        assert!(g
+            .chars()
+            .all(|c| c == '\n' || ('\u{E900}'..='\u{E903}').contains(&c)));
+        // The quiet zone is light: the first line starts with light/light.
+        assert!(g.starts_with('\u{E900}'));
+        // Top-left finder pattern: its first two rows (2 and 3, dark at x = 2) make line 1.
+        let first: Vec<char> = g.lines().nth(1).unwrap().chars().collect();
+        assert_eq!(first[2], '\u{E903}');
     }
 
     #[test]

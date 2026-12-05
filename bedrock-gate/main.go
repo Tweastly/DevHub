@@ -10,51 +10,50 @@
 // traffic comes straight to this program's own UDP port (-udp), announced with the
 // server's public address (-public-ip).
 //
-// The game protocol is the bare minimum: answer RequestNetworkSettings with
-// NetworkSettings (flate, above 65535 bytes: never used), wait for the next batch (the Login), and send a
-// Disconnect with the message. NetherNet needs no Minecraft encryption (DTLS already
-// encrypts the channel), so nothing about the player's account is checked or kept.
+// The game protocol is gophertunnel's: the login (nothing about the player's account is
+// checked or kept), the font pack (`fontPack`: square glyphs DevHub draws a QR code with,
+// since the game's own blocks are shorter than a line), then a Disconnect with the message.
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
 
 const (
-	idDisconnect             = 0x05
-	idNetworkSettings        = 0x8f
-	idRequestNetworkSettings = 0xc1
-	disconnectReasonKicked   = 55
-	compressionFlate         = 0
-	// Every batch of ours is below it, so none is compressed: each starts with 0xff.
-	compressionThreshold = 0xffff
-	defaultMessage       = "Serveur privé\nConnecte-toi à DevHub pour entrer." // plain: the screen shows § codes as they are
-	messageTTL           = 2 * time.Minute
-	maxMessage           = 8192
+	defaultMessage = "Serveur privé\nConnecte-toi à DevHub pour entrer." // plain: the screen shows § codes as they are
+	messageTTL     = 2 * time.Minute
+	maxMessage     = 8192
 )
 
 func main() {
@@ -150,31 +149,43 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	go func() { _ = server.Serve(tcp) }()
 	signalLog = log
 
-	l, err := nethernet.ListenConfig{
+	pack, err := fontPack()
+	if err != nil {
+		return fmt.Errorf("font pack: %w", err)
+	}
+	network := minecraft.NetherNet{Signaling: handler, ListenConfig: nethernet.ListenConfig{
 		Log: log,
 		API: api,
 		IssueServerIdentity: func(context.Context) (*nethernet.Identity, error) {
 			return nethernet.ServerIdentity(key, "self")
 		},
-	}.Listen(handler)
+	}}
+	l, err := minecraft.ListenConfig{
+		// Nothing about the player is kept or checked: they only read a message.
+		AuthenticationDisabled: true,
+		ResourcePacks:          []*resource.Pack{pack},
+		TexturePacksRequired:   true,
+		ErrorLog:               log,
+	}.ListenNetwork(anonymous{network}, "")
 	if err != nil {
 		return fmt.Errorf("listen NetherNet: %w", err)
 	}
 	if ready != nil {
 		ready <- tcp.Addr().String()
 	}
+	var joins atomic.Uint64
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return fmt.Errorf("accept: %w", err)
 		}
-		conn := c.(*nethernet.Conn)
+		conn := c.(*minecraft.Conn)
 		id := ""
 		if a, ok := conn.RemoteAddr().(*nethernet.Addr); ok {
 			id = a.NetworkID
 		}
-		log.Info("joueur connecté", "networkID", id, "addr", conn.RemoteAddr())
-		go turnAway(log.With("networkID", id), conn, msgs.take(id))
+		log.Info("joueur connecté (pack reçu)", "networkID", id, "addr", conn.RemoteAddr())
+		go turnAway(log.With("networkID", id), l, conn, msgs.take(id), joins.Add(1)%2 == 0)
 	}
 }
 
@@ -199,82 +210,28 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 	})
 }
 
-// turnAway speaks just enough of the game to show the message on its disconnect screen.
-func turnAway(log *slog.Logger, conn *nethernet.Conn, message string) {
+// turnAway shows the message on the game's disconnect screen. TEMPORARY test of the font
+// pack (DevHub draws the QR code with its glyphs): every other join is sent away before
+// entering the world (A), the others just after (B), to see when the pack is still active.
+func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, message string, inWorld bool) {
 	defer conn.Close()
-	read := func() ([]byte, error) {
-		done := make(chan struct{})
-		var pk []byte
-		var err error
-		go func() { pk, err = conn.ReadPacket(); close(done) }()
-		select {
-		case <-done:
-			return pk, err
-		case <-time.After(15 * time.Second):
-			return nil, errors.New("timeout")
-		}
+	if !inWorld {
+		log.Info("joueur renvoyé avant le monde (essai A)")
+		_ = l.Disconnect(conn, "(essai A)\n"+message)
+		return
 	}
-	first, err := read()
+	err := conn.StartGameTimeout(minecraft.GameData{
+		WorldName:      "DevHub",
+		PlayerPosition: mgl32.Vec3{0, 100, 0},
+		WorldGameMode:  2,
+		Difficulty:     0,
+	}, 15*time.Second)
 	if err != nil {
-		log.Warn("premier paquet non reçu", "err", err)
-		return
+		log.Warn("monde non ouvert", "err", err)
 	}
-	if !isRequestNetworkSettings(first) {
-		// Not the start of a join: say it anyway, as it would come after the settings.
-		log.Warn("premier paquet inattendu", "octets", len(first))
-		_, _ = conn.Write(append([]byte{0xff}, batch(disconnect(message))...))
-		time.Sleep(time.Second)
-		return
-	}
-	if _, err := conn.Write(batch(networkSettings())); err != nil {
-		log.Warn("NetworkSettings non envoyé", "err", err)
-		return
-	}
-	if _, err := read(); err != nil { // the Login: not looked at
-		log.Warn("Login non reçu", "err", err)
-		return
-	}
-	if _, err := conn.Write(append([]byte{0xff}, batch(disconnect(message))...)); err != nil {
-		log.Warn("message non envoyé", "err", err)
-		return
-	}
-	log.Info("joueur renvoyé avec le message")
-	time.Sleep(time.Second) // let it reach the player before closing
-}
-
-func isRequestNetworkSettings(b []byte) bool {
-	l, n := binary.Uvarint(b)
-	if n <= 0 || uint64(len(b)-n) < l || l == 0 {
-		return false
-	}
-	id, m := binary.Uvarint(b[n:])
-	return m > 0 && id&0x3ff == idRequestNetworkSettings
-}
-
-// batch frames one packet: its length, then the packet.
-func batch(pk []byte) []byte {
-	return append(binary.AppendUvarint(nil, uint64(len(pk))), pk...)
-}
-
-func networkSettings() []byte {
-	b := binary.AppendUvarint(nil, idNetworkSettings)
-	// "No compression" (0xffff) isn't an algorithm the game knows: flate, never used.
-	b = binary.LittleEndian.AppendUint16(b, compressionThreshold)
-	b = binary.LittleEndian.AppendUint16(b, compressionFlate)
-	b = append(b, 0, 0) // client throttle: off, threshold 0
-	return binary.LittleEndian.AppendUint32(b, math.Float32bits(0))
-}
-
-func disconnect(message string) []byte {
-	b := binary.AppendUvarint(nil, idDisconnect)
-	b = binary.AppendVarint(b, disconnectReasonKicked)
-	b = binary.AppendUvarint(b, 0) // the screen is shown, with the message
-	b = appendString(b, message)
-	return appendString(b, "") // filtered message: the same
-}
-
-func appendString(b []byte, s string) []byte {
-	return append(binary.AppendUvarint(b, uint64(len(s))), s...)
+	time.Sleep(2 * time.Second)
+	log.Info("joueur renvoyé depuis le monde (essai B)")
+	_ = l.Disconnect(conn, "(essai B)\n"+message)
 }
 
 func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
@@ -298,3 +255,95 @@ func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 	}
 	return key, nil
 }
+
+// Font pack: glyphs U+E900 to U+E903, each two QR modules high (top, bottom: light or dark),
+// filling their whole cell, opaque black and white.
+const (
+	packUUID   = "6f1d8a52-3c1e-4b7a-9d1e-0d5e7b8a9c01"
+	moduleUUID = "6f1d8a52-3c1e-4b7a-9d1e-0d5e7b8a9c02"
+	glyphCell  = 16
+)
+
+func fontPack() (*resource.Pack, error) {
+	sheet := image.NewGray(image.Rect(0, 0, 16*glyphCell, 16*glyphCell))
+	// E900: light/light, E901: light/dark, E902: dark/light, E903: dark/dark.
+	for i, rows := range [4][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
+		for y := 0; y < glyphCell; y++ {
+			v := uint8(0)
+			if rows[y*2/glyphCell] {
+				v = 255
+			}
+			for x := 0; x < glyphCell; x++ {
+				sheet.SetGray(i*glyphCell+x, y, color.Gray{Y: v})
+			}
+		}
+	}
+	var img bytes.Buffer
+	if err := png.Encode(&img, sheet); err != nil {
+		return nil, err
+	}
+	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, packUUID, moduleUUID)
+	var zipped bytes.Buffer
+	z := zip.NewWriter(&zipped)
+	for name, data := range map[string][]byte{"manifest.json": []byte(manifest), "font/glyph_E9.png": img.Bytes()} {
+		w, err := z.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := z.Close(); err != nil {
+		return nil, err
+	}
+	return resource.Read(bytes.NewReader(zipped.Bytes()))
+}
+
+// anonymous is the NetherNet network with the player's NetherNet identity
+// left out of the connection. With AuthenticationDisabled, gophertunnel would
+// still compare that identity's key with the key of the login, and refuse a
+// player whose two keys differ (an offline client, or a test one). The gate
+// checks nobody: it only shows a message.
+type anonymous struct{ minecraft.NetherNet }
+
+func (n anonymous) Listen(address string) (minecraft.NetworkListener, error) {
+	l, err := n.NetherNet.Listen(address)
+	if err != nil {
+		return nil, err
+	}
+	return anonymousListener{l}, nil
+}
+
+type anonymousListener struct{ minecraft.NetworkListener }
+
+func (l anonymousListener) Accept() (net.Conn, error) {
+	c, err := l.NetworkListener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	nc, ok := c.(*nethernet.Conn)
+	if !ok {
+		return c, nil
+	}
+	return anonymousConn{nc}, nil
+}
+
+// anonymousConn keeps everything gophertunnel uses from a NetherNet
+// connection (packets, batch header, no encryption, context, latency, remote
+// address) except PublicKey.
+type anonymousConn struct{ c *nethernet.Conn }
+
+func (a anonymousConn) Read(b []byte) (int, error)         { return a.c.Read(b) }
+func (a anonymousConn) Write(b []byte) (int, error)        { return a.c.Write(b) }
+func (a anonymousConn) Close() error                       { return a.c.Close() }
+func (a anonymousConn) LocalAddr() net.Addr                { return a.c.LocalAddr() }
+func (a anonymousConn) RemoteAddr() net.Addr               { return a.c.RemoteAddr() }
+func (a anonymousConn) SetDeadline(t time.Time) error      { return a.c.SetDeadline(t) }
+func (a anonymousConn) SetReadDeadline(t time.Time) error  { return a.c.SetReadDeadline(t) }
+func (a anonymousConn) SetWriteDeadline(t time.Time) error { return a.c.SetWriteDeadline(t) }
+func (a anonymousConn) ReadPacket() ([]byte, error)        { return a.c.ReadPacket() }
+func (a anonymousConn) BatchHeader() []byte                { return a.c.BatchHeader() }
+func (a anonymousConn) DisableEncryption() bool            { return a.c.DisableEncryption() }
+func (a anonymousConn) Context() context.Context           { return a.c.Context() }
+func (a anonymousConn) Latency() time.Duration             { return a.c.Latency() }
