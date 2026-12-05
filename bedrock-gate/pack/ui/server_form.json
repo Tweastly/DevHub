@@ -160,6 +160,34 @@
             {
               "binding_name": "#title_text"
             }
+          ],
+          "controls": [
+            {
+              "devhub_title_bold": {
+                "type": "label",
+                "text": "#title_text",
+                "font_type": "default",
+                "color": [
+                  0.95,
+                  0.945,
+                  0.93
+                ],
+                "font_scale_factor": 2.0,
+                "size": [
+                  "100%",
+                  "100%"
+                ],
+                "bindings": [
+                  {
+                    "binding_name": "#title_text"
+                  }
+                ],
+                "offset": [
+                  0.7,
+                  0
+                ]
+              }
+            }
           ]
         }
       },
@@ -770,6 +798,35 @@
                       "bindings": [
                         {
                           "binding_name": "#title_text"
+                        }
+                      ],
+                      "controls": [
+                        {
+                          "devhub_t_title_bold": {
+                            "type": "label",
+                            "text": "#title_text",
+                            "font_type": "default",
+                            "color": [
+                              0.95,
+                              0.945,
+                              0.93
+                            ],
+                            "font_scale_factor": 1.4,
+                            "size": [
+                              "100%",
+                              "100%"
+                            ],
+                            "text_alignment": "center",
+                            "bindings": [
+                              {
+                                "binding_name": "#title_text"
+                              }
+                            ],
+                            "offset": [
+                              0.7,
+                              0
+                            ]
+                          }
                         }
                       ]
                     }

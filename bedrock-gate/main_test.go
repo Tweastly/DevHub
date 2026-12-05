@@ -73,7 +73,7 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "font/default8.png", "font/glyph_E8.png"} {
+	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "font/default8.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -164,11 +164,19 @@ func TestTheFormTexts(t *testing.T) {
 	}
 }
 
-func TestTheTitleIsInBold(t *testing.T) {
-	if got := bold("Serveur privé"); got != "\uE853\uE865\uE872\uE876\uE865\uE875\uE872\uE820\uE870\uE872\uE869\uE876\uE8E9" {
-		t.Fatalf("%q", got)
+// The title is bold through a shifted second copy in the form (a glyph page of bold letters
+// was drawn far too large by the game).
+func TestTheTitleIsBoldInTheForm(t *testing.T) {
+	ui, err := packFiles.ReadFile("pack/ui/server_form.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if bold("Ł") != "Ł" {
-		t.Fatal("past Latin-1, the letter stays")
+	for _, name := range []string{`"devhub_title_bold"`, `"devhub_t_title_bold"`} {
+		if !strings.Contains(string(ui), name) {
+			t.Fatalf("%s missing", name)
+		}
+	}
+	if strings.Contains(string(ui), "glyph_E8") {
+		t.Fatal("no bold glyph page")
 	}
 }
