@@ -57,11 +57,11 @@ func TestTheQRCodeIsReadFromTheMessage(t *testing.T) {
 
 // The pack the game downloads: the QR code texture and the form that shows it.
 func TestTheQRPack(t *testing.T) {
-	a, err := qrPack(qrMessage)
+	a, err := qrPack(qrMessage, "play.example.com:19132")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := qrPack(qrMessage)
+	b, _ := qrPack(qrMessage, "play.example.com:19132")
 	if !a.HasTextures() || a.UUID() == b.UUID() {
 		t.Fatal("each player needs a pack of its own")
 	}
@@ -96,7 +96,7 @@ func TestTheQRPack(t *testing.T) {
 	if !strings.Contains(string(lang), "devhub.link=") || !strings.Contains(string(lang), "devhub.step1=Ouvre ce lien") {
 		t.Fatalf("%s", lang)
 	}
-	if _, err := qrPack("no QR code here"); err == nil {
+	if _, err := qrPack("no QR code here", ""); err == nil {
 		t.Fatal("a pack without a code")
 	}
 }
@@ -144,15 +144,18 @@ func TestTheFirstButtonIsTheOneThatSendsBack(t *testing.T) {
 
 // The form's own labels: the link in its box and the steps, in the message's language.
 func TestTheFormTexts(t *testing.T) {
-	fr := formLang("Serveur privé\n\nPour entrer, connecte-toi à DevHub sur :\ndev.example.com/a/K7F3QZ\n\nPuis reviens.\n\nOu scanne ce QR code :\n\uE903")
+	fr := formLang("Serveur privé\n\nPour entrer, connecte-toi à DevHub sur :\ndev.example.com/a/K7F3QZ\n\nPuis reviens.\n\nOu scanne ce QR code :\n\uE903", "play.example.com:19132")
+	if fr["devhub.transfer.server"] != "play.example.com:19132" {
+		t.Fatalf("%v", fr)
+	}
 	if fr["devhub.link"] != "dev.example.com/a/K7F3QZ" || fr["devhub.step2"] != "Connecte-toi et ouvre l'accès" {
 		t.Fatalf("%v", fr)
 	}
-	en := formLang("Private server\n\nTo join, sign in to DevHub at:\ndev.example.com/a/K7F3QZ")
+	en := formLang("Private server\n\nTo join, sign in to DevHub at:\ndev.example.com/a/K7F3QZ", "")
 	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" {
 		t.Fatalf("%v", en)
 	}
-	both := formLang("Serveur privé / Private server\n\nx / y\ndev.example.com/a/K7F3QZ")
+	both := formLang("Serveur privé / Private server\n\nx / y\ndev.example.com/a/K7F3QZ", "")
 	if both["devhub.foot"] != "Protégé par DevHub / Protected by DevHub" {
 		t.Fatalf("%v", both)
 	}

@@ -12,7 +12,7 @@
           "type": "factory",
           "control_ids": {
             "long_form": "@server_form.devhub_form",
-            "custom_form": "@server_form.custom_form"
+            "custom_form": "@server_form.devhub_transfer"
           }
         }
       }
@@ -639,6 +639,226 @@
           ],
           "layer": 2,
           "visible": "$hover"
+        }
+      }
+    ]
+  },
+  "devhub_transfer": {
+    "type": "panel",
+    "size": [
+      "100%",
+      "100%"
+    ],
+    "layer": 2,
+    "controls": [
+      {
+        "devhub_t_bg": {
+          "type": "image",
+          "texture": "textures/devhub/bg",
+          "size": [
+            "100%",
+            "100%"
+          ],
+          "keep_ratio": false,
+          "layer": 1
+        }
+      },
+      {
+        "devhub_t_card": {
+          "type": "image",
+          "texture": "textures/devhub/card",
+          "size": [
+            220,
+            "100%c + 28px"
+          ],
+          "anchor_from": "center",
+          "anchor_to": "center",
+          "layer": 2,
+          "controls": [
+            {
+              "devhub_t_stack": {
+                "type": "stack_panel",
+                "orientation": "vertical",
+                "size": [
+                  "100% - 28px",
+                  "100%c"
+                ],
+                "anchor_from": "center",
+                "anchor_to": "center",
+                "layer": 1,
+                "controls": [
+                  {
+                    "devhub_t_logo_row": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        18
+                      ],
+                      "controls": [
+                        {
+                          "devhub_t_logo": {
+                            "type": "image",
+                            "texture": "textures/devhub/logo",
+                            "size": [
+                              18,
+                              18
+                            ],
+                            "anchor_from": "center",
+                            "anchor_to": "center"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_p1": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        8
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_spin_row": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        20
+                      ],
+                      "controls": [
+                        {
+                          "devhub_t_spin": {
+                            "type": "image",
+                            "texture": "textures/devhub/spin",
+                            "size": [
+                              20,
+                              20
+                            ],
+                            "anchor_from": "center",
+                            "anchor_to": "center"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_p2": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        10
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_title": {
+                      "type": "label",
+                      "text": "#title_text",
+                      "font_type": "default",
+                      "color": [
+                        0.95,
+                        0.945,
+                        0.93
+                      ],
+                      "font_scale_factor": 1.4,
+                      "size": [
+                        "100%",
+                        "default"
+                      ],
+                      "text_alignment": "center",
+                      "bindings": [
+                        {
+                          "binding_name": "#title_text"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_p3": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        6
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_text": {
+                      "type": "label",
+                      "text": "devhub.transfer.text",
+                      "font_type": "default",
+                      "color": [
+                        0.72,
+                        0.7,
+                        0.67
+                      ],
+                      "size": [
+                        "100%",
+                        "default"
+                      ],
+                      "text_alignment": "center"
+                    }
+                  },
+                  {
+                    "devhub_t_p4": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        10
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_t_addr": {
+                      "type": "image",
+                      "texture": "textures/devhub/card",
+                      "size": [
+                        "100%",
+                        18
+                      ],
+                      "controls": [
+                        {
+                          "devhub_t_addr_text": {
+                            "type": "label",
+                            "text": "devhub.transfer.server",
+                            "font_type": "default",
+                            "color": [
+                              0.95,
+                              0.945,
+                              0.93
+                            ],
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "layer": 1
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "devhub_t_foot": {
+          "type": "label",
+          "text": "devhub.foot",
+          "font_type": "default",
+          "color": [
+            0.47,
+            0.45,
+            0.42
+          ],
+          "anchor_from": "bottom_middle",
+          "anchor_to": "bottom_middle",
+          "offset": [
+            0,
+            -6
+          ],
+          "layer": 2
         }
       }
     ]
