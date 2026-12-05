@@ -8,6 +8,7 @@
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
 mod qr;
+mod gate;
 pub mod reply;
 
 use crate::{db, docker, AppState};
@@ -213,7 +214,10 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 note_refused(&t.unit, ip);
                 let Ok(_permit) = REFUSING.clone().try_acquire_owned() else { return };
                 let r = refusal(&st, ip, &t);
-                let _ = tokio::time::timeout(Duration::from_secs(10), reply::tcp(s, &r)).await;
+                if let Ok(Ok(Some(h))) = tokio::time::timeout(Duration::from_secs(10), reply::tcp(s, &r)).await {
+                    // A Bedrock join: the gate lets the player in, then shows the message.
+                    gate::relay(&st, h.stream, h.first, &reply::bedrock_disconnect(&r)).await;
+                }
             }
         });
     }

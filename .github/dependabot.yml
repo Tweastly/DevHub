@@ -1,9 +1,15 @@
-# Updates proposed as pull requests: Rust crates, the Dockerfile's base images (pinned by
+# Updates proposed as pull requests: Rust crates, the Go modules of bedrock-gate (NetherNet
+# follows Bedrock's versions), the Dockerfile's base images (pinned by
 # digest) and the GitHub Actions of the demo workflow (pinned by commit).
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: gomod
+    directory: /bedrock-gate
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

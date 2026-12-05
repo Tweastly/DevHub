@@ -11,6 +11,17 @@ RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4
 FROM scratch AS caddy
 COPY --from=caddy-build /usr/bin/caddy /caddy
 
+# The door for refused Minecraft Bedrock players (bedrock-gate/, src/portguard/gate.rs),
+# built with the same Go toolchain image as Caddy; DevHub starts it when needed.
+FROM caddy:2-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS gate-build
+WORKDIR /src
+COPY bedrock-gate/go.mod bedrock-gate/go.sum ./
+RUN go mod download
+COPY bedrock-gate/*.go ./
+RUN go vet ./... && go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /devhub-bedrock-gate .
+FROM scratch AS gate
+COPY --from=gate-build /devhub-bedrock-gate /devhub-bedrock-gate
+
 FROM rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS deps
 WORKDIR /src
 # Dependencies first, in their own layer: it is reused (locally, and from the registry
@@ -48,6 +59,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 # What changes least first: Caddy and its files stay cached layers, only DevHub's binary
 # (the last layer) is new on each commit.
 COPY --from=caddy /caddy /usr/local/bin/caddy
+COPY --from=gate /devhub-bedrock-gate /usr/local/bin/devhub-bedrock-gate
 COPY caddy/Caddyfile caddy/Caddyfile.ip caddy/projects-ondemand.caddy caddy/projects-wildcard.caddy caddy/restarting.html /etc/caddy/
 # Caddy keeps its certificates in /caddy (the caddy_data volume of docker-compose.yml).
 ENV DEVHUB_DATA=/data DEVHUB_LISTEN=0.0.0.0:8080 XDG_DATA_HOME=/caddy XDG_CONFIG_HOME=/caddy/config

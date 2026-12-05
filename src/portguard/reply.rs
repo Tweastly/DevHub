@@ -272,9 +272,21 @@ pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
 /// WebRTC handshake). `protocol` is the one of the servers of that time, the list only uses it
 /// to say whether the versions match.
 pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
+    nethernet_status_at(r, crate::db::now())
+}
+
+/// The list asks again every few seconds while it's open: the name shows the link two
+/// times out of three, and in between what to do with it.
+fn nethernet_status_at(r: &Refusal, now: i64) -> Vec<u8> {
+    // About 33 characters of the name are shown: a word in red (the game's font has no
+    // padlock), then the link in blue, short enough not to be cut.
+    let name = if (now / 4) % 3 == 2 {
+        format!("§e§l{}", r.say("Connecte-toi sur ce lien !", "Sign in at this link!"))
+    } else {
+        format!("§c§l{}§r §b{}", if r.lang == Lang::En { "PRIVATE" } else { "PRIVÉ" }, r.short())
+    };
     let body = serde_json::json!({
-        // The list shows about 33 characters of it: the link alone, so that it isn't cut.
-        "name": format!("§b{}", r.short()),
+        "name": name,
         "protocol": 2225,
         "version": "1.26.66",
         "level": r.say("Connecte-toi à DevHub", "Sign in to DevHub"),
@@ -286,8 +298,26 @@ pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
     format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
 }
 
-/// Answers a refused TCP connection, then closes it.
-pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
+/// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole.
+pub fn bedrock_disconnect(r: &Refusal) -> String {
+    format!(
+        "§6§l{}§r\n\n{}\n§b{}§r\n\n§7{}",
+        r.say("Serveur privé", "Private server"),
+        r.say("Pour entrer, connecte-toi à DevHub sur :", "To join, sign in to DevHub at:"),
+        r.short(),
+        r.say("Puis reviens et rejoins le serveur.", "Then come back and join the server.")
+    )
+}
+
+/// A refused TCP connection that isn't answered here: a Bedrock join, for the gate.
+pub struct Handoff {
+    pub stream: TcpStream,
+    pub first: Vec<u8>,
+}
+
+/// Answers a refused TCP connection, then closes it; a Bedrock join (`POST /v1/join/…`) is
+/// handed back instead, for `gate`.
+pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<Option<Handoff>> {
     let mut buf = vec![0u8; 2048];
     let wait = if r.mysql { Duration::from_millis(600) } else { Duration::from_millis(2500) };
     let n = match timeout(wait, s.read(&mut buf)).await {
@@ -296,6 +326,9 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
         Err(_) => 0,
     };
     let first = &buf[..n];
+    if first.starts_with(b"POST /v1/join/") {
+        return Ok(Some(Handoff { stream: s, first: first.to_vec() }));
+    }
     let out: Vec<u8> = if n == 0 {
         if r.mysql { mysql_error(&r.sentence()) } else { text(r).into_bytes() }
     } else {
@@ -339,7 +372,7 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
         s.write_all(&out).await?;
     }
     finish(s).await;
-    Ok(())
+    Ok(None)
 }
 
 /// Closes after reading what the client still sends: closing with unread data would reset
@@ -429,12 +462,16 @@ mod tests {
             let legacy: Vec<u16> = legacy_kick(&r)[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
             [minecraft_status(&r, 767), minecraft_disconnect(&r), bedrock, String::from_utf16_lossy(&legacy), text(&r), r.sentence()]
         };
-        let nethernet = |lang: Lang| String::from_utf8(nethernet_status(&Refusal { lang, ..refusal() })).unwrap();
+        let nethernet = |lang: Lang| String::from_utf8(nethernet_status_at(&Refusal { lang, ..refusal() }, 0)).unwrap();
+        let hint = String::from_utf8(nethernet_status_at(&refusal(), 8)).unwrap();
+        assert!(hint.contains("Connecte-toi sur ce lien !") && !hint.contains("/a/K7F3QZ2M"), "{hint}");
         assert!(nethernet(Lang::Fr).starts_with("HTTP/1.1 200 OK\r\n") && nethernet(Lang::Fr).contains("dev.example.com/a/K7F3QZ2M"));
         let (head, body) = nethernet(Lang::En).split_once("\r\n\r\n").map(|(h, b)| (h.to_string(), b.to_string())).unwrap();
         assert!(head.contains(&format!("Content-Length: {}", body.len())));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["name"], "§bdev.example.com/a/K7F3QZ2M");
+        assert_eq!(v["name"], "§c§lPRIVATE§r §bdev.example.com/a/K7F3QZ2M");
+        let screen = bedrock_disconnect(&Refusal { lang: Lang::Fr, ..refusal() });
+        assert!(screen.contains("Serveur privé") && screen.contains("§bdev.example.com/a/K7F3QZ2M") && !screen.contains("Private"), "{screen}");
         assert_eq!(v["level"], "Sign in to DevHub");
         for out in all(Lang::Fr) {
             assert!(out.contains("Serveur privé") && !out.contains("Private server"), "{out}");
