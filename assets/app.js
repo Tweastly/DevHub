@@ -274,8 +274,16 @@
     t.className = 'toast ' + kind;
     t.textContent = text;
     t.hidden = false;
+    onTop(t);
     clearTimeout(t._h);
-    t._h = setTimeout(() => { t.hidden = true; }, kind === 'err' ? 7000 : 3500);
+    t._h = setTimeout(() => { t.hidden = true; if (t.matches(':popover-open')) t.hidePopover(); }, kind === 'err' ? 7000 : 3500);
+  }
+  // Above everything, an open <dialog> included (the top layer): shown again as a popover,
+  // it goes on top of what opened before it.
+  function onTop(el) {
+    if (!el.showPopover) return;
+    el.popover = 'manual';
+    try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch { /* not in the page */ }
   }
   document.addEventListener('submit', async e => {
     const f = e.target;

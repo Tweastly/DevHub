@@ -22,10 +22,11 @@
   padding: 11px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font: 13.5px/1.4 var(--sans);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .25); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
 #demo-toast.on { opacity: 1; transform: translate(-50%, 0); }
+#demo-toast[popover] { inset: auto auto 24px 50%; margin: 0; border: 0; overflow: visible; }
 @media (max-width: 900px) {
   #demo-badge { right: 10px; bottom: calc(72px + env(safe-area-inset-bottom)); font-size: 11.5px; }
   #demo-badge .demo-main { gap: 7px; padding: 5px 10px; }
   #demo-badge small { display: none; }
-  #demo-toast { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  #demo-toast, #demo-toast[popover] { bottom: calc(80px + env(safe-area-inset-bottom)); }
 }
 @media print { #demo-badge, #demo-toast { display: none; } }
