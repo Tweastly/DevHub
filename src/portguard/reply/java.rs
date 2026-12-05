@@ -25,7 +25,15 @@ const WAIT: Duration = Duration::from_secs(300);
 const C_DISCONNECT: i32 = 0x02;
 const C_KEEP_ALIVE: i32 = 0x04;
 const C_PACK_PUSH: i32 = 0x09;
-const C_SHOW_DIALOG: i32 = 0x12;
+/// Show Dialog: 0x13 from 26.3 (protocol 777), where `post_effects` (0x0A) moved the
+/// packets after it by one.
+fn c_show_dialog(protocol: i32) -> i32 {
+    if protocol >= 777 {
+        0x13
+    } else {
+        0x12
+    }
+}
 const S_PACK_RESPONSE: i32 = 0x06;
 const S_CUSTOM_CLICK: i32 = 0x08;
 
@@ -55,11 +63,55 @@ pub fn pack(qr_text: &str) -> Option<Vec<u8>> {
         "min_format": 15,
         "max_format": 1000,
     }});
+    let (fr, en) = (lang_file(true), lang_file(false));
     Some(zip(&[
         ("pack.mcmeta", meta.to_string().into_bytes()),
         ("assets/devhub/font/qr.json", font.to_string().into_bytes()),
         ("assets/devhub/textures/font/qr.png", q.png_rgba(scale)),
+        // The game reads the dialog's texts in its own language: French for French, English
+        // (the game's fallback) for the others.
+        ("assets/devhub/lang/en_us.json", en),
+        ("assets/devhub/lang/fr_fr.json", fr.clone()),
+        ("assets/devhub/lang/fr_ca.json", fr.clone()),
+        ("assets/devhub/lang/fr_be.json", fr.clone()),
+        ("assets/devhub/lang/fr_ch.json", fr),
     ]))
+}
+
+/// The dialog's texts (`devhub.*`), in French or in English.
+const TEXTS: [(&str, &str, &str); 5] = [
+    ("devhub.title", "Serveur privé", "Private server"),
+    (
+        "devhub.sign_in",
+        "Connecte-toi à DevHub :",
+        "Sign in to DevHub:",
+    ),
+    (
+        "devhub.scan",
+        "ou scanne ce QR code avec ton téléphone :",
+        "or scan this QR code with your phone:",
+    ),
+    ("devhub.close", "Fermer", "Close"),
+    (
+        "devhub.back",
+        "Puis reviens et rejoins le serveur.",
+        "Then come back and join the server.",
+    ),
+];
+
+fn lang_file(french: bool) -> Vec<u8> {
+    let m: serde_json::Map<String, serde_json::Value> = TEXTS
+        .iter()
+        .map(|(k, f, e)| (k.to_string(), (if french { *f } else { *e }).into()))
+        .collect();
+    serde_json::Value::Object(m).to_string().into_bytes()
+}
+
+/// A text of the pack's language files, in the game's language; the project's language
+/// (`fallback`) when the pack isn't loaded.
+fn tr(key: &str, r: &Refusal) -> serde_json::Value {
+    let (_, f, e) = TEXTS.iter().find(|t| t.0 == key).expect("a known text");
+    serde_json::json!({ "translate": key, "fallback": r.say(f, e) })
 }
 
 /// A zip of stored (uncompressed) files.
@@ -184,12 +236,12 @@ fn mutf8(out: &mut Vec<u8>, s: &str) {
 pub fn dialog(r: &Refusal) -> serde_json::Value {
     serde_json::json!({
         "type": "minecraft:notice",
-        "title": { "text": r.say("Serveur privé", "Private server"), "color": "gold", "bold": true },
+        "title": { "text": "", "extra": [tr("devhub.title", r)], "color": "gold", "bold": true },
         "body": [
             { "type": "minecraft:plain_message", "width": 300, "contents": { "text": "", "extra": [
-                { "text": format!("{}\n", r.say("Connecte-toi à DevHub :", "Sign in to DevHub:")), "color": "white" },
+                { "text": "", "extra": [tr("devhub.sign_in", r), { "text": "\n" }], "color": "white" },
                 { "text": r.short(), "color": "aqua" },
-                { "text": format!("\n\n{}", r.say("ou scanne ce QR code avec ton téléphone :", "or scan this QR code with your phone:")), "color": "gray" },
+                { "text": "\n\n", "extra": [tr("devhub.scan", r)], "color": "gray" },
             ]}},
             // The character rises from its baseline: blank lines above make room for it.
             { "type": "minecraft:plain_message", "width": 300, "contents": {
@@ -200,7 +252,7 @@ pub fn dialog(r: &Refusal) -> serde_json::Value {
         "can_close_with_escape": false,
         "pause": false,
         "action": {
-            "label": { "text": r.say("Fermer", "Close") },
+            "label": { "text": "", "extra": [tr("devhub.close", r)] },
             "action": { "type": "minecraft:custom", "id": "devhub:close" },
         },
     })
@@ -209,10 +261,10 @@ pub fn dialog(r: &Refusal) -> serde_json::Value {
 /// The disconnect screen after the dialog: the text and the link, without the QR code.
 pub fn farewell(r: &Refusal) -> serde_json::Value {
     serde_json::json!({ "text": "", "extra": [
-        { "text": format!("{}\n", r.say("Serveur privé", "Private server")), "color": "gold", "bold": true },
-        { "text": format!("{} ", r.say("Connecte-toi à DevHub :", "Sign in to DevHub:")), "color": "white" },
+        { "text": "", "extra": [tr("devhub.title", r), { "text": "\n" }], "color": "gold", "bold": true },
+        { "text": "", "extra": [tr("devhub.sign_in", r), { "text": " " }], "color": "white" },
         { "text": format!("{}\n", r.short()), "color": "aqua" },
-        { "text": r.say("Puis reviens et rejoins le serveur.", "Then come back and join the server."), "color": "gray" },
+        { "text": "", "extra": [tr("devhub.back", r)], "color": "gray" },
     ]})
 }
 
@@ -273,10 +325,11 @@ pub async fn serve(s: TcpStream, first: &[u8], r: &Refusal) {
 
 async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     let soon = || Instant::now() + Duration::from_secs(15);
-    let (id, _) = p.next(soon()).await?; // handshake
+    let (id, hello) = p.next(soon()).await?; // handshake
     if id != 0 {
         return None;
     }
+    let protocol = Reader { b: &hello, at: 0 }.varint()?;
     // Login start: name, UUID. Answered with a success (offline: nothing checked).
     let (id, body) = p.next(soon()).await?;
     if id != 0 {
@@ -290,6 +343,10 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     varint(&mut success, name.len() as i32);
     success.extend(&name);
     varint(&mut success, 0); // properties
+    if protocol >= 776 {
+        // 26.2+: the play session's ID.
+        success.extend(uuid::Uuid::new_v4().as_bytes());
+    }
     p.send(0x02, &success).await.ok()?;
     loop {
         let (id, _) = p.next(soon()).await?;
@@ -330,7 +387,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             })
             .varint()?
             {
-                0 => return dialog_then_end(p, r).await,
+                0 => return dialog_then_end(p, r, protocol).await,
                 3 | 4 => continue, // accepted, downloaded
                 _ => break,
             }
@@ -339,8 +396,10 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await
 }
 
-async fn dialog_then_end(p: &mut Packets, r: &Refusal) -> Option<()> {
-    p.send(C_SHOW_DIALOG, &nbt(&dialog(r))).await.ok()?;
+async fn dialog_then_end(p: &mut Packets, r: &Refusal, protocol: i32) -> Option<()> {
+    p.send(c_show_dialog(protocol), &nbt(&dialog(r)))
+        .await
+        .ok()?;
     let until = Instant::now() + WAIT;
     let mut ping = Instant::now() + Duration::from_secs(10);
     loop {
@@ -401,10 +460,10 @@ mod tests {
             );
         }
         assert!(z.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"));
-        // End of central directory: three files.
+        // End of central directory: the font, its texture, the meta and five language files.
         let end = z.len() - 22;
         assert_eq!(&z[end..end + 4], b"PK\x05\x06");
-        assert_eq!(z[end + 10], 3);
+        assert_eq!(z[end + 10], 8);
     }
 
     #[test]
@@ -426,12 +485,42 @@ mod tests {
             "https://dev.example.com/a/K7F3QZ/pack.zip"
         );
         assert!(!farewell(&r).to_string().contains('\u{E000}'));
+        // Texts in the game's language, from the pack, with the project's as fallback.
+        assert!(
+            d.contains(r#""translate":"devhub.title""#)
+                && d.contains(r#""fallback":"Serveur privé""#)
+        );
+        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        for (name, text) in [
+            ("assets/devhub/lang/fr_fr.json", "Serveur privé"),
+            ("assets/devhub/lang/en_us.json", "Private server"),
+        ] {
+            let at = z
+                .windows(name.len())
+                .position(|w| w == name.as_bytes())
+                .expect(name);
+            let rest = &z[at..(at + 600).min(z.len())];
+            assert!(
+                rest.windows(text.len()).any(|w| w == text.as_bytes()),
+                "{name}"
+            );
+        }
     }
 
     /// A game client's side of the whole exchange, packet by packet: login, pack, dialog,
     /// then the disconnect screen once the dialog is closed.
     #[tokio::test]
     async fn a_player_gets_the_pack_then_the_dialog() {
+        player_exchange(772).await; // 1.21.7
+    }
+
+    /// 26.3: the login success ends with the session's ID, and Show Dialog is 0x13.
+    #[tokio::test]
+    async fn a_26_3_player_gets_the_pack_then_the_dialog() {
+        player_exchange(777).await;
+    }
+
+    async fn player_exchange(protocol: i32) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         let r = Refusal {
@@ -442,7 +531,7 @@ mod tests {
         };
         // Handshake (protocol 772, next state login) and login start, in one read.
         let mut hello = Vec::new();
-        varint(&mut hello, 772);
+        varint(&mut hello, protocol);
         hello.extend(mc_string("play.example.com"));
         hello.extend(25565u16.to_be_bytes());
         varint(&mut hello, 2);
@@ -463,6 +552,9 @@ mod tests {
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, 0x02, "login success");
         assert_eq!(&body[..16], &[7u8; 16]);
+        // UUID, "Steve", no properties, then (26.2+) the session's ID.
+        let session = if protocol >= 776 { 16 } else { 0 };
+        assert_eq!(body.len(), 16 + 1 + 5 + 1 + session, "login success size");
         p.send(0x03, &[]).await.unwrap(); // login acknowledged
         p.send(0x00, &mc_string("fr_fr")).await.unwrap(); // client information (ignored)
         let (id, body) = p.next(soon()).await.unwrap();
@@ -483,7 +575,7 @@ mod tests {
             p.send(S_PACK_RESPONSE, &answer).await.unwrap();
         }
         let (id, body) = p.next(soon()).await.unwrap();
-        assert_eq!(id, C_SHOW_DIALOG);
+        assert_eq!(id, if protocol >= 777 { 0x13 } else { 0x12 }, "show dialog");
         assert!(
             body.windows(3).any(|w| w == "\u{E000}".as_bytes()),
             "the QR code character"
