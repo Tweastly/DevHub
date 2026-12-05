@@ -27,6 +27,12 @@ fn shell(title: &str, origin: &str, footer: &str, lock: bool, body: Markup) -> M
     }
 }
 
+/// A centered card outside the dashboard, for people without a session (guests of a
+/// project's private ports).
+pub fn standalone(title: &str, footer: &str, lock: bool, body: Markup) -> Markup {
+    shell(title, "", footer, lock, body)
+}
+
 const AUTH_CSS: &str = r#"
 .auth-page{min-height:100vh;display:grid;place-items:center;padding:24px 16px}
 .auth-card{width:100%;max-width:400px;background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:38px 30px 26px;text-align:center}

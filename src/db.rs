@@ -280,6 +280,15 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
             id INTEGER PRIMARY KEY, ip TEXT NOT NULL, project TEXT NOT NULL, profile_id INTEGER NOT NULL,
             actor TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
     )?;
+    // Invitations for people without a DevHub profile: a link (`token` = its sha256) that lets
+    // its holder open a project's private ports to their own address, until it ends or is
+    // taken back (its openings go with it: `port_access.invite`).
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS port_invites(
+            id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, project TEXT NOT NULL, label TEXT NOT NULL,
+            profile_id INTEGER NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
+    )?;
+    let _ = c.execute("ALTER TABLE port_access ADD COLUMN invite INTEGER", []);
     c.execute_batch("CREATE TABLE IF NOT EXISTS followed(container TEXT PRIMARY KEY, project TEXT NOT NULL, created_at INTEGER NOT NULL)")?;
     // Containers created outside DevHub that an administrator hid from the projects list.
     c.execute_batch("CREATE TABLE IF NOT EXISTS hidden_containers(container TEXT PRIMARY KEY)")?;
@@ -1808,17 +1817,33 @@ pub struct PortAccess {
     pub expires_at: i64,
 }
 
+/// Who opens an address: a profile, or the holder of an invitation (`port_invites`).
+pub struct Opener {
+    pub profile_id: i64,
+    pub actor: String,
+    pub invite: Option<i64>,
+}
+
+impl Opener {
+    pub fn profile(p: &Profile) -> Self {
+        Opener { profile_id: p.id, actor: p.actor(), invite: None }
+    }
+    pub fn guest(i: &PortInvite) -> Self {
+        Opener { profile_id: 0, actor: format!("invité « {} »", i.label), invite: Some(i.id) }
+    }
+}
+
 /// Opens `project`'s private ports to `ip` until `expires_at`; the same address opened again
 /// keeps one line, with the later end.
-pub fn port_access_grant(c: &Connection, ip: &str, project: &str, who: &Profile, expires_at: i64) -> anyhow::Result<()> {
+pub fn port_access_grant(c: &Connection, ip: &str, project: &str, who: &Opener, expires_at: i64) -> anyhow::Result<()> {
     let n = c.execute(
-        "UPDATE port_access SET expires_at = MAX(expires_at, ?3), profile_id = ?4, actor = ?5 WHERE ip = ?1 AND project = ?2",
-        params![ip, project, expires_at, who.id, who.actor()],
+        "UPDATE port_access SET expires_at = MAX(expires_at, ?3), profile_id = ?4, actor = ?5, invite = ?6 WHERE ip = ?1 AND project = ?2",
+        params![ip, project, expires_at, who.profile_id, who.actor, who.invite],
     )?;
     if n == 0 {
         c.execute(
-            "INSERT INTO port_access(ip, project, profile_id, actor, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![ip, project, who.id, who.actor(), now(), expires_at],
+            "INSERT INTO port_access(ip, project, profile_id, actor, created_at, expires_at, invite) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![ip, project, who.profile_id, who.actor, now(), expires_at, who.invite],
         )?;
     }
     Ok(())
@@ -1868,6 +1893,7 @@ pub fn port_access_revoke(c: &Connection, id: i64) {
 /// Lines ended long enough ago that no game started before their end is still running.
 pub fn port_access_prune(c: &Connection) {
     let _ = c.execute("DELETE FROM port_access WHERE expires_at < ?1", [now() - 12 * 3600]);
+    let _ = c.execute("DELETE FROM port_invites WHERE expires_at < ?1", [now()]);
 }
 
 /// A project renamed or deleted: its openings follow it, or go.
@@ -1876,4 +1902,58 @@ pub fn port_access_retarget(c: &Connection, old: &str, new: Option<&str>) {
         Some(n) => c.execute("UPDATE port_access SET project = ?2 WHERE project = ?1", params![old, n]),
         None => c.execute("DELETE FROM port_access WHERE project = ?1", [old]),
     };
+    let _ = match new {
+        Some(n) => c.execute("UPDATE port_invites SET project = ?2 WHERE project = ?1", params![old, n]),
+        None => c.execute("DELETE FROM port_invites WHERE project = ?1", [old]),
+    };
+}
+
+/// An invitation to open a project's private ports without a DevHub profile.
+#[derive(Clone, Debug)]
+pub struct PortInvite {
+    pub id: i64,
+    pub project: String,
+    /// Who it is for (« Lucas »), shown in the openings and the journal.
+    pub label: String,
+    pub actor: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+const INVITE_COLS: &str = "id, project, label, actor, created_at, expires_at";
+
+fn invite_row(r: &rusqlite::Row) -> rusqlite::Result<PortInvite> {
+    Ok(PortInvite { id: r.get(0)?, project: r.get(1)?, label: r.get(2)?, actor: r.get(3)?, created_at: r.get(4)?, expires_at: r.get(5)? })
+}
+
+/// A new invitation; `token` is the link's secret (only its sha256 is kept).
+pub fn port_invite_create(c: &Connection, token: &str, project: &str, label: &str, who: &Profile, expires_at: i64) -> anyhow::Result<()> {
+    c.execute(
+        "INSERT INTO port_invites(token, project, label, profile_id, actor, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![sha256_hex(token), project, label, who.id, who.actor(), now(), expires_at],
+    )?;
+    Ok(())
+}
+
+/// The invitation of a link, while it is valid.
+pub fn port_invite_by_token(c: &Connection, token: &str) -> Option<PortInvite> {
+    c.query_row(&format!("SELECT {INVITE_COLS} FROM port_invites WHERE token = ?1 AND expires_at > ?2"), params![sha256_hex(token), now()], invite_row)
+        .optional()
+        .ok()
+        .flatten()
+}
+
+pub fn port_invite_get(c: &Connection, id: i64) -> Option<PortInvite> {
+    c.query_row(&format!("SELECT {INVITE_COLS} FROM port_invites WHERE id = ?1"), [id], invite_row).optional().ok().flatten()
+}
+
+pub fn port_invites(c: &Connection, project: &str) -> Vec<PortInvite> {
+    let Ok(mut s) = c.prepare(&format!("SELECT {INVITE_COLS} FROM port_invites WHERE project = ?1 AND expires_at > ?2 ORDER BY created_at DESC")) else { return vec![] };
+    s.query_map(params![project, now()], invite_row).map(|rows| rows.flatten().collect()).unwrap_or_default()
+}
+
+/// Takes an invitation back, with the addresses it opened.
+pub fn port_invite_revoke(c: &Connection, id: i64) {
+    let _ = c.execute("DELETE FROM port_access WHERE invite = ?1", [id]);
+    let _ = c.execute("DELETE FROM port_invites WHERE id = ?1", [id]);
 }

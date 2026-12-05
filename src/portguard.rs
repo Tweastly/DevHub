@@ -411,6 +411,22 @@ mod tests {
     }
 
     #[test]
+    fn an_invitation_opens_until_taken_back() {
+        let c = db::open(":memory:").unwrap();
+        let owner = db::Profile { id: 1, name: "owner".into(), admin: true, ..Default::default() };
+        db::port_invite_create(&c, "secret-link", "jeux", "Lucas", &owner, db::now() + 3600).unwrap();
+        let inv = db::port_invite_by_token(&c, "secret-link").unwrap();
+        assert!(db::port_invite_by_token(&c, "other").is_none());
+        db::port_access_grant(&c, "198.51.100.7", "jeux", &db::Opener::guest(&inv), db::now() + 60).unwrap();
+        db::port_access_grant(&c, "198.51.100.8", "jeux", &db::Opener::profile(&owner), db::now() + 60).unwrap();
+        assert!(db::port_access_ok(&c, "198.51.100.7", "jeux") && !db::port_access_ok(&c, "198.51.100.7", "autre"));
+        db::port_invite_revoke(&c, inv.id);
+        assert!(!db::port_access_kept(&c, "198.51.100.7", "jeux"), "its openings go with it");
+        assert!(db::port_access_ok(&c, "198.51.100.8", "jeux"), "the others stay");
+        assert!(db::port_invite_by_token(&c, "secret-link").is_none());
+    }
+
+    #[test]
     fn only_guarded_public_ports_are_listened_to() {
         let mut p = crate::compose::tests::row("mc");
         p.image = "itzg/minecraft-server".into();

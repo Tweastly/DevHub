@@ -2356,3 +2356,34 @@ cette installation de DevHub ne peut pas garder un port elle-même (DevHub doit 
 port introuvable : 	port not found: 
  à tous ?	 to all?
 encore 	for another 
+Serveur privé	Private server
+Connecte-toi à DevHub pour ouvrir l'accès à ton adresse.	Sign in to DevHub to open access for your address.
+Pas de compte ? Ouvre d'abord le lien d'invitation qu'on t'a envoyé, puis reviens sur ce lien (ou rescanne le QR code).	No account? First open the invitation link you were sent, then come back to this link (or scan the QR code again).
+Invitation pour 	Invitation for 
+ · encore 	 · for another 
+Adresse à ouvrir : 	Address to open: 
+Ce n'est pas l'adresse de ce navigateur. C'est normal si tu as scanné le QR code avec ton téléphone. Ouvre seulement si c'est bien toi qui viens d'essayer de te connecter.	This isn't this browser's address. That's expected if you scanned the QR code with your phone. Only open it if you are the one who just tried to connect.
+Ouvrir pour 	Open for 
+Invitation expirée	Invitation expired
+Ce lien d'invitation a expiré ou a été retiré. Demande-en un nouveau à la personne qui gère ce serveur.	This invitation link has expired or was taken back. Ask whoever runs this server for a new one.
+Invitations	Invitations
+pour les personnes sans compte DevHub	for people without a DevHub account
+Invitation créée. Envoie ce lien à la personne : il ne sera plus affiché.	Invitation created. Send this link to the person: it won't be shown again.
+Lien d'invitation	Invitation link
+créée par le propriétaire	created by the owner
+créée par 	created by 
+Retirer l'invitation de 	Take back the invitation of 
+Son lien ne marchera plus, et les adresses qu'il a ouvertes sont fermées.	Its link will stop working, and the addresses it opened are closed.
+Pour qui ? (ex. Lucas)	Who is it for? (e.g. Lucas)
+Pour qui ?	Who is it for?
+Durée de l'invitation	Invitation duration
+valable 	valid for 
+1 jour	1 day
+30 jours	30 days
+Créer un lien	Create a link
+Le lien permet d'ouvrir les ports privés de ce projet à sa propre adresse, sans compte. Retirer l'invitation ferme aussi les adresses qu'elle a ouvertes.	The link lets its holder open this project's private ports to their own address, without an account. Taking the invitation back also closes the addresses it opened.
+seule une personne qui gère ce projet peut inviter	only someone who manages this project can invite
+indique pour qui est l'invitation	say who the invitation is for
+tu ne peux pas retirer cette invitation	you can't take back this invitation
+Invitation retirée.	Invitation taken back.
+invité « 	guest « 
