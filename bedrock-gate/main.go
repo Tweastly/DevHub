@@ -38,6 +38,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,11 +85,12 @@ type messages struct {
 }
 
 type entry struct {
-	text string
-	at   time.Time
+	text   string
+	server string // host:port the player typed (the join's Host), where "J'ai ouvert l'accès" sends them
+	at     time.Time
 }
 
-func (s *messages) put(id, text string) {
+func (s *messages) put(id, text, server string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -98,7 +100,7 @@ func (s *messages) put(id, text string) {
 		}
 	}
 	if len(s.m) < 10000 {
-		s.m[id] = entry{text, now}
+		s.m[id] = entry{text, server, now}
 	}
 }
 
@@ -112,15 +114,31 @@ func (s *messages) peek(id string) string {
 	return e.text
 }
 
-func (s *messages) take(id string) string {
+func (s *messages) take(id string) (text, server string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[id]
 	delete(s.m, id)
 	if !ok || time.Since(e.at) > messageTTL {
-		return unknownMessage
+		return unknownMessage, ""
 	}
-	return e.text
+	return e.text, e.server
+}
+
+// serverOf is the address a join's Host header names (the server the player typed, which
+// DevHub leaves as it is), with Bedrock's port when it has none; "" when it isn't one.
+func serverOf(host string) string {
+	h, port, err := net.SplitHostPort(host)
+	if err != nil {
+		h, port = strings.Trim(host, "[]"), "19132"
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return ""
+	}
+	if h == "" || len(h) > 253 || strings.ContainsAny(h, " /\\@") {
+		return ""
+	}
+	return net.JoinHostPort(h, port)
 }
 
 // run serves until it fails; ready (tests) gets the signaling address once listening.
@@ -195,7 +213,8 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 			id = a.NetworkID
 		}
 		log.Info("joueur connecté (pack reçu)", "networkID", id, "addr", conn.RemoteAddr())
-		go turnAway(log.With("networkID", id), l, conn, msgs.take(id))
+		message, server := msgs.take(id)
+		go turnAway(log.With("networkID", id), l, conn, message, server)
 	}
 }
 
@@ -215,7 +234,7 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 			}
 			if raw := r.Header.Get("X-DevHub-Message"); raw != "" {
 				if b, err := base64.StdEncoding.DecodeString(raw); err == nil && len(b) <= maxMessage {
-					msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), string(b))
+					msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), string(b), serverOf(r.Host))
 				}
 			}
 		}
@@ -226,7 +245,7 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 // turnAway shows the message on the game's disconnect screen. TEMPORARY test of the font
 // pack (DevHub draws the QR code with its glyphs): every other join is sent away before
 // entering the world (A), the others just after (B), to see when the pack is still active.
-func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, message string) {
+func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, message, server string) {
 	defer conn.Close()
 	text := textOnly(message)
 	err := conn.StartGameTimeout(minecraft.GameData{
@@ -242,6 +261,14 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 	}
 	log.Info("joueur dans le monde, formulaire envoyé")
 	answered := showForm(conn, message, formWait)
+	if answered == opened && server != "" {
+		if transfer(conn, server) {
+			log.Info("joueur transféré vers le serveur", "serveur", server)
+			// Let the game read the transfer before the connection closes.
+			time.Sleep(2 * time.Second)
+			return
+		}
+	}
 	log.Info("joueur renvoyé avec le message", "formulaire", answered)
 	_ = l.Disconnect(conn, text)
 }
@@ -249,7 +276,38 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 // formWait is how long the form stays before the player is sent away anyway.
 var formWait = 5 * time.Minute
 
-// formButtons are the form's two buttons (both close it), in the message's language.
+// transfer sends the player to the server they typed: if their address is open by now, DevHub
+// lets them in; if not, they are shown the message again.
+func transfer(conn *minecraft.Conn, server string) bool {
+	host, port, err := net.SplitHostPort(server)
+	if err != nil {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return false
+	}
+	return conn.WritePacket(&packet.Transfer{Address: host, Port: uint16(n)}) == nil
+}
+
+// opened is showForm's answer when the player pressed "J'ai ouvert l'accès".
+const opened = "accès ouvert"
+
+// pressed is the button a form response names, or -1 (closed, or not a button).
+func pressed(r *packet.ModalFormResponse) int {
+	data, ok := r.ResponseData.Value()
+	if !ok {
+		return -1
+	}
+	var i int
+	if json.Unmarshal(data, &i) != nil {
+		return -1
+	}
+	return i
+}
+
+// formButtons are the form's two buttons: the first sends the player to the server, the
+// second closes the form. In the message's language.
 func formButtons(message string) []map[string]any {
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access"}, {"text": "Close"}}
@@ -283,8 +341,12 @@ func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 				if reason, busy := r.CancelReason.Value(); busy && reason == packet.ModalFormCancelReasonUserBusy {
 					continue
 				}
+				answer := "fermé"
+				if pressed(r) == 0 {
+					answer = opened
+				}
 				select {
-				case answers <- "fermé":
+				case answers <- answer:
 				default:
 				}
 				return

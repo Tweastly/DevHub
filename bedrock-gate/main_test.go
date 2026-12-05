@@ -10,19 +10,23 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 func TestTheMessageComesFromDevHubsHeader(t *testing.T) {
 	msgs := &messages{m: map[string]entry{}}
 	h := withMessage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), msgs)
 	r := httptest.NewRequest(http.MethodPost, "/v1/join/12345", nil)
+	r.Host = "play.example.com"
 	r.Header.Add("X-DevHub-Message", base64.StdEncoding.EncodeToString([]byte("Va sur dev.example.com/a/K7F3QZ")))
 	r.Header.Add("X-DevHub-Message", base64.StdEncoding.EncodeToString([]byte("the player's own")))
 	h.ServeHTTP(httptest.NewRecorder(), r)
-	if got := msgs.take("12345"); got != "Va sur dev.example.com/a/K7F3QZ" {
-		t.Fatalf("got %q", got)
+	if got, server := msgs.take("12345"); got != "Va sur dev.example.com/a/K7F3QZ" || server != "play.example.com:19132" {
+		t.Fatalf("got %q, %q", got, server)
 	}
-	if got := msgs.take("12345"); got != defaultMessage {
+	if got, _ := msgs.take("12345"); got != defaultMessage {
 		t.Fatalf("taken once, got %q", got)
 	}
 }
@@ -84,5 +88,36 @@ func TestTheDisconnectScreenKeepsOnlyTheText(t *testing.T) {
 	}
 	if got := textOnly("sans QR"); got != "sans QR" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestTheServerIsTheAddressThePlayerTyped(t *testing.T) {
+	for host, want := range map[string]string{
+		"play.example.com":       "play.example.com:19132",
+		"play.example.com:19133": "play.example.com:19133",
+		"203.0.113.7:19132":      "203.0.113.7:19132",
+		"[2001:db8::1]:19132":    "[2001:db8::1]:19132",
+		"":                       "",
+		"a b:19132":              "",
+		"play.example.com:99999": "",
+	} {
+		if got := serverOf(host); got != want {
+			t.Errorf("%q: got %q, want %q", host, got, want)
+		}
+	}
+}
+
+func TestTheFirstButtonIsTheOneThatSendsBack(t *testing.T) {
+	var r packet.ModalFormResponse
+	if pressed(&r) != -1 {
+		t.Fatal("closed is no button")
+	}
+	r.ResponseData = protocol.Option([]byte("0\n"))
+	if pressed(&r) != 0 {
+		t.Fatal("button 0")
+	}
+	r.ResponseData = protocol.Option([]byte("1"))
+	if pressed(&r) != 1 {
+		t.Fatal("button 1")
 	}
 }
