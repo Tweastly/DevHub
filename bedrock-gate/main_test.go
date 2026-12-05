@@ -1,7 +1,12 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -26,17 +31,48 @@ type testWriter struct{ t *testing.T }
 
 func (w testWriter) Write(b []byte) (int, error) { w.t.Log(string(b)); return len(b), nil }
 
-// The pack the game downloads: a resource pack with the glyph sheet.
-func TestTheFontPack(t *testing.T) {
-	p, err := fontPack()
+// A message with a QR code as DevHub writes it (`Qr::glyphs`): a 3×3 code, two rows per line.
+const qrMessage = "Serveur privé\nlien\n\nOu scanne ce QR code :\n\uE903\uE900\uE902\n\uE902\uE900\uE900"
+
+func TestTheQRCodeIsReadFromTheMessage(t *testing.T) {
+	rows := qrModules(qrMessage)
+	want := [][]bool{{true, false, true}, {true, false, false}, {true, false, false}}
+	if fmt.Sprint(rows) != fmt.Sprint(want) {
+		t.Fatalf("%v", rows)
+	}
+	if got := formText(qrMessage); got != "Serveur privé\nlien\n\nOu scanne ce QR code :" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The pack the game downloads: the QR code texture and the form that shows it.
+func TestTheQRPack(t *testing.T) {
+	a, err := qrPack(qrModules(qrMessage))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.HasTextures() && p.Len() == 0 {
-		t.Fatal("empty pack")
+	b, _ := qrPack(qrModules(qrMessage))
+	if !a.HasTextures() || a.UUID() == b.UUID() {
+		t.Fatal("each player needs a pack of its own")
 	}
-	if p.UUID().String() != packUUID {
-		t.Fatalf("uuid %s", p.UUID())
+	data := make([]byte, a.Len())
+	if _, err := a.ReadAt(data, 0); err != nil && err != io.EOF {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json"} {
+		if _, err := z.Open(name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if !json.Valid([]byte(formUI)) {
+		t.Fatal("formUI isn't JSON")
+	}
+	if _, err := qrPack(nil); err == nil {
+		t.Fatal("a pack without a code")
 	}
 }
 

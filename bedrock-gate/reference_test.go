@@ -23,6 +23,8 @@ import (
 // gate's packets and shows the message: an unknown compression algorithm, for instance,
 // would end the join with no message at all.
 func TestAGameClientShowsTheMessage(t *testing.T) {
+	unknownMessage = qrMessage
+	defer func() { unknownMessage = defaultMessage }()
 	log := slog.New(slog.NewTextHandler(testWriter{t}, nil))
 	ready := make(chan string, 1)
 	go func() {
@@ -51,7 +53,7 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 	}
 	defer conn.Close()
 	packs := conn.ResourcePacks()
-	if len(packs) != 1 || packs[0].UUID().String() != packUUID || !packs[0].HasTextures() {
+	if len(packs) != 1 || !packs[0].HasTextures() {
 		t.Fatalf("the font pack didn't reach the player: %v", packs)
 	}
 	if err := conn.DoSpawn(); err != nil {
@@ -67,7 +69,7 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 			if !sawForm {
 				t.Fatalf("no form before the end: %v", err)
 			}
-			if !strings.Contains(err.Error(), defaultMessage) {
+			if !strings.Contains(err.Error(), "Serveur privé\nlien") || strings.ContainsFunc(err.Error(), isQRGlyph) {
 				t.Fatalf("the message isn't shown: %v", err)
 			}
 			return
@@ -77,7 +79,7 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 			if err := json.Unmarshal(f.FormData, &form); err != nil {
 				t.Fatal(err)
 			}
-			if form.Title+"\n"+form.Content != defaultMessage {
+			if form.Title+"\n"+form.Content != formText(qrMessage) {
 				t.Fatalf("form: %q / %q", form.Title, form.Content)
 			}
 			sawForm = true
