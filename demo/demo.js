@@ -212,22 +212,36 @@
   }
 
   // ---------- Requests ----------
+  // The recorded file a URL of the demo names ("projects~x.html", or "projects~x" where the
+  // host drops ".html", "data/…"), or null for an address of DevHub ("/projects/x"). The demo
+  // may be served at the root of its domain, where both start with "/".
+  const FILES = new Set(Object.keys(REV));
+  function fileIn(x) {
+    if (x.origin !== location.origin || !x.pathname.startsWith(dir.pathname)) return null;
+    const rest = decodeURIComponent(x.pathname.slice(dir.pathname.length));
+    if (rest === '' || rest === 'index') return 'index.html';
+    if (rest.startsWith('data/') || /^demo[\w-]*\.(js|css)$/.test(rest)) return rest;
+    if (rest.includes('/')) return null;
+    if (FILES.has(rest)) return rest;
+    if (FILES.has(rest + '.html')) return rest + '.html';
+    return /\.html$/.test(rest) ? rest : null;
+  }
   // A URL -> { file, as } of a recorded page (as: the made-up project it is drawn for).
   function page(u) {
     const x = new URL(u, location.href);
     if (x.origin !== location.origin) return null;
-    let file, as = null;
-    if (x.pathname.startsWith(dir.pathname) && /\.html$/.test(x.pathname)) {
-      file = decodeURIComponent(x.pathname.slice(dir.pathname.length));
+    let file = fileIn(x), as = null;
+    if (file) {
+      if (!/\.html$/.test(file)) return null;
       as = x.searchParams.get('as');
-    } else if (!x.pathname.startsWith(dir.pathname)) {
+    } else {
       let v = x.pathname + x.search;
       const m = v.match(/^\/(projects|stacks)\/([^/?#]+)(.*)$/);
       if (m && made(m[2])) { as = m[2]; v = `/projects/${made(m[2]).tpl}${m[3]}`; }
       else if (m && gone(m[2])) v = '/projects';
       file = lookup(v);
       if (!file) return null;
-    } else return null;
+    }
     if (S.out && loginFile() && !/login\.html$/.test(file)) return { file: loginFile(), as: null };
     return { file, as };
   }
@@ -235,9 +249,8 @@
   const virt = u => {
     const x = new URL(u, location.href);
     if (x.origin !== location.origin) return null;
-    if (!x.pathname.startsWith(dir.pathname)) return x.pathname + x.search;
-    const f = decodeURIComponent(x.pathname.slice(dir.pathname.length));
-    return REV[f] || null;
+    const f = fileIn(x);
+    return f ? REV[f] || null : x.pathname + x.search;
   };
 
   async function render(p) {
@@ -328,7 +341,7 @@
       const html = await render(p);
       return typeof html === 'string' ? answer(html, href(p.file, p.as)) : html;
     }
-    if (x.pathname.startsWith(dir.pathname)) return realFetch(input, init);
+    if (fileIn(x)) return realFetch(input, init);
     const f = lookup(x.pathname + x.search);
     if (f) return realFetch(href(f));
     return new Response('', { status: 404, headers: { 'content-type': 'text/plain' } });
