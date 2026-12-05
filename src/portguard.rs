@@ -347,7 +347,7 @@ fn code_for(ip: IpAddr, unit: &str) -> Option<String> {
     use rand::Rng;
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut rng = rand::thread_rng();
-    let code: String = (0..8).map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char).collect();
+    let code: String = (0..6).map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char).collect();
     codes.insert(code.clone(), Code { ip: key, shown: ip.to_string(), unit: unit.to_string(), at: now });
     Some(code)
 }
@@ -361,11 +361,22 @@ pub fn lookup(code: &str) -> Option<Code> {
 fn refusal(st: &AppState, ip: IpAddr, t: &Target) -> reply::Refusal {
     let origin = st.cfg.origin.trim_end_matches('/');
     match code_for(ip, &t.unit) {
-        Some(code) => reply::Refusal { link: format!("{origin}/a/{code}"), qr: format!("{}/A/{code}", origin.to_ascii_uppercase()), mysql: t.mysql },
+        Some(code) => reply::Refusal { link: format!("{origin}/a/{code}"), qr: qr_text(origin, &code), mysql: t.mysql },
         None => {
             let link = format!("{origin}/access?project={}", t.unit);
             reply::Refusal { qr: link.clone(), link, mysql: t.mysql }
         }
+    }
+}
+
+/// The link as the QR code writes it: in capitals (a denser mode) and, on a domain name in
+/// https, without "https://" (phones open it as a link all the same): a code of 21 modules
+/// instead of 25 for an address like "dev.example.com/A/K7F3QZ".
+fn qr_text(origin: &str, code: &str) -> String {
+    let bare = origin.strip_prefix("https://").filter(|h| !h.starts_with('[') && h.split(':').next().is_some_and(|h| h.parse::<IpAddr>().is_err()));
+    match bare {
+        Some(host) => format!("{}/A/{code}", host.to_ascii_uppercase()),
+        None => format!("{}/A/{code}", origin.to_ascii_uppercase()),
     }
 }
 
@@ -397,6 +408,15 @@ mod tests {
         assert_eq!(ip_key("::ffff:203.0.113.7".parse().unwrap()), "203.0.113.7");
         assert_eq!(ip_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap()), "2001:db8:1:2::/64");
         assert_eq!(ip_key("2001:db8:1:2::9".parse().unwrap()), ip_key("2001:db8:1:2:1234::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn the_qr_link_drops_https_on_a_domain_only() {
+        assert_eq!(qr_text("https://dev.example.com", "K7F3QZ"), "DEV.EXAMPLE.COM/A/K7F3QZ");
+        assert_eq!(qr_text("https://203.0.113.7", "K7F3QZ"), "HTTPS://203.0.113.7/A/K7F3QZ");
+        assert_eq!(qr_text("http://127.0.0.1:8080", "K7F3QZ"), "HTTP://127.0.0.1:8080/A/K7F3QZ");
+        // 21 modules (version 1) plus the margin.
+        assert_eq!(qr::Qr::new(&qr_text("https://dev.tweastly.com", "K7F3QZ"), 1).unwrap().width, 23);
     }
 
     #[test]

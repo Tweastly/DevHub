@@ -11,7 +11,15 @@ pub struct Qr {
 
 impl Qr {
     pub fn new(text: &str, quiet: usize) -> Option<Qr> {
-        let code = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).ok()?;
+        // Medium correction, unless the lowest one makes a smaller code (fewer lines in
+        // Minecraft, where each row of modules is a line of text).
+        let m = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).ok();
+        let l = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::L).ok();
+        let code = match (m, l) {
+            (Some(m), Some(l)) if l.width() < m.width() => l,
+            (Some(m), _) => m,
+            (None, l) => l?,
+        };
         let w = code.width();
         let colors = code.to_colors();
         let width = w + 2 * quiet;
