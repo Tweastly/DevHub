@@ -24,7 +24,11 @@ func TestTheMessageComesFromDevHubsHeader(t *testing.T) {
 	r.Host = "play.example.com"
 	r.Header.Add("X-DevHub-Message", base64.StdEncoding.EncodeToString([]byte("Va sur dev.example.com/a/K7F3QZ")))
 	r.Header.Add("X-DevHub-Message", base64.StdEncoding.EncodeToString([]byte("the player's own")))
-	h.ServeHTTP(httptest.NewRecorder(), r)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Header().Get("Connection") != "close" {
+		t.Fatal("a join must close its connection: the next one goes through DevHub again")
+	}
 	if got, server := msgs.take("12345"); got != "Va sur dev.example.com/a/K7F3QZ" || server != "play.example.com:19132" {
 		t.Fatalf("got %q, %q", got, server)
 	}

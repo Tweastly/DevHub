@@ -230,6 +230,8 @@ var signalLog *slog.Logger
 func withMessage(next http.Handler, msgs *messages) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/join/") {
+			// One request per connection (DevHub relays each one after checking the address).
+			w.Header().Set("Connection", "close")
 			if signalLog != nil {
 				signalLog.Info("offre reçue", "networkID", strings.TrimPrefix(r.URL.Path, "/v1/join/"), "message", r.Header.Get("X-DevHub-Message") != "")
 			}
