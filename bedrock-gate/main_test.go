@@ -98,7 +98,7 @@ func TestPacketBytes(t *testing.T) {
 	if got := disconnect("hi"); !bytes.Equal(got, []byte{0x05, 110, 0x00, 0x02, 'h', 'i', 0x00}) {
 		t.Fatalf("disconnect %x", got)
 	}
-	if got := networkSettings(); !bytes.Equal(got, []byte{0x8f, 0x01, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0}) {
+	if got := networkSettings(); !bytes.Equal(got, []byte{0x8f, 0x01, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}) {
 		t.Fatalf("settings %x", got)
 	}
 }
