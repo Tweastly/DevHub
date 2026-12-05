@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -37,7 +38,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -47,6 +47,7 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
 
@@ -173,7 +174,6 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	if ready != nil {
 		ready <- tcp.Addr().String()
 	}
-	var joins atomic.Uint64
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -185,7 +185,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 			id = a.NetworkID
 		}
 		log.Info("joueur connecté (pack reçu)", "networkID", id, "addr", conn.RemoteAddr())
-		go turnAway(log.With("networkID", id), l, conn, msgs.take(id), joins.Add(1)%2 == 0)
+		go turnAway(log.With("networkID", id), l, conn, msgs.take(id))
 	}
 }
 
@@ -213,13 +213,9 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 // turnAway shows the message on the game's disconnect screen. TEMPORARY test of the font
 // pack (DevHub draws the QR code with its glyphs): every other join is sent away before
 // entering the world (A), the others just after (B), to see when the pack is still active.
-func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, message string, inWorld bool) {
+func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, message string) {
 	defer conn.Close()
-	if !inWorld {
-		log.Info("joueur renvoyé avant le monde (essai A)")
-		_ = l.Disconnect(conn, "(essai A)\n"+message)
-		return
-	}
+	text := textOnly(message)
 	err := conn.StartGameTimeout(minecraft.GameData{
 		WorldName:      "DevHub",
 		PlayerPosition: mgl32.Vec3{0, 100, 0},
@@ -228,10 +224,80 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 	}, 15*time.Second)
 	if err != nil {
 		log.Warn("monde non ouvert", "err", err)
+		_ = l.Disconnect(conn, text)
+		return
 	}
-	time.Sleep(2 * time.Second)
-	log.Info("joueur renvoyé depuis le monde (essai B)")
-	_ = l.Disconnect(conn, "(essai B)\n"+message)
+	log.Info("joueur dans le monde, formulaire envoyé")
+	answered := showForm(conn, message, formWait)
+	log.Info("joueur renvoyé avec le message", "formulaire", answered)
+	_ = l.Disconnect(conn, text)
+}
+
+// formWait is how long the form stays before the player is sent away anyway.
+var formWait = 5 * time.Minute
+
+// formID names the gate's only form.
+const formID = 1
+
+// showForm shows the message in a server form (the font pack is active in the world, so its
+// QR code glyphs can be drawn there) until the player closes it or `wait` passes. The game
+// drops a form sent while it is still loading the world, so it is sent again every few
+// seconds until it is answered.
+func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
+	title, body, _ := strings.Cut(message, "\n")
+	data, _ := json.Marshal(map[string]any{
+		"type":    "form",
+		"title":   title,
+		"content": body,
+		"buttons": []map[string]any{{"text": "OK"}},
+	})
+	answers := make(chan string, 1)
+	go func() {
+		for {
+			pk, err := conn.ReadPacket()
+			if err != nil {
+				return
+			}
+			if r, ok := pk.(*packet.ModalFormResponse); ok && r.FormID == formID {
+				if reason, busy := r.CancelReason.Value(); busy && reason == packet.ModalFormCancelReasonUserBusy {
+					continue
+				}
+				select {
+				case answers <- "fermé":
+				default:
+				}
+				return
+			}
+		}
+	}()
+	deadline := time.After(wait)
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	for {
+		_ = conn.WritePacket(&packet.ModalFormRequest{FormID: formID, FormData: data})
+		select {
+		case a := <-answers:
+			return a
+		case <-deadline:
+			return "délai dépassé"
+		case <-tick.C:
+		}
+	}
+}
+
+// textOnly is the message without its QR code (the glyph lines and the line before them),
+// for the disconnect screen, where the font pack no longer applies.
+func textOnly(message string) string {
+	lines := strings.Split(message, "\n")
+	for i, line := range lines {
+		if strings.ContainsFunc(line, func(r rune) bool { return r >= 0xE900 && r <= 0xE903 }) {
+			if i > 0 {
+				i--
+			}
+			return strings.TrimRight(strings.Join(lines[:i], "\n"), "\n")
+		}
+	}
+	return message
 }
 
 func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
@@ -265,7 +331,9 @@ const (
 )
 
 func fontPack() (*resource.Pack, error) {
-	sheet := image.NewGray(image.Rect(0, 0, 16*glyphCell, 16*glyphCell))
+	// RGBA like the game's own glyph sheets (a grey PNG may not load), unused cells
+	// transparent.
+	sheet := image.NewNRGBA(image.Rect(0, 0, 16*glyphCell, 16*glyphCell))
 	// E900: light/light, E901: light/dark, E902: dark/light, E903: dark/dark.
 	for i, rows := range [4][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
 		for y := 0; y < glyphCell; y++ {
@@ -274,7 +342,7 @@ func fontPack() (*resource.Pack, error) {
 				v = 255
 			}
 			for x := 0; x < glyphCell; x++ {
-				sheet.SetGray(i*glyphCell+x, y, color.Gray{Y: v})
+				sheet.SetNRGBA(i*glyphCell+x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
 			}
 		}
 	}
@@ -282,7 +350,9 @@ func fontPack() (*resource.Pack, error) {
 	if err := png.Encode(&img, sheet); err != nil {
 		return nil, err
 	}
-	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, packUUID, moduleUUID)
+	// The game keeps a pack by its UUID and version: change the version whenever the
+	// sheet changes, or players keep the old one.
+	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,1],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,1]}]}`, packUUID, moduleUUID)
 	var zipped bytes.Buffer
 	z := zip.NewWriter(&zipped)
 	for name, data := range map[string][]byte{"manifest.json": []byte(manifest), "font/glyph_E9.png": img.Bytes()} {

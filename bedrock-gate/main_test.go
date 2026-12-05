@@ -39,3 +39,13 @@ func TestTheFontPack(t *testing.T) {
 		t.Fatalf("uuid %s", p.UUID())
 	}
 }
+
+func TestTheDisconnectScreenKeepsOnlyTheText(t *testing.T) {
+	msg := "Serveur privé\n\nlien\n\nOu scanne ce QR code :\n\n"
+	if got := textOnly(msg); got != "Serveur privé\n\nlien" {
+		t.Fatalf("%q", got)
+	}
+	if got := textOnly("sans QR"); got != "sans QR" {
+		t.Fatalf("%q", got)
+	}
+}

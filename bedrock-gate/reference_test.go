@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // A client that speaks the whole game protocol (gophertunnel, as the game does) reads the
@@ -43,11 +46,42 @@ func TestAGameClientShowsTheMessage(t *testing.T) {
 	}
 	network := minecraft.NetherNet{Signaling: endpoint.NewClient(), Dialer: nethernet.Dialer{Identity: id}}
 	conn, err := minecraft.Dialer{}.DialContextNetwork(ctx, network, "http://"+addr)
-	if err == nil {
-		conn.Close()
-		t.Fatal("joined: the gate let the player in")
+	if err != nil {
+		t.Fatalf("the player doesn't reach the world: %v", err)
 	}
-	if !strings.Contains(err.Error(), defaultMessage) {
-		t.Fatalf("the message isn't shown: %v", err)
+	defer conn.Close()
+	packs := conn.ResourcePacks()
+	if len(packs) != 1 || packs[0].UUID().String() != packUUID || !packs[0].HasTextures() {
+		t.Fatalf("the font pack didn't reach the player: %v", packs)
+	}
+	if err := conn.DoSpawn(); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	// In the world: the message comes in a form, then, once it is closed, on the
+	// disconnect screen.
+	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+	sawForm := false
+	for {
+		pk, err := conn.ReadPacket()
+		if err != nil {
+			if !sawForm {
+				t.Fatalf("no form before the end: %v", err)
+			}
+			if !strings.Contains(err.Error(), defaultMessage) {
+				t.Fatalf("the message isn't shown: %v", err)
+			}
+			return
+		}
+		if f, ok := pk.(*packet.ModalFormRequest); ok && !sawForm {
+			var form struct{ Title, Content string }
+			if err := json.Unmarshal(f.FormData, &form); err != nil {
+				t.Fatal(err)
+			}
+			if form.Title+"\n"+form.Content != defaultMessage {
+				t.Fatalf("form: %q / %q", form.Title, form.Content)
+			}
+			sawForm = true
+			_ = conn.WritePacket(&packet.ModalFormResponse{FormID: f.FormID, CancelReason: protocol.Option(uint8(packet.ModalFormCancelReasonUserClosed))})
+		}
 	}
 }
