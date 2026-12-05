@@ -88,7 +88,7 @@ func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
 			return nethernet.ServerIdentity(key, "self")
 		},
 	}}
-	l, err := minecraft.ListenConfig{AuthenticationDisabled: true}.ListenNetwork(anonymous{network, nil}, "")
+	l, err := minecraft.ListenConfig{AuthenticationDisabled: true}.ListenNetwork(network, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -114,6 +114,7 @@ func dialAs(ctx context.Context, upstream string, identity login.IdentityData, c
 		ClientData:           client,
 		DisablePortFollowing: true,
 		KeepXBLIdentityData:  true, // the game server gets the player's XUID, checked by the gate
+		PrivateKey:           key,  // the same key as the NetherNet identity: the game server compares them
 	}.DialContextNetwork(ctx, network, "http://"+upstream)
 }
 
