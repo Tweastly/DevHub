@@ -25,7 +25,10 @@ const STEPS: [(&str, &str); 9] = [
 ];
 
 fn index(step: &str) -> usize {
-    STEPS.iter().position(|s| s.0 == step).unwrap_or(FIRST_SIGNED_IN)
+    STEPS
+        .iter()
+        .position(|s| s.0 == step)
+        .unwrap_or(FIRST_SIGNED_IN)
 }
 
 /// "domain": the first step once signed in (the ones before run in the browser alone).
@@ -42,7 +45,11 @@ pub fn finished(st: &AppState) -> bool {
 /// The guide ends for good once the owner exists and leaves it.
 pub fn finish(st: &AppState) {
     if st.setup_token.lock().unwrap().is_none() && !finished(st) {
-        let _ = db::set_setting(&st.db.lock().unwrap(), SETUP_DONE, Some(&db::now().to_string()));
+        let _ = db::set_setting(
+            &st.db.lock().unwrap(),
+            SETUP_DONE,
+            Some(&db::now().to_string()),
+        );
     }
 }
 
@@ -61,7 +68,8 @@ fn next_url(step: &str) -> String {
     }
 }
 
-const CHECK: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>"#;
+const CHECK: &str =
+    r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>"#;
 
 /// The page: steps on the left (or a progress bar on a phone), the step on the right.
 /// `signed_in`: past the account step, the steps after it are links and the guide can be
@@ -116,9 +124,20 @@ fn messages(q: &HashMap<String, String>) -> Markup {
 }
 
 /// A step after sign-in: title, sentence, content, then Retour / the form's own button.
-fn step(st: &str, q: &HashMap<String, String>, title: &str, lead: Markup, body: Markup, foot: Markup) -> Markup {
+fn step(
+    st: &str,
+    q: &HashMap<String, String>,
+    title: &str,
+    lead: Markup,
+    body: Markup,
+    foot: Markup,
+) -> Markup {
     let i = index(st);
-    let back = if i > FIRST_SIGNED_IN { Some(format!("/setup?step={}", STEPS[i - 1].0)) } else { None };
+    let back = if i > FIRST_SIGNED_IN {
+        Some(format!("/setup?step={}", STEPS[i - 1].0))
+    } else {
+        None
+    };
     html! {
         (kicker(i))
         h1 { (title) }
@@ -136,13 +155,19 @@ fn skip(st: &str, label: &str) -> Markup {
     html! { a.btn.ghost href=(next_url(st)) data-reload { (label) } }
 }
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Response {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let th = theme(&jar);
     if st.setup_token.lock().unwrap().is_some() {
         return frame(th, Some(0), false, first_steps(&st)).into_response();
     }
     let Some(me) = auth::current_profile(&st, &jar) else {
-        let next: String = url::form_urlencoded::byte_serialize(format!("{}/setup", st.cfg.origin).as_bytes()).collect();
+        let next: String =
+            url::form_urlencoded::byte_serialize(format!("{}/setup", st.cfg.origin).as_bytes())
+                .collect();
         return Redirect::to(&format!("/login?next={next}")).into_response();
     };
     if !me.admin {
@@ -508,25 +533,33 @@ const FIRST_JS: &str = r#"
 
 /// The account step once signed in: the owner's name, and a pointer to the passkeys (or the password).
 fn account(me: &db::Profile, q: &HashMap<String, String>, ip_mode: bool) -> Markup {
-    step("account", q, "Ton compte", html! { "Ton nom apparaît dans le journal et sur tes actions." }, html! {
-        form #f-account method="post" action="/setup/account" data-reload {
-            label.field { span.lbl { "Ton nom" } input name="name" value=(me.name) maxlength="40" required; }
-        }
-        div.wz-card.wz-pk {
-            span.wz-ic.lg { (icon("key")) }
-            @if ip_mode {
-                div { b { "Ton mot de passe" } span.muted { "Il se change dans Mon profil. " a.link href="/security#password" target="_blank" rel="noopener" { "Mon profil ↗" } } }
-            } @else {
-                div { b { "Tes passkeys" } span.muted { "Ajoute un passkey de secours (téléphone, clé USB) pour ne jamais perdre l'accès. " a.link href="/security" target="_blank" rel="noopener" { "Mon profil ↗" } } }
+    step(
+        "account",
+        q,
+        "Ton compte",
+        html! { "Ton nom apparaît dans le journal et sur tes actions." },
+        html! {
+            form #f-account method="post" action="/setup/account" data-reload {
+                label.field { span.lbl { "Ton nom" } input name="name" value=(me.name) maxlength="40" required; }
             }
-        }
-    }, html! { button.btn.primary form="f-account" { "Continuer" } })
+            div.wz-card.wz-pk {
+                span.wz-ic.lg { (icon("key")) }
+                @if ip_mode {
+                    div { b { "Ton mot de passe" } span.muted { "Il se change dans Mon profil. " a.link href="/security#password" target="_blank" rel="noopener" { "Mon profil ↗" } } }
+                } @else {
+                    div { b { "Tes passkeys" } span.muted { "Ajoute un passkey de secours (téléphone, clé USB) pour ne jamais perdre l'accès. " a.link href="/security" target="_blank" rel="noopener" { "Mon profil ↗" } } }
+                }
+            }
+        },
+        html! { button.btn.primary form="f-account" { "Continuer" } },
+    )
 }
 
 // ---------- 3: domain and HTTPS ----------
 
 async fn resolve(host: &str) -> Vec<IpAddr> {
-    let found = tokio::time::timeout(Duration::from_secs(4), tokio::net::lookup_host((host, 443))).await;
+    let found =
+        tokio::time::timeout(Duration::from_secs(4), tokio::net::lookup_host((host, 443))).await;
     let mut ips: Vec<IpAddr> = match found {
         Ok(Ok(a)) => a.map(|s| s.ip()).collect(),
         _ => Vec::new(),
@@ -538,12 +571,21 @@ async fn resolve(host: &str) -> Vec<IpAddr> {
 
 /// An HTTPS request with certificate checks: answers when the name has a valid certificate.
 async fn https_ok(url: &str) -> bool {
-    let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(6)).redirect(reqwest::redirect::Policy::none()).build() else { return false };
+    let Ok(c) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return false;
+    };
     c.get(url).send().await.is_ok()
 }
 
 fn ips_text(ips: &[IpAddr]) -> String {
-    ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    ips.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 enum Check {
@@ -580,7 +622,10 @@ async fn ip_address(st: &AppState, q: &HashMap<String, String>) -> Markup {
 /// Without a domain: the address, its certificate, the ports to open.
 pub(crate) async fn ip_cards(st: &AppState) -> Markup {
     let base = proxy::base_host(st).to_string();
-    let ip = base.rsplit_once(':').map_or(base.as_str(), |x| x.0).to_string();
+    let ip = base
+        .rsplit_once(':')
+        .map_or(base.as_str(), |x| x.0)
+        .to_string();
     let https = st.cfg.origin.starts_with("https://");
     // Let's Encrypt's certificate for the IP is trusted by browsers, Caddy's own isn't.
     let trusted = https && https_ok(&st.cfg.origin).await;
@@ -637,7 +682,11 @@ async fn domain(st: &AppState, q: &HashMap<String, String>) -> Markup {
     if st.cfg.ip_mode {
         return ip_address(st, q).await;
     }
-    let host = proxy::base_host(st).split(':').next().unwrap_or_default().to_string();
+    let host = proxy::base_host(st)
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_string();
     html! {
         (step("domain", q, "Domaine et HTTPS", html! { "Tes projets seront servis sur " code { "projet." (host) } ". Voici ce que DevHub a vérifié." }, address_cards(st, "/setup?step=domain").await, html! {
             a.btn href="/setup?step=domain" data-reload { (icon("refresh")) "Revérifier" }
@@ -717,7 +766,10 @@ pub(crate) async fn address_cards(st: &AppState, back: &str) -> Markup {
 
 async fn resources(st: &AppState, q: &HashMap<String, String>) -> Markup {
     let (ncpu, mem_total) = docker::host_resources(&st.docker).await;
-    let (disk_used, disk_total) = { let h = st.host.lock().unwrap(); (h.disk_used, h.disk_total) };
+    let (disk_used, disk_total) = {
+        let h = st.host.lock().unwrap();
+        (h.disk_used, h.disk_total)
+    };
     let def_mb = st.default_mb();
     let def_cpu = st.default_cpus();
     let (dh_mb, dh_cpu) = st.devhub_limits();
@@ -772,7 +824,11 @@ async fn resources(st: &AppState, q: &HashMap<String, String>) -> Markup {
 
 /// "2,75 Go", or "512 Mo" below one gigabyte (as the page's script writes it).
 fn mem_text(mb: i64) -> String {
-    if mb >= 1024 { format!("{} Go", decimal(mb as f64 / 1024.0)) } else { format!("{mb} Mo") }
+    if mb >= 1024 {
+        format!("{} Go", decimal(mb as f64 / 1024.0))
+    } else {
+        format!("{mb} Mo")
+    }
 }
 
 fn cpu_text(c: f64) -> String {
@@ -835,13 +891,21 @@ fn github_step(q: &HashMap<String, String>) -> Markup {
 
 async fn updates(st: &AppState, q: &HashMap<String, String>) -> Markup {
     // Checked in the background all the time; a fresh look for this page if the last one is old.
-    let stale = st.update.lock().unwrap().checked_at.is_none_or(|t| db::now() - t > 120);
+    let stale = st
+        .update
+        .lock()
+        .unwrap()
+        .checked_at
+        .is_none_or(|t| db::now() - t > 120);
     if stale {
         let _ = tokio::time::timeout(Duration::from_secs(6), updater::check(st)).await;
     }
     let info = st.update.lock().unwrap().clone();
     let auto = db::setting(&st.db.lock().unwrap(), updater::AUTO_SETTING).is_some();
-    let version = info.local.as_deref().map(|v| v.chars().take(7).collect::<String>());
+    let version = info
+        .local
+        .as_deref()
+        .map(|v| v.chars().take(7).collect::<String>());
     html! {
         (step("updates", q, "Mises à jour", html! { "DevHub surveille son dépôt sur GitHub en continu (un nouveau commit est vu en quelques secondes) et se met à jour sans couper tes projets." }, html! {
             div.wz-card.wz-ver {
@@ -941,7 +1005,10 @@ async fn done(st: &AppState, me: &db::Profile, q: &HashMap<String, String>) -> M
     let (keys, has_password, auto, ai_on) = {
         let c = st.db.lock().unwrap();
         (
-            db::passkey_rows(&c).iter().filter(|k| k.profile_id == me.id).count(),
+            db::passkey_rows(&c)
+                .iter()
+                .filter(|k| k.profile_id == me.id)
+                .count(),
             db::password_updated(&c, me.id).is_some(),
             db::setting(&c, updater::AUTO_SETTING).is_some(),
             db::setting(&c, mcp_admin::ENABLED).is_some(),
@@ -988,17 +1055,38 @@ async fn done(st: &AppState, me: &db::Profile, q: &HashMap<String, String>) -> M
 /// "Dev.Example.com/" → "dev.example.com": a host name with at least two labels, not an IP.
 fn clean_domain(raw: &str) -> Result<String, String> {
     let d = raw.trim().to_ascii_lowercase();
-    let d = d.strip_prefix("https://").or_else(|| d.strip_prefix("http://")).unwrap_or(&d);
-    let d = d.split(['/', '?', '#']).next().unwrap_or("").trim_end_matches('.');
+    let d = d
+        .strip_prefix("https://")
+        .or_else(|| d.strip_prefix("http://"))
+        .unwrap_or(&d);
+    let d = d
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.');
     let labels: Vec<&str> = d.split('.').collect();
     let label_ok = |l: &&str| {
-        !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     if d.is_empty() {
         return Err("indique ton domaine".into());
     }
-    if labels.len() < 2 || d.len() > 253 || !labels.iter().all(label_ok) || d.parse::<IpAddr>().is_ok() || labels.last().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit())) {
-        return Err(format!("« {d} » n'est pas un nom de domaine valide (exemple : dev.mondomaine.fr)"));
+    if labels.len() < 2
+        || d.len() > 253
+        || !labels.iter().all(label_ok)
+        || d.parse::<IpAddr>().is_ok()
+        || labels
+            .last()
+            .is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(format!(
+            "« {d} » n'est pas un nom de domaine valide (exemple : dev.mondomaine.fr)"
+        ));
     }
     if d == "example.com" || d.ends_with(".example.com") {
         return Err("example.com est un exemple : mets ton propre domaine".into());
@@ -1056,7 +1144,12 @@ async fn add_to_cloudflare(st: &AppState, raw: &str, token: &str) -> Response {
     }
     match crate::cloudflare::point(token, &domain, server).await {
         Ok(o) => {
-            db::audit(&st.db.lock().unwrap(), "installation", "devhub.cloudflare_dns", &domain);
+            db::audit(
+                &st.db.lock().unwrap(),
+                "installation",
+                "devhub.cloudflare_dns",
+                &domain,
+            );
             let html = html! {
                 @for d in &o.done {
                     (check_row(Check::Ok, html! {
@@ -1066,7 +1159,8 @@ async fn add_to_cloudflare(st: &AppState, raw: &str, token: &str) -> Response {
                 }
                 @for w in &o.warnings { (check_row(Check::Warn, html! { (w) }, "")) }
             };
-            Json(serde_json::json!({ "domain": domain, "html": html.into_string() })).into_response()
+            Json(serde_json::json!({ "domain": domain, "html": html.into_string() }))
+                .into_response()
         }
         Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
     }
@@ -1086,10 +1180,15 @@ async fn move_to_domain(st: &AppState, apply: bool, raw: &str) -> Response {
     };
     let (ok, html) = dns_checks(server, &domain).await;
     if !apply {
-        return Json(serde_json::json!({ "ok": ok, "domain": domain, "html": html.into_string() })).into_response();
+        return Json(serde_json::json!({ "ok": ok, "domain": domain, "html": html.into_string() }))
+            .into_response();
     }
     if !ok {
-        return (StatusCode::BAD_REQUEST, format!("{domain} ne pointe pas encore vers ce serveur : revérifie le DNS")).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("{domain} ne pointe pas encore vers ce serveur : revérifie le DNS"),
+        )
+            .into_response();
     }
     // Installed already, with a password: on the domain the owner signs in with a passkey,
     // created with an installation code that this page carries there.
@@ -1098,8 +1197,11 @@ async fn move_to_domain(st: &AppState, apply: bool, raw: &str) -> Response {
     } else {
         let c = st.db.lock().unwrap();
         // A passkey can't come from the IP; a password goes along when sign-in uses one there too.
-        let has_passkey = db::passkey_rows(&c).iter().any(|k| k.profile_id == db::OWNER);
-        let has_password = auth::password_mode_in(&c, false) && db::password_updated(&c, db::OWNER).is_some();
+        let has_passkey = db::passkey_rows(&c)
+            .iter()
+            .any(|k| k.profile_id == db::OWNER);
+        let has_password =
+            auth::password_mode_in(&c, false) && db::password_updated(&c, db::OWNER).is_some();
         Some(if has_passkey || has_password {
             format!("https://{domain}/login")
         } else {
@@ -1110,19 +1212,41 @@ async fn move_to_domain(st: &AppState, apply: bool, raw: &str) -> Response {
     };
     match updater::switch_domain(st, &domain).await {
         Ok(()) => {
-            db::audit(&st.db.lock().unwrap(), if go.is_some() { "owner" } else { "installation" }, "devhub.domain", &domain);
+            db::audit(
+                &st.db.lock().unwrap(),
+                if go.is_some() {
+                    "owner"
+                } else {
+                    "installation"
+                },
+                "devhub.domain",
+                &domain,
+            );
             let back = format!("{} --ip", crate::deploy::INSTALL_CMD);
-            Json(serde_json::json!({ "url": format!("https://{domain}"), "back": back, "go": go })).into_response()
+            Json(serde_json::json!({ "url": format!("https://{domain}"), "back": back, "go": go }))
+                .into_response()
         }
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("passage sur le domaine impossible : {e}")).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("passage sur le domaine impossible : {e}"),
+        )
+            .into_response(),
     }
 }
 
 // ---------- Saving each step ----------
 
-pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<String>, Form(f): Form<HashMap<String, String>>) -> Response {
+pub async fn save(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(which): Path<String>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Response {
     // The code is checked before anyone exists to sign in, and guards the domain step.
-    if matches!(which.as_str(), "code" | "domain-check" | "domain-apply" | "cloudflare") {
+    if matches!(
+        which.as_str(),
+        "code" | "domain-check" | "domain-apply" | "cloudflare"
+    ) {
         if st.setup_token.lock().unwrap().is_some() {
             if !auth::setup_code_ok(&st, f.get("code").map(String::as_str).unwrap_or("")) {
                 return (StatusCode::FORBIDDEN, "code incorrect").into_response();
@@ -1137,9 +1261,19 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
             return StatusCode::NO_CONTENT.into_response();
         }
         if which == "cloudflare" {
-            return add_to_cloudflare(&st, f.get("domain").map(String::as_str).unwrap_or(""), f.get("token").map(String::as_str).unwrap_or("")).await;
+            return add_to_cloudflare(
+                &st,
+                f.get("domain").map(String::as_str).unwrap_or(""),
+                f.get("token").map(String::as_str).unwrap_or(""),
+            )
+            .await;
         }
-        return move_to_domain(&st, which == "domain-apply", f.get("domain").map(String::as_str).unwrap_or("")).await;
+        return move_to_domain(
+            &st,
+            which == "domain-apply",
+            f.get("domain").map(String::as_str).unwrap_or(""),
+        )
+        .await;
     }
     let who = match auth::require_admin(&st, &jar) {
         Ok(p) => p,
@@ -1147,8 +1281,13 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
     };
     let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     // Forms of the settings page come back there (a local path only).
-    let back = f.get("back").filter(|b| b.starts_with('/') && !b.starts_with("//") && !b.contains('\\')).cloned();
-    let here = back.clone().unwrap_or_else(|| format!("/setup?step={which}"));
+    let back = f
+        .get("back")
+        .filter(|b| b.starts_with('/') && !b.starts_with("//") && !b.contains('\\'))
+        .cloned();
+    let here = back
+        .clone()
+        .unwrap_or_else(|| format!("/setup?step={which}"));
     let res: Result<String, String> = match which.as_str() {
         "account" => {
             let name: String = get("name").chars().take(40).collect();
@@ -1158,44 +1297,83 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
                 let mut p = who.clone();
                 p.name = name.clone();
                 let c = st.db.lock().unwrap();
-                db::save_profile(&c, &p).map_err(|e| e.to_string()).map(|_| {
-                    db::audit(&c, &p.actor(), "profile.rename", &name);
-                    next_url("account")
-                })
+                db::save_profile(&c, &p)
+                    .map_err(|e| e.to_string())
+                    .map(|_| {
+                        db::audit(&c, &p.actor(), "profile.rename", &name);
+                        next_url("account")
+                    })
             }
         }
-        "resources" => async {
-            let detail = crate::web::resources::save_defaults(&st, &f).await?;
-            if st.cfg.self_container.is_some() {
-                let dh = HashMap::from([("memory_mb".to_string(), get("dh_memory_mb")), ("cpus".to_string(), get("dh_cpus"))]);
-                crate::web::resources::save_devhub(&st, &dh).await?;
+        "resources" => {
+            async {
+                let detail = crate::web::resources::save_defaults(&st, &f).await?;
+                if st.cfg.self_container.is_some() {
+                    let dh = HashMap::from([
+                        ("memory_mb".to_string(), get("dh_memory_mb")),
+                        ("cpus".to_string(), get("dh_cpus")),
+                    ]);
+                    crate::web::resources::save_devhub(&st, &dh).await?;
+                }
+                db::audit(
+                    &st.db.lock().unwrap(),
+                    &who.actor(),
+                    "devhub.resources",
+                    &detail,
+                );
+                Ok(next_url("resources"))
             }
-            db::audit(&st.db.lock().unwrap(), &who.actor(), "devhub.resources", &detail);
-            Ok(next_url("resources"))
+            .await
         }
-        .await,
         "updates" => {
             let on = get("auto") == "1";
             let c = st.db.lock().unwrap();
-            db::set_setting(&c, updater::AUTO_SETTING, on.then_some("1")).map_err(|e| e.to_string()).map(|_| {
-                db::audit(&c, &who.actor(), if on { "devhub.autodeploy.on" } else { "devhub.autodeploy.off" }, "");
-                next_url("updates")
-            })
+            db::set_setting(&c, updater::AUTO_SETTING, on.then_some("1"))
+                .map_err(|e| e.to_string())
+                .map(|_| {
+                    db::audit(
+                        &c,
+                        &who.actor(),
+                        if on {
+                            "devhub.autodeploy.on"
+                        } else {
+                            "devhub.autodeploy.off"
+                        },
+                        "",
+                    );
+                    next_url("updates")
+                })
         }
         "ai" => {
             let on = get("on") == "1";
             let c = st.db.lock().unwrap();
-            db::set_setting(&c, mcp_admin::ENABLED, on.then_some("1")).map_err(|e| e.to_string()).map(|_| {
-                db::audit(&c, &who.actor(), if on { "claude.enable" } else { "claude.disable" }, "");
-                next_url("ai")
-            })
+            db::set_setting(&c, mcp_admin::ENABLED, on.then_some("1"))
+                .map_err(|e| e.to_string())
+                .map(|_| {
+                    db::audit(
+                        &c,
+                        &who.actor(),
+                        if on {
+                            "claude.enable"
+                        } else {
+                            "claude.disable"
+                        },
+                        "",
+                    );
+                    next_url("ai")
+                })
         }
         "wildcard" => {
             let token = get("token");
             if token.is_empty() || token.contains(char::is_whitespace) {
                 Err("colle le jeton Cloudflare".into())
             } else {
-                let settings = vec!["--env".into(), "DEVHUB_TLS=wildcard".into(), "--env".into(), format!("CLOUDFLARE_API_TOKEN={token}")];
+                let settings = vec![
+                    "--env".into(),
+                    "DEVHUB_TLS=wildcard".into(),
+                    "--env".into(),
+                    format!("CLOUDFLARE_API_TOKEN={token}"),
+                ];
                 updater::reconfigure(&st, settings).await.map_err(|e| format!("{e:#}")).map(|_| {
                     db::audit(&st.db.lock().unwrap(), &who.actor(), "devhub.tls.wildcard", "");
                     crate::with_param(back.as_deref().unwrap_or("/setup?step=domain"), "ok", "DevHub redémarre avec le certificat joker : revérifie dans une minute.")
@@ -1210,8 +1388,15 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
                 match ops::project_ident(&st, &name) {
                     Err(e) => Err(e),
                     Ok((id, title)) => {
-                        let np = ops::NewProject { name: id.clone(), title: ops::title_for(&id, &title), template, ..Default::default() };
-                        ops::create(&st, np, &who.actor()).await.map(|p| format!("/setup?step=done&project={}", p.name))
+                        let np = ops::NewProject {
+                            name: id.clone(),
+                            title: ops::title_for(&id, &title),
+                            template,
+                            ..Default::default()
+                        };
+                        ops::create(&st, np, &who.actor())
+                            .await
+                            .map(|p| format!("/setup?step=done&project={}", p.name))
                     }
                 }
             }
@@ -1220,13 +1405,19 @@ pub async fn save(State(st): State<AppState>, jar: CookieJar, Path(which): Path<
     };
     match res {
         Ok(to) => match (&back, which.as_str()) {
-            (Some(b), "updates" | "ai" | "resources") => Redirect::to(&crate::with_param(b, "ok", "Réglage enregistré.")).into_response(),
+            (Some(b), "updates" | "ai" | "resources") => {
+                Redirect::to(&crate::with_param(b, "ok", "Réglage enregistré.")).into_response()
+            }
             _ => Redirect::to(&to).into_response(),
         },
         Err(e) => {
             let mut back = crate::with_param(&here, "err", &e);
             if which == "project" {
-                back = crate::with_param(&crate::with_param(&back, "name", &get("name")), "template", &get("template"));
+                back = crate::with_param(
+                    &crate::with_param(&back, "name", &get("name")),
+                    "template",
+                    &get("template"),
+                );
             }
             Redirect::to(&back).into_response()
         }
@@ -1239,9 +1430,23 @@ mod tests {
 
     #[test]
     fn domain_names() {
-        assert_eq!(clean_domain(" https://Dev.MonDomaine.fr/setup ").unwrap(), "dev.mondomaine.fr");
+        assert_eq!(
+            clean_domain(" https://Dev.MonDomaine.fr/setup ").unwrap(),
+            "dev.mondomaine.fr"
+        );
         assert_eq!(clean_domain("mondomaine.fr.").unwrap(), "mondomaine.fr");
-        for bad in ["", "localhost", "203.0.113.5", "a..b", "-a.fr", "a_b.fr", "dev.example.com", "x.123", "a b.fr", "é.fr"] {
+        for bad in [
+            "",
+            "localhost",
+            "203.0.113.5",
+            "a..b",
+            "-a.fr",
+            "a_b.fr",
+            "dev.example.com",
+            "x.123",
+            "a b.fr",
+            "é.fr",
+        ] {
             assert!(clean_domain(bad).is_err(), "{bad}");
         }
     }

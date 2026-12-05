@@ -7,8 +7,9 @@
 //! from: scanned with a phone on another network, it still opens the computer's address.
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
-mod qr;
 mod gate;
+mod qr;
+pub use gate::udp_port as gate_udp_port;
 pub mod reply;
 
 use crate::{db, docker, AppState};
@@ -61,7 +62,8 @@ struct Listener {
     task: tokio::task::JoinHandle<()>,
 }
 
-static LISTENERS: LazyLock<tokio::sync::Mutex<HashMap<Key, Listener>>> = LazyLock::new(Default::default);
+static LISTENERS: LazyLock<tokio::sync::Mutex<HashMap<Key, Listener>>> =
+    LazyLock::new(Default::default);
 /// Ports DevHub couldn't take, warned about once.
 static FAILED: LazyLock<Mutex<std::collections::HashSet<Key>>> = LazyLock::new(Default::default);
 
@@ -69,8 +71,22 @@ fn wanted(projects: &[db::Project]) -> HashMap<Key, Target> {
     let mut out = HashMap::new();
     for p in projects {
         for m in p.ports.iter().filter(|m| m.is_public() && m.guarded) {
-            let mysql = p.template == "mariadb" || p.image.contains("mysql") || p.image.contains("mariadb") || m.container == 3306;
-            out.insert(Key { port: m.host, udp: m.udp }, Target { container: p.name.clone(), container_port: m.container, unit: access_unit(p), mysql });
+            let mysql = p.template == "mariadb"
+                || p.image.contains("mysql")
+                || p.image.contains("mariadb")
+                || m.container == 3306;
+            out.insert(
+                Key {
+                    port: m.host,
+                    udp: m.udp,
+                },
+                Target {
+                    container: p.name.clone(),
+                    container_port: m.container,
+                    unit: access_unit(p),
+                    mysql,
+                },
+            );
         }
     }
     out
@@ -95,12 +111,20 @@ async fn sync(st: &AppState, take: bool) {
     let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
     let want = wanted(&projects);
     let mut all = LISTENERS.lock().await;
-    let gone: Vec<Key> = all.keys().filter(|k| !want.contains_key(k)).cloned().collect();
+    let gone: Vec<Key> = all
+        .keys()
+        .filter(|k| !want.contains_key(k))
+        .cloned()
+        .collect();
     for k in gone {
         if let Some(l) = all.remove(&k) {
             l.task.abort();
             let _ = l.task.await; // the socket is closed once the task is gone
-            tracing::info!("port {} {} : rendu à Docker", k.port, if k.udp { "udp" } else { "tcp" });
+            tracing::info!(
+                "port {} {} : rendu à Docker",
+                k.port,
+                if k.udp { "udp" } else { "tcp" }
+            );
         }
     }
     for (k, t) in want {
@@ -130,14 +154,22 @@ async fn sync(st: &AppState, take: bool) {
             }
         };
         FAILED.lock().unwrap().remove(&k);
-        tracing::info!("port {} {} : gardé par DevHub (connexion demandée)", k.port, if k.udp { "udp" } else { "tcp" });
+        tracing::info!(
+            "port {} {} : gardé par DevHub (connexion demandée)",
+            k.port,
+            if k.udp { "udp" } else { "tcp" }
+        );
         all.insert(k, Listener { target, task });
     }
 }
 
 fn warn_once(k: &Key, e: std::io::Error) {
     if FAILED.lock().unwrap().insert(k.clone()) {
-        tracing::warn!("port {} {} : DevHub ne peut pas l'écouter ({e}), nouvel essai plus tard", k.port, if k.udp { "udp" } else { "tcp" });
+        tracing::warn!(
+            "port {} {} : DevHub ne peut pas l'écouter ({e}), nouvel essai plus tard",
+            k.port,
+            if k.udp { "udp" } else { "tcp" }
+        );
     }
 }
 
@@ -192,11 +224,14 @@ async fn revoked(st: AppState, ip: IpAddr, unit: String) {
 }
 
 async fn upstream(st: &AppState, t: &Target, fresh: bool) -> Option<SocketAddr> {
-    docker::container_address(&st.docker, &t.container, fresh).await.map(|ip| SocketAddr::new(ip, t.container_port))
+    docker::container_address(&st.docker, &t.container, fresh)
+        .await
+        .map(|ip| SocketAddr::new(ip, t.container_port))
 }
 
 /// At most this many refused connections answered at once (port scanners, bots).
-static REFUSING: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(64)));
+static REFUSING: LazyLock<Arc<tokio::sync::Semaphore>> =
+    LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(64)));
 
 async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
     loop {
@@ -212,9 +247,13 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 relay_tcp(st, s, ip, t).await;
             } else {
                 note_refused(&t.unit, ip);
-                let Ok(_permit) = REFUSING.clone().try_acquire_owned() else { return };
+                let Ok(_permit) = REFUSING.clone().try_acquire_owned() else {
+                    return;
+                };
                 let r = refusal(&st, ip, &t);
-                if let Ok(Ok(Some(h))) = tokio::time::timeout(Duration::from_secs(10), reply::tcp(s, &r)).await {
+                if let Ok(Ok(Some(h))) =
+                    tokio::time::timeout(Duration::from_secs(10), reply::tcp(s, &r)).await
+                {
                     // A Bedrock join: the gate lets the player in, then shows the message.
                     gate::relay(&st, h.stream, h.first, &reply::bedrock_disconnect(&r)).await;
                 }
@@ -227,7 +266,9 @@ async fn relay_tcp(st: AppState, mut s: TcpStream, ip: IpAddr, t: Target) {
     let mut up = None;
     for fresh in [false, true] {
         if let Some(addr) = upstream(&st, &t, fresh).await {
-            if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await {
+            if let Ok(Ok(c)) =
+                tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await
+            {
                 up = Some(c);
                 break;
             }
@@ -253,7 +294,9 @@ async fn serve_udp(st: AppState, sock: Arc<UdpSocket>, port: u16, target: Arc<Mu
     let mut denied: HashMap<IpAddr, std::time::Instant> = HashMap::new();
     let mut buf = vec![0u8; 65536];
     loop {
-        let Ok((n, from)) = sock.recv_from(&mut buf).await else { continue };
+        let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+            continue;
+        };
         let data = &buf[..n];
         let found = sessions.lock().unwrap().get(&from).cloned();
         if let Some(s) = found {
@@ -263,18 +306,38 @@ async fn serve_udp(st: AppState, sock: Arc<UdpSocket>, port: u16, target: Arc<Mu
         }
         let ip = from.ip().to_canonical();
         let t = target.lock().unwrap().clone();
-        let refused_lately = denied.get(&ip).is_some_and(|at| at.elapsed() < Duration::from_secs(5));
+        let refused_lately = denied
+            .get(&ip)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5));
         if !refused_lately && sessions.lock().unwrap().len() < 4096 && allowed(&st, ip, &t.unit) {
-            let Some(addr) = upstream(&st, &t, false).await else { continue };
-            let local: SocketAddr = if addr.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
-            let Ok(up) = UdpSocket::bind(local).await else { continue };
+            let Some(addr) = upstream(&st, &t, false).await else {
+                continue;
+            };
+            let local: SocketAddr = if addr.is_ipv4() {
+                "0.0.0.0:0".parse().unwrap()
+            } else {
+                "[::]:0".parse().unwrap()
+            };
+            let Ok(up) = UdpSocket::bind(local).await else {
+                continue;
+            };
             if up.connect(addr).await.is_err() {
                 continue;
             }
-            let s = Arc::new(Session { up, last: AtomicI64::new(db::now()) });
+            let s = Arc::new(Session {
+                up,
+                last: AtomicI64::new(db::now()),
+            });
             let _ = s.up.send(data).await;
             sessions.lock().unwrap().insert(from, s.clone());
-            tokio::spawn(udp_back(st.clone(), sock.clone(), sessions.clone(), from, s, t.unit.clone()));
+            tokio::spawn(udp_back(
+                st.clone(),
+                sock.clone(),
+                sessions.clone(),
+                from,
+                s,
+                t.unit.clone(),
+            ));
             continue;
         }
         if refused_lately {
@@ -294,7 +357,14 @@ async fn serve_udp(st: AppState, sock: Arc<UdpSocket>, port: u16, target: Arc<Mu
     }
 }
 
-async fn udp_back(st: AppState, sock: Arc<UdpSocket>, sessions: Arc<Mutex<HashMap<SocketAddr, Arc<Session>>>>, client: SocketAddr, s: Arc<Session>, unit: String) {
+async fn udp_back(
+    st: AppState,
+    sock: Arc<UdpSocket>,
+    sessions: Arc<Mutex<HashMap<SocketAddr, Arc<Session>>>>,
+    client: SocketAddr,
+    s: Arc<Session>,
+    unit: String,
+) {
     let mut buf = vec![0u8; 65536];
     let mut checked = db::now();
     loop {
@@ -346,7 +416,10 @@ fn code_for(ip: IpAddr, unit: &str) -> Option<String> {
     let key = ip_key(ip);
     let now = db::now();
     let mut codes = CODES.lock().unwrap();
-    if let Some((c, _)) = codes.iter().find(|(_, c)| c.ip == key && c.unit == unit && now - c.at < CODE_TTL / 2) {
+    if let Some((c, _)) = codes
+        .iter()
+        .find(|(_, c)| c.ip == key && c.unit == unit && now - c.at < CODE_TTL / 2)
+    {
         return Some(c.clone());
     }
     if codes.len() >= 10_000 {
@@ -355,25 +428,50 @@ fn code_for(ip: IpAddr, unit: &str) -> Option<String> {
     use rand::Rng;
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut rng = rand::thread_rng();
-    let code: String = (0..6).map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char).collect();
-    codes.insert(code.clone(), Code { ip: key, shown: ip.to_string(), unit: unit.to_string(), at: now });
+    let code: String = (0..6)
+        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .collect();
+    codes.insert(
+        code.clone(),
+        Code {
+            ip: key,
+            shown: ip.to_string(),
+            unit: unit.to_string(),
+            at: now,
+        },
+    );
     Some(code)
 }
 
 /// The link's address, and what it opens, while it is valid.
 pub fn lookup(code: &str) -> Option<Code> {
     let code = code.trim().to_ascii_uppercase();
-    CODES.lock().unwrap().get(&code).filter(|c| db::now() - c.at < CODE_TTL).cloned()
+    CODES
+        .lock()
+        .unwrap()
+        .get(&code)
+        .filter(|c| db::now() - c.at < CODE_TTL)
+        .cloned()
 }
 
 fn refusal(st: &AppState, ip: IpAddr, t: &Target) -> reply::Refusal {
     let origin = st.cfg.origin.trim_end_matches('/');
     let lang = lang_of(st, &t.unit);
     match code_for(ip, &t.unit) {
-        Some(code) => reply::Refusal { link: format!("{origin}/a/{code}"), qr: qr_text(origin, &code), mysql: t.mysql, lang },
+        Some(code) => reply::Refusal {
+            link: format!("{origin}/a/{code}"),
+            qr: qr_text(origin, &code),
+            mysql: t.mysql,
+            lang,
+        },
         None => {
             let link = format!("{origin}/access?project={}", t.unit);
-            reply::Refusal { qr: link.clone(), link, mysql: t.mysql, lang }
+            reply::Refusal {
+                qr: link.clone(),
+                link,
+                mysql: t.mysql,
+                lang,
+            }
         }
     }
 }
@@ -391,7 +489,12 @@ pub fn lang_of(st: &AppState, unit: &str) -> reply::Lang {
 /// https, without "https://" (phones open it as a link all the same): a code of 21 modules
 /// instead of 25 for an address like "dev.example.com/A/K7F3QZ".
 fn qr_text(origin: &str, code: &str) -> String {
-    let bare = origin.strip_prefix("https://").filter(|h| !h.starts_with('[') && h.split(':').next().is_some_and(|h| h.parse::<IpAddr>().is_err()));
+    let bare = origin.strip_prefix("https://").filter(|h| {
+        !h.starts_with('[')
+            && h.split(':')
+                .next()
+                .is_some_and(|h| h.parse::<IpAddr>().is_err())
+    });
     match bare {
         Some(host) => format!("{}/A/{code}", host.to_ascii_uppercase()),
         None => format!("{}/A/{code}", origin.to_ascii_uppercase()),
@@ -400,7 +503,8 @@ fn qr_text(origin: &str, code: &str) -> String {
 
 // ---------- Recent refusals, shown on the access page ----------
 
-static REFUSED: LazyLock<Mutex<HashMap<String, VecDeque<(i64, String)>>>> = LazyLock::new(Default::default);
+static REFUSED: LazyLock<Mutex<HashMap<String, VecDeque<(i64, String)>>>> =
+    LazyLock::new(Default::default);
 
 fn note_refused(unit: &str, ip: IpAddr) {
     let ip = ip.to_string();
@@ -413,7 +517,17 @@ fn note_refused(unit: &str, ip: IpAddr) {
 
 /// The last addresses refused on this project's private ports, newest first.
 pub fn refused(unit: &str) -> Vec<(i64, String)> {
-    REFUSED.lock().unwrap().get(unit).map(|v| v.iter().filter(|(at, _)| db::now() - at < 24 * 3600).cloned().collect()).unwrap_or_default()
+    REFUSED
+        .lock()
+        .unwrap()
+        .get(unit)
+        .map(|v| {
+            v.iter()
+                .filter(|(at, _)| db::now() - at < 24 * 3600)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -424,17 +538,37 @@ mod tests {
     fn addresses_open_as_one_ipv4_or_one_ipv6_network() {
         assert_eq!(ip_key("203.0.113.7".parse().unwrap()), "203.0.113.7");
         assert_eq!(ip_key("::ffff:203.0.113.7".parse().unwrap()), "203.0.113.7");
-        assert_eq!(ip_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap()), "2001:db8:1:2::/64");
-        assert_eq!(ip_key("2001:db8:1:2::9".parse().unwrap()), ip_key("2001:db8:1:2:1234::1".parse().unwrap()));
+        assert_eq!(
+            ip_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap()),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            ip_key("2001:db8:1:2::9".parse().unwrap()),
+            ip_key("2001:db8:1:2:1234::1".parse().unwrap())
+        );
     }
 
     #[test]
     fn the_qr_link_drops_https_on_a_domain_only() {
-        assert_eq!(qr_text("https://dev.example.com", "K7F3QZ"), "DEV.EXAMPLE.COM/A/K7F3QZ");
-        assert_eq!(qr_text("https://203.0.113.7", "K7F3QZ"), "HTTPS://203.0.113.7/A/K7F3QZ");
-        assert_eq!(qr_text("http://127.0.0.1:8080", "K7F3QZ"), "HTTP://127.0.0.1:8080/A/K7F3QZ");
+        assert_eq!(
+            qr_text("https://dev.example.com", "K7F3QZ"),
+            "DEV.EXAMPLE.COM/A/K7F3QZ"
+        );
+        assert_eq!(
+            qr_text("https://203.0.113.7", "K7F3QZ"),
+            "HTTPS://203.0.113.7/A/K7F3QZ"
+        );
+        assert_eq!(
+            qr_text("http://127.0.0.1:8080", "K7F3QZ"),
+            "HTTP://127.0.0.1:8080/A/K7F3QZ"
+        );
         // 21 modules (version 1) plus the margin.
-        assert_eq!(qr::Qr::new(&qr_text("https://dev.tweastly.com", "K7F3QZ"), 1).unwrap().width, 23);
+        assert_eq!(
+            qr::Qr::new(&qr_text("https://dev.tweastly.com", "K7F3QZ"), 1)
+                .unwrap()
+                .width,
+            23
+        );
     }
 
     #[test]
@@ -442,7 +576,10 @@ mod tests {
         let ip: IpAddr = "198.51.100.20".parse().unwrap();
         let a = code_for(ip, "jeux").unwrap();
         assert_eq!(code_for(ip, "jeux").unwrap(), a);
-        assert_ne!(code_for("198.51.100.21".parse().unwrap(), "jeux").unwrap(), a);
+        assert_ne!(
+            code_for("198.51.100.21".parse().unwrap(), "jeux").unwrap(),
+            a
+        );
         let c = lookup(&a.to_lowercase()).unwrap();
         assert_eq!((c.ip.as_str(), c.unit.as_str()), ("198.51.100.20", "jeux"));
         assert!(lookup("NOPE2345").is_none());
@@ -451,21 +588,60 @@ mod tests {
     #[test]
     fn an_invitation_opens_until_taken_back() {
         let c = db::open(":memory:").unwrap();
-        let owner = db::Profile { id: 1, name: "owner".into(), admin: true, ..Default::default() };
-        db::port_invite_create(&c, "secret-link", "jeux", "Lucas", &owner, db::now() + 3600).unwrap();
+        let owner = db::Profile {
+            id: 1,
+            name: "owner".into(),
+            admin: true,
+            ..Default::default()
+        };
+        db::port_invite_create(&c, "secret-link", "jeux", "Lucas", &owner, db::now() + 3600)
+            .unwrap();
         let inv = db::port_invite_by_token(&c, "secret-link").unwrap();
         assert!(db::port_invite_by_token(&c, "other").is_none());
-        db::port_access_grant(&c, "198.51.100.7", "jeux", &db::Opener::guest(&inv), db::now() + 60).unwrap();
-        db::port_access_grant(&c, "198.51.100.8", "jeux", &db::Opener::profile(&owner), db::now() + 60).unwrap();
-        assert!(db::port_access_ok(&c, "198.51.100.7", "jeux") && !db::port_access_ok(&c, "198.51.100.7", "autre"));
+        db::port_access_grant(
+            &c,
+            "198.51.100.7",
+            "jeux",
+            &db::Opener::guest(&inv),
+            db::now() + 60,
+        )
+        .unwrap();
+        db::port_access_grant(
+            &c,
+            "198.51.100.8",
+            "jeux",
+            &db::Opener::profile(&owner),
+            db::now() + 60,
+        )
+        .unwrap();
+        assert!(
+            db::port_access_ok(&c, "198.51.100.7", "jeux")
+                && !db::port_access_ok(&c, "198.51.100.7", "autre")
+        );
         db::port_invite_revoke(&c, inv.id);
-        assert!(!db::port_access_kept(&c, "198.51.100.7", "jeux"), "its openings go with it");
-        assert!(db::port_access_ok(&c, "198.51.100.8", "jeux"), "the others stay");
+        assert!(
+            !db::port_access_kept(&c, "198.51.100.7", "jeux"),
+            "its openings go with it"
+        );
+        assert!(
+            db::port_access_ok(&c, "198.51.100.8", "jeux"),
+            "the others stay"
+        );
         assert!(db::port_invite_by_token(&c, "secret-link").is_none());
         // Expired: the line stays a while (pruned later), but no longer lets in nor keeps a
         // connection under way (`kept` = `allowed`).
-        db::port_access_grant(&c, "198.51.100.9", "jeux", &db::Opener::profile(&owner), db::now() - 1).unwrap();
-        assert!(db::port_access_kept(&c, "198.51.100.9", "jeux") && !db::port_access_ok(&c, "198.51.100.9", "jeux"));
+        db::port_access_grant(
+            &c,
+            "198.51.100.9",
+            "jeux",
+            &db::Opener::profile(&owner),
+            db::now() - 1,
+        )
+        .unwrap();
+        assert!(
+            db::port_access_kept(&c, "198.51.100.9", "jeux")
+                && !db::port_access_ok(&c, "198.51.100.9", "jeux")
+        );
     }
 
     #[test]
@@ -473,14 +649,36 @@ mod tests {
         let mut p = crate::compose::tests::row("mc");
         p.image = "itzg/minecraft-server".into();
         p.ports = vec![
-            db::PortMap { container: 25565, host: 25566, tcp: true, guarded: true, ..Default::default() },
-            db::PortMap { container: 19132, host: 19132, udp: true, ..Default::default() },
-            db::PortMap { container: 8080, host: 20000, guarded: true, ..Default::default() },
+            db::PortMap {
+                container: 25565,
+                host: 25566,
+                tcp: true,
+                guarded: true,
+                ..Default::default()
+            },
+            db::PortMap {
+                container: 19132,
+                host: 19132,
+                udp: true,
+                ..Default::default()
+            },
+            db::PortMap {
+                container: 8080,
+                host: 20000,
+                guarded: true,
+                ..Default::default()
+            },
         ];
         p.stack = Some("jeux".into());
         let w = wanted(&[p]);
         assert_eq!(w.len(), 1);
-        let t = &w[&Key { port: 25566, udp: false }];
-        assert_eq!((t.container.as_str(), t.container_port, t.unit.as_str()), ("mc", 25565, "jeux"));
+        let t = &w[&Key {
+            port: 25566,
+            udp: false,
+        }];
+        assert_eq!(
+            (t.container.as_str(), t.container_port, t.unit.as_str()),
+            ("mc", 25565, "jeux")
+        );
     }
 }

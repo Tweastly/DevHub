@@ -16,7 +16,10 @@ pub(crate) struct Vol {
 }
 
 pub(crate) async fn list(st: &AppState) -> Vec<Vol> {
-    let filters = HashMap::from([("name".to_string(), vec![docker::volume_prefix().to_string()])]);
+    let filters = HashMap::from([(
+        "name".to_string(),
+        vec![docker::volume_prefix().to_string()],
+    )]);
     let mut v: Vec<Vol> = st
         .docker
         .list_volumes(Some(ListVolumesOptions { filters }))
@@ -27,7 +30,10 @@ pub(crate) async fn list(st: &AppState) -> Vec<Vol> {
         .into_iter()
         .filter_map(|x| {
             x.name.strip_prefix(docker::volume_prefix())?;
-            Some(Vol { created: x.created_at.as_deref().and_then(timefmt::parse_rfc3339), name: x.name })
+            Some(Vol {
+                created: x.created_at.as_deref().and_then(timefmt::parse_rfc3339),
+                name: x.name,
+            })
         })
         .collect();
     v.sort_by(|a, b| a.name.cmp(&b.name));
@@ -44,7 +50,12 @@ pub(crate) fn uses<'a>(projects: &'a [Project], volume: &str) -> Vec<(&'a str, S
                 out.push((p.name.as_str(), "/data".to_string()));
             }
         }
-        out.extend(p.mounts.iter().filter(|m| m.volume == volume).map(|m| (p.name.as_str(), m.path.clone())));
+        out.extend(
+            p.mounts
+                .iter()
+                .filter(|m| m.volume == volume)
+                .map(|m| (p.name.as_str(), m.path.clone())),
+        );
     }
     out
 }
@@ -56,7 +67,12 @@ const ARROW: &str = r#"<svg class="varrow" width="56" height="14" viewBox="0 0 5
 /// The project's own volume comes first and stays; the rows below are kept in the hidden
 /// `volumes` field as "path" / "volume:path" lines (see ops::parse_volumes), and the
 /// volumes not attached yet are offered as chips.
-pub(crate) fn editor(value: &str, vols: &[Vol], projects: &[Project], this: Option<&Project>) -> Markup {
+pub(crate) fn editor(
+    value: &str,
+    vols: &[Vol],
+    projects: &[Project],
+    this: Option<&Project>,
+) -> Markup {
     let choices: Vec<serde_json::Value> = vols
         .iter()
         .filter(|v| this.is_none_or(|p| v.name != p.main_volume()))
@@ -101,7 +117,11 @@ pub(crate) fn editor(value: &str, vols: &[Vol], projects: &[Project], this: Opti
 /// A size in words (the JSON of /volumes/sizes isn't translated afterwards: in both languages here).
 fn human(bytes: i64) -> String {
     let en = crate::i18n::en();
-    let (k, m, g) = if en { ("KB", "MB", "GB") } else { ("Ko", "Mo", "Go") };
+    let (k, m, g) = if en {
+        ("KB", "MB", "GB")
+    } else {
+        ("Ko", "Mo", "Go")
+    };
     match bytes {
         b if b < 0 => "—".into(),
         0 if en => "empty".into(),
@@ -115,7 +135,10 @@ fn human(bytes: i64) -> String {
 /// Where a list entry leads: a project's sheet, or every volume of the server (`?tab=all`).
 fn here(project: Option<&str>) -> String {
     match project {
-        Some(p) => format!("/volumes?project={}", url::form_urlencoded::byte_serialize(p.as_bytes()).collect::<String>()),
+        Some(p) => format!(
+            "/volumes?project={}",
+            url::form_urlencoded::byte_serialize(p.as_bytes()).collect::<String>()
+        ),
         None => "/volumes?tab=all".into(),
     }
 }
@@ -124,10 +147,15 @@ fn here(project: Option<&str>) -> String {
 /// many volumes each keeps; on the right, the picture of where the chosen project's data is
 /// kept (volmap), to change by dragging. The table of every volume, orphans included, is
 /// one entry of the list (`?tab=all`).
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let vols = list(&st).await;
-    let used: Vec<Vec<(&str, String)>> = vols.iter().map(|v| uses(&ctx.projects, &v.name)).collect();
+    let used: Vec<Vec<(&str, String)>> =
+        vols.iter().map(|v| uses(&ctx.projects, &v.name)).collect();
     let orphans = used.iter().filter(|u| u.is_empty()).count();
     let say = crate::lan::say;
     let all = q.get("tab").is_some_and(|t| t == "all");
@@ -139,19 +167,36 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         }
     }
     let asked = q.get("project").filter(|n| owners.contains(n)).cloned();
-    let sel: Option<String> = if all { None } else { asked.clone().or_else(|| owners.first().cloned()) };
+    let sel: Option<String> = if all {
+        None
+    } else {
+        asked.clone().or_else(|| owners.first().cloned())
+    };
     // In the list: how many volumes the project keeps, and whether one is shared.
     let count = |o: &str| -> (usize, bool) {
-        let members: Vec<&Project> = ctx.projects.iter().filter(|p| p.stack.as_deref().unwrap_or(&p.name) == o).collect();
+        let members: Vec<&Project> = ctx
+            .projects
+            .iter()
+            .filter(|p| p.stack.as_deref().unwrap_or(&p.name) == o)
+            .collect();
         let mut v: Vec<String> = Vec::new();
         for p in &members {
-            for x in std::iter::once(p.main_volume()).chain(p.mounts.iter().map(|m| m.volume.clone())) {
+            for x in
+                std::iter::once(p.main_volume()).chain(p.mounts.iter().map(|m| m.volume.clone()))
+            {
                 if !v.contains(&x) {
                     v.push(x);
                 }
             }
         }
-        let shared = v.iter().any(|x| uses(&ctx.projects, x).iter().map(|(n, _)| *n).collect::<HashSet<_>>().len() > 1);
+        let shared = v.iter().any(|x| {
+            uses(&ctx.projects, x)
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<HashSet<_>>()
+                .len()
+                > 1
+        });
         (v.len(), shared)
     };
     let sheet = match &sel {
@@ -204,7 +249,19 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                 }
             }
         };
-        return Ok(render(&ctx, Shell { title: "Volumes", nav: Nav::Volumes, crumbs: vec![("DevHub".into(), Some("/".into())), ("Volumes".into(), None)], actions: html! {} }, body));
+        return Ok(render(
+            &ctx,
+            Shell {
+                title: "Volumes",
+                nav: Nav::Volumes,
+                crumbs: vec![
+                    ("DevHub".into(), Some("/".into())),
+                    ("Volumes".into(), None),
+                ],
+                actions: html! {},
+            },
+            body,
+        ));
     }
     let body = html! {
         div.page-head { div {
@@ -271,14 +328,34 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         }
         }
     };
-    Ok(render(&ctx, Shell { title: "Volumes", nav: Nav::Volumes, crumbs: vec![("DevHub".into(), Some("/".into())), ("Paramètres".into(), None), ("Volumes".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Volumes",
+            nav: Nav::Volumes,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Paramètres".into(), None),
+                ("Volumes".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// Sizes of the volumes, computed by Docker (`docker system df -v`): slow on big volumes,
 /// so the page asks for them after it has rendered.
-pub async fn sizes(State(st): State<AppState>, jar: CookieJar) -> Result<axum::Json<HashMap<String, String>>, Response> {
+pub async fn sizes(
+    State(st): State<AppState>,
+    jar: CookieJar,
+) -> Result<axum::Json<HashMap<String, String>>, Response> {
     crate::auth::require_admin(&st, &jar)?;
-    let df = st.docker.df().await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()).into_response())?;
+    let df = st
+        .docker
+        .df()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()).into_response())?;
     let mut out = HashMap::new();
     let mut total = 0;
     for v in df.volumes.unwrap_or_default() {
@@ -290,18 +367,40 @@ pub async fn sizes(State(st): State<AppState>, jar: CookieJar) -> Result<axum::J
         out.insert(format!("{}#b", v.name), size.max(0).to_string());
         out.insert(v.name, human(size));
     }
-    out.insert("_total".into(), crate::lan::say(format!("{} en tout", human(total)), format!("{} in all", human(total))));
+    out.insert(
+        "_total".into(),
+        crate::lan::say(
+            format!("{} en tout", human(total)),
+            format!("{} in all", human(total)),
+        ),
+    );
     Ok(axum::Json(out))
 }
 
 /// Deletes an orphan volume (never one a project still mounts).
-pub async fn delete(State(st): State<AppState>, jar: CookieJar, Path(volume): Path<String>) -> Result<Redirect, Response> {
+pub async fn delete(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(volume): Path<String>,
+) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
-    let short = volume.strip_prefix(docker::volume_prefix()).unwrap_or(&volume).to_string();
+    let short = volume
+        .strip_prefix(docker::volume_prefix())
+        .unwrap_or(&volume)
+        .to_string();
     Ok(Redirect::to(&match remove(&st, &volume).await {
         Ok(()) => {
-            db::audit(&st.db.lock().unwrap(), &who.actor(), "volume.delete", &volume);
-            crate::with_param("/volumes?tab=all", "ok", &format!("Volume « {short} » supprimé."))
+            db::audit(
+                &st.db.lock().unwrap(),
+                &who.actor(),
+                "volume.delete",
+                &volume,
+            );
+            crate::with_param(
+                "/volumes?tab=all",
+                "ok",
+                &format!("Volume « {short} » supprimé."),
+            )
         }
         Err(e) => crate::with_param("/volumes?tab=all", "err", &e),
     }))
@@ -319,10 +418,19 @@ pub async fn prune(State(st): State<AppState>, jar: CookieJar) -> Result<Redirec
         }
     }
     if !done.is_empty() {
-        db::audit(&st.db.lock().unwrap(), &who.actor(), "volume.delete", &done.join(", "));
+        db::audit(
+            &st.db.lock().unwrap(),
+            &who.actor(),
+            "volume.delete",
+            &done.join(", "),
+        );
     }
     Ok(Redirect::to(&if failed.is_empty() {
-        crate::with_param("/volumes?tab=all", "ok", &format!("{} volume(s) orphelin(s) supprimé(s).", done.len()))
+        crate::with_param(
+            "/volumes?tab=all",
+            "ok",
+            &format!("{} volume(s) orphelin(s) supprimé(s).", done.len()),
+        )
     } else {
         crate::with_param("/volumes?tab=all", "err", &failed.join(" · "))
     }))
@@ -334,29 +442,56 @@ fn in_use(st: &AppState, volume: &str) -> bool {
 }
 
 pub(crate) async fn remove(st: &AppState, volume: &str) -> Result<(), String> {
-    let short = volume.strip_prefix(docker::volume_prefix()).ok_or("pas un volume DevHub")?;
+    let short = volume
+        .strip_prefix(docker::volume_prefix())
+        .ok_or("pas un volume DevHub")?;
     if in_use(st, volume) {
-        return Err(format!("« {short} » est monté par un projet : retire-le de ses Paramètres d'abord."));
+        return Err(format!(
+            "« {short} » est monté par un projet : retire-le de ses Paramètres d'abord."
+        ));
     }
-    st.docker.remove_volume(volume, None).await.map_err(|e| match e {
-        bollard::errors::Error::DockerResponseServerError { status_code: 409, .. } => format!("le volume « {short} » est encore utilisé par un conteneur"),
-        e => format!("volume « {short} » : {e}"),
-    })
+    st.docker
+        .remove_volume(volume, None)
+        .await
+        .map_err(|e| match e {
+            bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            } => format!("le volume « {short} » est encore utilisé par un conteneur"),
+            e => format!("volume « {short} » : {e}"),
+        })
 }
 
 /// Paramètres' "Dossiers gardés" card: the folders whose content survives the container
 /// being recreated. /workspace always; the others switch off (their volume stays, see
 /// /volumes); folders the image declares and volumes no project mounts are offered.
 /// The rows are sent as the hidden `volumes` field (ops::parse_volumes).
-pub(crate) fn kept_card(p: &Project, vols: &[Vol], projects: &[Project], image_vols: &[String], base: &str, back: &str) -> Markup {
+pub(crate) fn kept_card(
+    p: &Project,
+    vols: &[Vol],
+    projects: &[Project],
+    image_vols: &[String],
+    base: &str,
+    back: &str,
+) -> Markup {
     let reserved = crate::ops::reserved_paths(p.is_game());
     let own = format!("{}.", p.main_volume());
     let suggested: Vec<&String> = image_vols
         .iter()
-        .filter(|v| !reserved.contains(&v.as_str()) && !p.mounts.iter().any(|m| &m.path == *v) && crate::ops::parse_volumes(v, &p.name, reserved).is_ok())
+        .filter(|v| {
+            !reserved.contains(&v.as_str())
+                && !p.mounts.iter().any(|m| &m.path == *v)
+                && crate::ops::parse_volumes(v, &p.name, reserved).is_ok()
+        })
         .collect();
-    let orphans: Vec<&Vol> = vols.iter().filter(|v| v.name != p.main_volume() && uses(projects, &v.name).is_empty()).collect();
-    let main_paths = if p.is_game() { "/workspace, /data" } else { "/workspace" };
+    let orphans: Vec<&Vol> = vols
+        .iter()
+        .filter(|v| v.name != p.main_volume() && uses(projects, &v.name).is_empty())
+        .collect();
+    let main_paths = if p.is_game() {
+        "/workspace, /data"
+    } else {
+        "/workspace"
+    };
     html! {
         form.card #volumes method="post" action={(base) "/volumes"} data-kept {
             input type="hidden" name="back" value=(back);

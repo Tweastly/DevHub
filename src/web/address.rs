@@ -8,7 +8,11 @@ use axum::extract::{Query, State};
 use axum::Form;
 use std::net::IpAddr;
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let body = if st.cfg.ip_mode {
         html! {
@@ -50,13 +54,29 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
-    Ok(render(&ctx, Shell { title: "Adresse et domaine", nav: Nav::Address, crumbs: vec![("DevHub".into(), Some("/".into())), ("Adresse et domaine".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Adresse et domaine",
+            nav: Nav::Address,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Adresse et domaine".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// The server's public IPv4: where the domain points, else as the internet sees it.
 async fn server_ip(st: &AppState) -> Option<String> {
     let host = st.cfg.domain.clone();
-    let found = tokio::time::timeout(std::time::Duration::from_secs(4), tokio::net::lookup_host((host.as_str(), 443))).await;
+    let found = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        tokio::net::lookup_host((host.as_str(), 443)),
+    )
+    .await;
     if let Ok(Ok(addrs)) = found {
         if let Some(ip) = addrs.map(|a| a.ip()).find(IpAddr::is_ipv4) {
             return Some(ip.to_string());
@@ -68,13 +88,24 @@ async fn server_ip(st: &AppState) -> Option<String> {
 /// From a domain back to the server's IP: the same container recreated with the IP as its
 /// address. Without a password yet, the owner gets one with an installation code that the
 /// waiting page carries to the IP.
-pub async fn to_ip(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn to_ip(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    let back = |e: String| axum::response::Redirect::to(&crate::with_param("/address", "err", &e)).into_response();
+    let back = |e: String| {
+        axum::response::Redirect::to(&crate::with_param("/address", "err", &e)).into_response()
+    };
     if st.cfg.ip_mode {
         return Err(back("DevHub est déjà sur l'adresse IP".into()));
     }
-    let ip: IpAddr = f.get("ip").map(|s| s.trim()).unwrap_or("").parse().map_err(|_| back("adresse IP invalide".into()))?;
+    let ip: IpAddr = f
+        .get("ip")
+        .map(|s| s.trim())
+        .unwrap_or("")
+        .parse()
+        .map_err(|_| back("adresse IP invalide".into()))?;
     if !ip.is_ipv4() || ip.is_loopback() || ip.is_unspecified() {
         return Err(back("indique l'adresse IPv4 publique du serveur".into()));
     }
@@ -88,9 +119,21 @@ pub async fn to_ip(State(st): State<AppState>, jar: CookieJar, Form(f): Form<Has
             format!("https://{ip}/setup#code={}", code.replace('-', ""))
         }
     };
-    let settings = vec!["--env".into(), format!("DEVHUB_DOMAIN={ip}"), "--unset".into(), "DEVHUB_PORT_RANGE".into()];
-    updater::reconfigure(&st, settings).await.map_err(|e| back(format!("{e:#}")))?;
-    db::audit(&st.db.lock().unwrap(), &ctx.profile.actor(), "devhub.ip", &ip.to_string());
+    let settings = vec![
+        "--env".into(),
+        format!("DEVHUB_DOMAIN={ip}"),
+        "--unset".into(),
+        "DEVHUB_PORT_RANGE".into(),
+    ];
+    updater::reconfigure(&st, settings)
+        .await
+        .map_err(|e| back(format!("{e:#}")))?;
+    db::audit(
+        &st.db.lock().unwrap(),
+        &ctx.profile.actor(),
+        "devhub.ip",
+        &ip.to_string(),
+    );
     let body = html! {
         div.page-head { div { h1 { "Passage sur l'adresse IP" } p.lead { "DevHub redémarre sur " b.mono { "https://" (ip) } ". Ouvre-le dans quelques secondes : le navigateur peut avertir du certificat la première fois, tu peux continuer." } } }
         div.card.card-b {
@@ -108,7 +151,21 @@ pub async fn to_ip(State(st): State<AppState>, jar: CookieJar, Form(f): Form<Has
   mk.innerHTML = '{CHECK_SVG}';
 }}, 9000);"#))) }
     };
-    Ok(render(&ctx, Shell { title: "Passage sur l'adresse IP", nav: Nav::Address, crumbs: vec![("DevHub".into(), Some("/".into())), ("Adresse et domaine".into(), Some("/address".into())), ("Passage sur l'IP".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Passage sur l'adresse IP",
+            nav: Nav::Address,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Adresse et domaine".into(), Some("/address".into())),
+                ("Passage sur l'IP".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
-const CHECK_SVG: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>"#;
+const CHECK_SVG: &str =
+    r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>"#;

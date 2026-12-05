@@ -114,37 +114,41 @@ pub fn solo(ctx: &Ctx, r: &Row, site_url: Option<&str>, back: &str) -> Markup {
     let base = format!("/projects/{n}");
     let manage = ctx.profile.manages(n);
     let mcp = format!("{}/mcp/{}", ctx.st.cfg.origin, p.mcp_token);
-    wrap(&key_solo(n), &[r], html! {
-        (head(ctx.avatar(n, "", p.is_game().then_some("cube")), p.label(), "Projet"))
-        (link("arrow-right", "Ouvrir le projet", &base))
-        (site("Ouvrir le site", site_url))
-        @if manage {
-            (sep())
-            (action(&format!("{base}/start"), back, "play", "Démarrer", "stop"))
-            (action(&format!("{base}/restart"), back, "restart", "Redémarrer", "run"))
-            form.inline method="post" action={(base) "/stop"} data-when="run" data-confirm={"Arrêter " (n) " ?"} data-confirm-body="Le conteneur s'arrête, ses fichiers restent. Ses adresses affichent « Projet arrêté » jusqu'au redémarrage." data-tone="neutral" data-confirm-ok="Arrêter" {
-                (back_field(back))
-                button.pmi.stop role="menuitem" { (icon_c("stop", "sm")) span { "Arrêter" } }
+    wrap(
+        &key_solo(n),
+        &[r],
+        html! {
+            (head(ctx.avatar(n, "", p.is_game().then_some("cube")), p.label(), "Projet"))
+            (link("arrow-right", "Ouvrir le projet", &base))
+            (site("Ouvrir le site", site_url))
+            @if manage {
+                (sep())
+                (action(&format!("{base}/start"), back, "play", "Démarrer", "stop"))
+                (action(&format!("{base}/restart"), back, "restart", "Redémarrer", "run"))
+                form.inline method="post" action={(base) "/stop"} data-when="run" data-confirm={"Arrêter " (n) " ?"} data-confirm-body="Le conteneur s'arrête, ses fichiers restent. Ses adresses affichent « Projet arrêté » jusqu'au redémarrage." data-tone="neutral" data-confirm-ok="Arrêter" {
+                    (back_field(back))
+                    button.pmi.stop role="menuitem" { (icon_c("stop", "sm")) span { "Arrêter" } }
+                }
             }
-        }
-        (sep())
-        (sub("layers", "Aller à", tabs(&base, manage)))
-        (sub("copy", "Copier", html! {
-            @if let Some(u) = site_url { (copy("L'adresse du site", u)) }
-            (copy("L'identifiant", n))
-            @if manage { (copy("L'URL MCP", &mcp)) }
-        }))
-        @if manage {
-            form.inline method="post" action={(base) (if p.pinned { "/unpin" } else { "/pin" })} {
-                (back_field(back))
-                button.pmi role="menuitem" { (icon_c("pin", "sm")) span { @if p.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } } }
-            }
-        }
-        @if ctx.profile.admin {
             (sep())
-            (delete(&format!("{base}/delete"), back, n, "Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Ses volumes de données sont gardés."))
-        }
-    })
+            (sub("layers", "Aller à", tabs(&base, manage)))
+            (sub("copy", "Copier", html! {
+                @if let Some(u) = site_url { (copy("L'adresse du site", u)) }
+                (copy("L'identifiant", n))
+                @if manage { (copy("L'URL MCP", &mcp)) }
+            }))
+            @if manage {
+                form.inline method="post" action={(base) (if p.pinned { "/unpin" } else { "/pin" })} {
+                    (back_field(back))
+                    button.pmi role="menuitem" { (icon_c("pin", "sm")) span { @if p.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } } }
+                }
+            }
+            @if ctx.profile.admin {
+                (sep())
+                (delete(&format!("{base}/delete"), back, n, "Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Ses volumes de données sont gardés."))
+            }
+        },
+    )
 }
 
 /// A project of several containers (its card on the dashboard and the projects page).
@@ -153,36 +157,40 @@ pub fn stack(ctx: &Ctx, s: &db::Stack, rows: &[Row], url: Option<&str>, back: &s
     let base = format!("/stacks/{n}");
     let manage = ctx.profile.manages(n);
     let all: Vec<&Row> = rows.iter().collect();
-    wrap(&key_stack(n), &all, html! {
-        (head(ctx.avatar(n, "", None), s.label(), &format!("Projet · {}", stack::n_containers(rows.len()))))
-        (link("arrow-right", "Ouvrir le projet", &base))
-        (site("Ouvrir le site", url))
-        @if manage && !rows.is_empty() {
-            (sep())
-            (action(&format!("{base}/start"), back, "play", "Tout démarrer", "stop"))
-            (action(&format!("{base}/restart"), back, "restart", "Tout redémarrer", "run"))
-            form.inline method="post" action={(base) "/stop"} data-when="run" data-confirm={"Arrêter tous les conteneurs de " (n) " ?"} data-confirm-body="Ils s'arrêtent tous, leurs fichiers restent. Les adresses du projet affichent « Projet arrêté » jusqu'au redémarrage." data-tone="neutral" data-confirm-ok="Tout arrêter" {
-                (back_field(back))
-                button.pmi.stop role="menuitem" { (icon_c("stop", "sm")) span { "Tout arrêter" } }
+    wrap(
+        &key_stack(n),
+        &all,
+        html! {
+            (head(ctx.avatar(n, "", None), s.label(), &format!("Projet · {}", stack::n_containers(rows.len()))))
+            (link("arrow-right", "Ouvrir le projet", &base))
+            (site("Ouvrir le site", url))
+            @if manage && !rows.is_empty() {
+                (sep())
+                (action(&format!("{base}/start"), back, "play", "Tout démarrer", "stop"))
+                (action(&format!("{base}/restart"), back, "restart", "Tout redémarrer", "run"))
+                form.inline method="post" action={(base) "/stop"} data-when="run" data-confirm={"Arrêter tous les conteneurs de " (n) " ?"} data-confirm-body="Ils s'arrêtent tous, leurs fichiers restent. Les adresses du projet affichent « Projet arrêté » jusqu'au redémarrage." data-tone="neutral" data-confirm-ok="Tout arrêter" {
+                    (back_field(back))
+                    button.pmi.stop role="menuitem" { (icon_c("stop", "sm")) span { "Tout arrêter" } }
+                }
             }
-        }
-        (sep())
-        (sub("layers", "Aller à", tabs(&base, manage)))
-        (sub("copy", "Copier", html! {
-            @if let Some(u) = url { (copy("L'adresse du site", u)) }
-            (copy("L'identifiant", n))
-        }))
-        @if manage {
-            form.inline method="post" action={(base) (if s.pinned { "/unpin" } else { "/pin" })} {
-                (back_field(back))
-                button.pmi role="menuitem" { (icon_c("pin", "sm")) span { @if s.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } } }
-            }
-        }
-        @if ctx.profile.admin {
             (sep())
-            (delete(&format!("{base}/delete"), back, n, "Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Leurs volumes de données sont gardés."))
-        }
-    })
+            (sub("layers", "Aller à", tabs(&base, manage)))
+            (sub("copy", "Copier", html! {
+                @if let Some(u) = url { (copy("L'adresse du site", u)) }
+                (copy("L'identifiant", n))
+            }))
+            @if manage {
+                form.inline method="post" action={(base) (if s.pinned { "/unpin" } else { "/pin" })} {
+                    (back_field(back))
+                    button.pmi role="menuitem" { (icon_c("pin", "sm")) span { @if s.pinned { "Retirer de la barre" } @else { "Épingler dans la barre" } } }
+                }
+            }
+            @if ctx.profile.admin {
+                (sep())
+                (delete(&format!("{base}/delete"), back, n, "Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Leurs volumes de données sont gardés."))
+            }
+        },
+    )
 }
 
 /// A container of a project of several (its card on the project's page, its line on the
@@ -195,43 +203,49 @@ pub fn container(ctx: &Ctx, r: &Row, role: Role, url: Option<&str>, back: &str) 
     let current = stack::container_icon(ctx, p, role);
     let chosen = ctx.icons.contains_key(n);
     let short = p.short_name();
-    let net = stack::net_port(p).map(|port| format!("{short}:{port}")).unwrap_or_else(|| short.to_string());
-    wrap(&key_container(n), &[r], html! {
-        (head(html! { span.cic { (icon(current)) } }, p.short_label(), &format!("Conteneur · {}", role.label())))
-        (link("arrow-right", "Ouvrir le conteneur", &base))
-        (site("Ouvrir l'adresse", url))
-        @if manage {
-            (sep())
-            (action(&format!("{base}/start"), back, "play", "Démarrer", "stop"))
-            (action(&format!("{base}/restart"), back, "restart", "Redémarrer", "run"))
-            form.inline method="post" action={(base) "/stop"} data-when="run" data-confirm={"Arrêter " (n) " ?"} data-confirm-body="Le conteneur s'arrête, ses fichiers restent. Ses adresses affichent « Projet arrêté » jusqu'au redémarrage." data-tone="neutral" data-confirm-ok="Arrêter" {
-                (back_field(back))
-                button.pmi.stop role="menuitem" { (icon_c("stop", "sm")) span { "Arrêter" } }
-            }
-        }
-        (sep())
-        (sub("layers", "Aller à", tabs(&base, manage)))
-        (sub("copy", "Copier", html! {
-            (copy("Le nom sur le réseau", &net))
-            @if let Some(u) = url { (copy("L'adresse", u)) }
-            (copy("Le nom du conteneur Docker", &crate::docker::container_name(n)))
-        }))
-        @if manage {
-            div.ctx-has {
-                button.pmi type="button" role="menuitem" aria-haspopup="menu" aria-expanded="false" {
-                    (icon_c(current, "sm")) span { "Changer l'icône" } span.ctx-chev { (icon_c("chevron-right", "sm")) }
-                }
-                form.ctx-sub.pmenu.icon-menu method="post" action={(base) "/icon"} role="menu" aria-label="Changer l'icône" {
+    let net = stack::net_port(p)
+        .map(|port| format!("{short}:{port}"))
+        .unwrap_or_else(|| short.to_string());
+    wrap(
+        &key_container(n),
+        &[r],
+        html! {
+            (head(html! { span.cic { (icon(current)) } }, p.short_label(), &format!("Conteneur · {}", role.label())))
+            (link("arrow-right", "Ouvrir le conteneur", &base))
+            (site("Ouvrir l'adresse", url))
+            @if manage {
+                (sep())
+                (action(&format!("{base}/start"), back, "play", "Démarrer", "stop"))
+                (action(&format!("{base}/restart"), back, "restart", "Redémarrer", "run"))
+                form.inline method="post" action={(base) "/stop"} data-when="run" data-confirm={"Arrêter " (n) " ?"} data-confirm-body="Le conteneur s'arrête, ses fichiers restent. Ses adresses affichent « Projet arrêté » jusqu'au redémarrage." data-tone="neutral" data-confirm-ok="Arrêter" {
                     (back_field(back))
-                    // Filled when the menu opens (app.js), from the page's `icon_grid`.
-                    div.icon-grid role="group" aria-label="Icônes" data-icon-grid=(current) {}
-                    button.pmi type="submit" name="icon" value="" disabled[!chosen] {
-                        (icon_c("refresh", "sm")) "Selon le rôle (" (role.label()) ")"
+                    button.pmi.stop role="menuitem" { (icon_c("stop", "sm")) span { "Arrêter" } }
+                }
+            }
+            (sep())
+            (sub("layers", "Aller à", tabs(&base, manage)))
+            (sub("copy", "Copier", html! {
+                (copy("Le nom sur le réseau", &net))
+                @if let Some(u) = url { (copy("L'adresse", u)) }
+                (copy("Le nom du conteneur Docker", &crate::docker::container_name(n)))
+            }))
+            @if manage {
+                div.ctx-has {
+                    button.pmi type="button" role="menuitem" aria-haspopup="menu" aria-expanded="false" {
+                        (icon_c(current, "sm")) span { "Changer l'icône" } span.ctx-chev { (icon_c("chevron-right", "sm")) }
+                    }
+                    form.ctx-sub.pmenu.icon-menu method="post" action={(base) "/icon"} role="menu" aria-label="Changer l'icône" {
+                        (back_field(back))
+                        // Filled when the menu opens (app.js), from the page's `icon_grid`.
+                        div.icon-grid role="group" aria-label="Icônes" data-icon-grid=(current) {}
+                        button.pmi type="submit" name="icon" value="" disabled[!chosen] {
+                            (icon_c("refresh", "sm")) "Selon le rôle (" (role.label()) ")"
+                        }
                     }
                 }
             }
-        }
-    })
+        },
+    )
 }
 
 /// The icons a container can wear, once per page: the menu of each container shows them
@@ -262,7 +276,11 @@ mod tests {
 
     #[test]
     fn items_say_when_they_fit() {
-        assert!(action("/projects/blog/start", "/", "play", "Démarrer", "stop").into_string().contains(r#"data-when="stop""#));
+        assert!(
+            action("/projects/blog/start", "/", "play", "Démarrer", "stop")
+                .into_string()
+                .contains(r#"data-when="stop""#)
+        );
         assert!(site("Ouvrir le site", None).into_string().is_empty());
         let s = site("Ouvrir le site", Some("https://blog.example.com")).into_string();
         assert!(s.contains(r#"data-when="run""#) && s.contains(r#"target="_blank""#));
@@ -273,14 +291,20 @@ mod tests {
         let g = icon_grid().into_string();
         assert!(g.starts_with(r#"<template id="icon-grid">"#));
         for (k, label) in stack::CONTAINER_ICONS {
-            assert!(g.contains(&format!(r#"value="{k}" title="{label}""#)), "{k}");
+            assert!(
+                g.contains(&format!(r#"value="{k}" title="{label}""#)),
+                "{k}"
+            );
         }
     }
 
     #[test]
     fn submenus_are_menus() {
         let h = sub("copy", "Copier", copy("L'identifiant", "blog")).into_string();
-        assert!(h.contains(r#"aria-haspopup="menu""#) && h.contains(r#"class="ctx-sub pmenu" role="menu""#));
+        assert!(
+            h.contains(r#"aria-haspopup="menu""#)
+                && h.contains(r#"class="ctx-sub pmenu" role="menu""#)
+        );
         assert!(h.contains(r#"data-copy="blog""#));
     }
 }

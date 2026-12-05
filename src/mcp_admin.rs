@@ -24,14 +24,22 @@ pub fn enabled(st: &AppState) -> bool {
     db::setting(&st.db.lock().unwrap(), ENABLED).is_some()
 }
 
-pub async fn handle(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<Value>) -> Response {
+pub async fn handle(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<Value>,
+) -> Response {
     let Some((who, client)) = crate::oauth::bearer_profile(&st, &headers) else {
         return crate::oauth::unauthorized(&st, "connexion requise");
     };
     if !enabled(&st) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "access_denied", "error_description": "l'accès des assistants IA est coupé dans DevHub" }))).into_response();
     }
-    let _ = db::set_setting(&st.db.lock().unwrap(), LAST_USED, Some(&db::now().to_string()));
+    let _ = db::set_setting(
+        &st.db.lock().unwrap(),
+        LAST_USED,
+        Some(&db::now().to_string()),
+    );
     let Some(id) = req.get("id").cloned() else {
         return StatusCode::ACCEPTED.into_response();
     };
@@ -192,7 +200,10 @@ fn tools() -> Value {
     if let Value::Array(ts) = crate::mcp::tools() {
         for mut t in ts {
             t["inputSchema"]["properties"]["project"] = project_prop();
-            let mut req = t["inputSchema"]["required"].as_array().cloned().unwrap_or_default();
+            let mut req = t["inputSchema"]["required"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             req.insert(0, json!("project"));
             t["inputSchema"]["required"] = Value::Array(req);
             list.push(t);
@@ -212,18 +223,35 @@ enum Need {
 
 fn need(tool: &str) -> Need {
     match tool {
-        "create_project" | "delete_project" | "devhub_update" | "audit_log" | "list_templates" | "list_volumes" | "delete_volume" | "list_images" | "pull_image"
-        | "save_catalog_image" | "remove_catalog_image" | "github_repos" | "group_containers" => Need::Admin,
+        "create_project"
+        | "delete_project"
+        | "devhub_update"
+        | "audit_log"
+        | "list_templates"
+        | "list_volumes"
+        | "delete_volume"
+        | "list_images"
+        | "pull_image"
+        | "save_catalog_image"
+        | "remove_catalog_image"
+        | "github_repos"
+        | "group_containers" => Need::Admin,
         "list_projects" | "server_resources" => Need::Nothing,
         "get_project" | "logs" => Need::See,
-        "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources" | "add_domain" | "remove_domain" | "update_project" | "set_volumes" | "set_route" => Need::Manage,
+        "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources"
+        | "add_domain" | "remove_domain" | "update_project" | "set_volumes" | "set_route" => {
+            Need::Manage
+        }
         _ => Need::Shell, // in-container tools
     }
 }
 
 /// `project` has the server's Docker socket.
 fn host_wide(st: &AppState, project: &str) -> bool {
-    db::get_project(&st.db.lock().unwrap(), project).ok().flatten().is_some_and(|p| p.docker_access)
+    db::get_project(&st.db.lock().unwrap(), project)
+        .ok()
+        .flatten()
+        .is_some_and(|p| p.docker_access)
 }
 
 /// Whether `who` may call `tool` (on `project`, for project tools).
@@ -239,8 +267,16 @@ fn allowed(who: &db::Profile, tool: &str, project: &str) -> bool {
 
 /// Every tool, grouped by the right it needs, for the Claude page: (group, [(name, description)]).
 pub fn catalog() -> Vec<(&'static str, Vec<(String, String)>)> {
-    let mut groups: Vec<(&'static str, Vec<(String, String)>)> =
-        ["Tout le monde", "Voir le projet", "Gérer le projet", "Terminal et fichiers du projet", "Administrateur"].iter().map(|g| (*g, Vec::new())).collect();
+    let mut groups: Vec<(&'static str, Vec<(String, String)>)> = [
+        "Tout le monde",
+        "Voir le projet",
+        "Gérer le projet",
+        "Terminal et fichiers du projet",
+        "Administrateur",
+    ]
+    .iter()
+    .map(|g| (*g, Vec::new()))
+    .collect();
     for t in tools().as_array().into_iter().flatten() {
         let name = t["name"].as_str().unwrap_or("").to_string();
         let i = match need(&name) {
@@ -250,7 +286,9 @@ pub fn catalog() -> Vec<(&'static str, Vec<(String, String)>)> {
             Need::Shell => 3,
             Need::Admin => 4,
         };
-        groups[i].1.push((name, t["description"].as_str().unwrap_or("").to_string()));
+        groups[i]
+            .1
+            .push((name, t["description"].as_str().unwrap_or("").to_string()));
     }
     groups
 }
@@ -267,7 +305,11 @@ fn tools_for(who: &db::Profile) -> Value {
             Need::Shell => who.admin || who.can_shell,
         }
     };
-    Value::Array(all.as_array().map(|a| a.iter().filter(|t| keep(t)).cloned().collect()).unwrap_or_default())
+    Value::Array(
+        all.as_array()
+            .map(|a| a.iter().filter(|t| keep(t)).cloned().collect())
+            .unwrap_or_default(),
+    )
 }
 
 async fn project_json(st: &AppState, p: &db::Project, with_env: bool) -> Value {
@@ -305,7 +347,8 @@ async fn project_json(st: &AppState, p: &db::Project, with_env: bool) -> Value {
         v["env"] = json!(p.env);
     }
     let domains = db::domains_of(&st.db.lock().unwrap(), &p.name);
-    let https = futures_util::future::join_all(domains.iter().map(|(h, _)| crate::tls::status(h))).await;
+    let https =
+        futures_util::future::join_all(domains.iter().map(|(h, _)| crate::tls::status(h))).await;
     v["domains"] = json!(domains
         .iter()
         .zip(https)
@@ -317,9 +360,23 @@ async fn project_json(st: &AppState, p: &db::Project, with_env: bool) -> Value {
 /// A project of several containers, from what is known of it: `states` = each container's
 /// state (same order as `members`), `url` = its address. `detail`: its ceilings, paths and
 /// each container's ports too (get_project); else the short form (list_projects).
-fn stack_summary(st: &AppState, s: &db::Stack, members: &[db::Project], states: &[String], url: Option<String>, routes: &[db::Route], detail: bool) -> Value {
+fn stack_summary(
+    st: &AppState,
+    s: &db::Stack,
+    members: &[db::Project],
+    states: &[String],
+    url: Option<String>,
+    routes: &[db::Route],
+    detail: bool,
+) -> Value {
     let entry = db::stack_entry(s, members);
-    let short = |name: &str| members.iter().find(|m| m.name == name).map(|m| m.short_name().to_string()).unwrap_or_else(|| name.to_string());
+    let short = |name: &str| {
+        members
+            .iter()
+            .find(|m| m.name == name)
+            .map(|m| m.short_name().to_string())
+            .unwrap_or_else(|| name.to_string())
+    };
     let containers: Vec<Value> = members
         .iter()
         .zip(states)
@@ -348,7 +405,12 @@ fn stack_summary(st: &AppState, s: &db::Stack, members: &[db::Project], states: 
 }
 
 /// `stack_summary` of the containers `who` sees (None: none of them).
-async fn stack_json(st: &AppState, who: &db::Profile, s: &db::Stack, detail: bool) -> Option<Value> {
+async fn stack_json(
+    st: &AppState,
+    who: &db::Profile,
+    s: &db::Stack,
+    detail: bool,
+) -> Option<Value> {
     let (all, routes) = {
         let c = st.db.lock().unwrap();
         (db::stack_members(&c, &s.name), db::routes_of(&c, &s.name))
@@ -364,7 +426,9 @@ async fn stack_json(st: &AppState, who: &db::Profile, s: &db::Stack, detail: boo
         states.push(ops::shown_state(st, &m.name, &state));
     }
     let url = proxy::stack_url(st, &s.name, entry.as_ref());
-    Some(stack_summary(st, s, &members, &states, url, &routes, detail))
+    Some(stack_summary(
+        st, s, &members, &states, url, &routes, detail,
+    ))
 }
 
 /// `name` is a project of several containers (and no container has its name).
@@ -377,10 +441,16 @@ fn is_stack(st: &AppState, name: &str) -> bool {
 /// of that name): its containers' names, for the tools that act on one.
 fn container_hint(st: &AppState, name: &str) -> String {
     let c = st.db.lock().unwrap();
-    if name.is_empty() || db::get_stack(&c, name).is_none() || db::get_project(&c, name).ok().flatten().is_some() {
+    if name.is_empty()
+        || db::get_stack(&c, name).is_none()
+        || db::get_project(&c, name).ok().flatten().is_some()
+    {
         return String::new();
     }
-    let names: Vec<String> = db::stack_members(&c, name).into_iter().map(|m| m.name).collect();
+    let names: Vec<String> = db::stack_members(&c, name)
+        .into_iter()
+        .map(|m| m.name)
+        .collect();
     format!(". {name} est un projet de plusieurs conteneurs : donne le nom complet d'un de ses conteneurs ({})", names.join(", "))
 }
 
@@ -388,7 +458,10 @@ fn container_hint(st: &AppState, name: &str) -> String {
 /// "<project>-<short>" (`name` may already be the full name) → (full name, short name).
 fn member_name(project: &str, name: &str) -> Result<(String, String), String> {
     let name = name.trim().to_ascii_lowercase();
-    let short = name.strip_prefix(&format!("{project}-")).unwrap_or(&name).to_string();
+    let short = name
+        .strip_prefix(&format!("{project}-"))
+        .unwrap_or(&name)
+        .to_string();
     // The same rule as the panel's « Ajouter un conteneur ».
     let full = crate::stacks::member_name(project, &short)?;
     Ok((full, short))
@@ -404,12 +477,25 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
     let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
     let project = s("project");
     if !allowed(who, name, &project) {
-        return text(format!("refusé : le profil « {} » n'a pas le droit d'utiliser {name}{}", who.name,
-            if project.is_empty() { String::new() } else { format!(" sur {project}") }), true);
+        return text(
+            format!(
+                "refusé : le profil « {} » n'a pas le droit d'utiliser {name}{}",
+                who.name,
+                if project.is_empty() {
+                    String::new()
+                } else {
+                    format!(" sur {project}")
+                }
+            ),
+            true,
+        );
     }
     // No AI assistant reaches the server itself: a project with the server's Docker is only
     // seen, started, stopped or restarted through it.
-    if matches!(need(name), Need::Manage | Need::Shell) && name != "project_action" && host_wide(st, &project) {
+    if matches!(need(name), Need::Manage | Need::Shell)
+        && name != "project_action"
+        && host_wide(st, &project)
+    {
         return text(format!("refusé : {project} a accès à Docker du serveur, et les assistants IA n'agissent pas sur le serveur lui-même. Change-le depuis DevHub."), true);
     }
     // Ports: integers (HTTP) or strings like "25565/tcp" (public TCP, game servers).
@@ -419,7 +505,11 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                 v.iter()
                     .map(|x| match x {
                         Value::String(s) => ops::parse_port(s),
-                        _ => x.as_u64().and_then(|n| u16::try_from(n).ok()).map(ops::PortSpec::http).ok_or(format!("port invalide : {x}")),
+                        _ => x
+                            .as_u64()
+                            .and_then(|n| u16::try_from(n).ok())
+                            .map(ops::PortSpec::http)
+                            .ok_or(format!("port invalide : {x}")),
                     })
                     .collect()
             })
@@ -799,14 +889,22 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
     }
     .await;
     r.unwrap_or_else(|e| {
-        let hint = if e.starts_with("projet introuvable") { container_hint(st, &project) } else { String::new() };
+        let hint = if e.starts_with("projet introuvable") {
+            container_hint(st, &project)
+        } else {
+            String::new()
+        };
         text(format!("erreur : {e}{hint}"), true)
     })
 }
 
 // --- Panel switch: Claude's access on / off (the URL never changes) ---
 
-pub async fn admin_action(State(st): State<AppState>, jar: CookieJar, Path(action): Path<String>) -> Result<Redirect, Response> {
+pub async fn admin_action(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(action): Path<String>,
+) -> Result<Redirect, Response> {
     let who = auth::require_admin(&st, &jar)?;
     let on = match action.as_str() {
         "enable" => true,
@@ -818,7 +916,8 @@ pub async fn admin_action(State(st): State<AppState>, jar: CookieJar, Path(actio
         return Ok(Redirect::to(&auth::confirm_url(&st, "/ia")));
     }
     let c = st.db.lock().unwrap();
-    db::set_setting(&c, ENABLED, on.then_some("1")).map_err(|e| crate::AppError(e).into_response())?;
+    db::set_setting(&c, ENABLED, on.then_some("1"))
+        .map_err(|e| crate::AppError(e).into_response())?;
     db::audit(&c, &who.actor(), &format!("claude.{action}"), "");
     Ok(Redirect::to("/ia"))
 }
@@ -830,9 +929,22 @@ mod tests {
 
     #[test]
     fn a_container_added_to_a_project_is_named_after_it() {
-        assert_eq!(super::member_name("boutique", "api").unwrap(), ("boutique-api".to_string(), "api".to_string()));
-        assert_eq!(super::member_name("boutique", " Boutique-API ").unwrap(), ("boutique-api".to_string(), "api".to_string()));
-        for bad in ["", "boutique-", "a b", "-x", "x_y", "a-very-long-short-name-for-it"] {
+        assert_eq!(
+            super::member_name("boutique", "api").unwrap(),
+            ("boutique-api".to_string(), "api".to_string())
+        );
+        assert_eq!(
+            super::member_name("boutique", " Boutique-API ").unwrap(),
+            ("boutique-api".to_string(), "api".to_string())
+        );
+        for bad in [
+            "",
+            "boutique-",
+            "a b",
+            "-x",
+            "x_y",
+            "a-very-long-short-name-for-it",
+        ] {
             assert!(super::member_name("boutique", bad).is_err(), "{bad}");
         }
     }
@@ -840,14 +952,53 @@ mod tests {
     #[test]
     fn a_project_of_several_containers_lists_them() {
         let st = state(":memory:");
-        let s = db::Stack { name: "boutique".into(), description: "La boutique".into(), memory_mb: Some(4096), ..Default::default() };
-        let mut web = db::Project { stack: Some("boutique".into()), memory_mb: Some(512), cpus: Some(1.0), ..row("boutique-web") };
-        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false, ..Default::default() }];
-        let api = db::Project { stack: Some("boutique".into()), alias: Some("api".into()), memory_mb: Some(256), cpus: Some(0.5), ..row("boutique-backend") };
-        let base = db::Project { stack: Some("boutique".into()), template: "postgres".into(), image: "postgres:17".into(), memory_mb: Some(1024), cpus: Some(1.0), ..row("boutique-db") };
+        let s = db::Stack {
+            name: "boutique".into(),
+            description: "La boutique".into(),
+            memory_mb: Some(4096),
+            ..Default::default()
+        };
+        let mut web = db::Project {
+            stack: Some("boutique".into()),
+            memory_mb: Some(512),
+            cpus: Some(1.0),
+            ..row("boutique-web")
+        };
+        web.ports = vec![db::PortMap {
+            container: 3000,
+            host: 20000,
+            tcp: false,
+            udp: false,
+            ..Default::default()
+        }];
+        let api = db::Project {
+            stack: Some("boutique".into()),
+            alias: Some("api".into()),
+            memory_mb: Some(256),
+            cpus: Some(0.5),
+            ..row("boutique-backend")
+        };
+        let base = db::Project {
+            stack: Some("boutique".into()),
+            template: "postgres".into(),
+            image: "postgres:17".into(),
+            memory_mb: Some(1024),
+            cpus: Some(1.0),
+            ..row("boutique-db")
+        };
         let members = vec![web, api, base];
-        let states = vec!["running".to_string(), "exited".to_string(), "running".to_string()];
-        let routes = vec![db::Route { stack: "boutique".into(), path: "/api".into(), project: "boutique-backend".into(), port: 8080, strip: true }];
+        let states = vec![
+            "running".to_string(),
+            "exited".to_string(),
+            "running".to_string(),
+        ];
+        let routes = vec![db::Route {
+            stack: "boutique".into(),
+            path: "/api".into(),
+            project: "boutique-backend".into(),
+            port: 8080,
+            strip: true,
+        }];
         let url = Some("https://boutique.example.com".to_string());
         // Short form (list_projects).
         let v = super::stack_summary(&st, &s, &members, &states, url.clone(), &routes, false);
@@ -855,10 +1006,28 @@ mod tests {
         assert_eq!(v["url"], "https://boutique.example.com");
         assert_eq!(v["entry"], "web");
         let cs = v["containers"].as_array().unwrap();
-        let shown: Vec<(&str, &str, &str)> = cs.iter().map(|c| (c["name"].as_str().unwrap(), c["short_name"].as_str().unwrap(), c["state"].as_str().unwrap())).collect();
-        assert_eq!(shown, [("boutique-web", "web", "running"), ("boutique-backend", "api", "exited"), ("boutique-db", "db", "running")]);
+        let shown: Vec<(&str, &str, &str)> = cs
+            .iter()
+            .map(|c| {
+                (
+                    c["name"].as_str().unwrap(),
+                    c["short_name"].as_str().unwrap(),
+                    c["state"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("boutique-web", "web", "running"),
+                ("boutique-backend", "api", "exited"),
+                ("boutique-db", "db", "running")
+            ]
+        );
         assert_eq!(cs[2]["image"], "postgres:17");
-        assert!(v.get("routes").is_none() && v.get("limits").is_none() && cs[0].get("ports").is_none());
+        assert!(
+            v.get("routes").is_none() && v.get("limits").is_none() && cs[0].get("ports").is_none()
+        );
         // Detail (get_project): ceilings, paths by short name, ports.
         let v = super::stack_summary(&st, &s, &members, &states, url, &routes, true);
         assert_eq!(v["limits"]["memory_mb"], 4096);
@@ -874,19 +1043,46 @@ mod tests {
     #[test]
     fn new_tools_have_their_rights() {
         let all = super::tools();
-        let names: Vec<&str> = all.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
         for t in ["group_containers", "set_route"] {
             assert!(names.contains(&t), "{t}");
         }
-        assert!(matches!(super::need("group_containers"), super::Need::Admin));
+        assert!(matches!(
+            super::need("group_containers"),
+            super::Need::Admin
+        ));
         assert!(matches!(super::need("set_route"), super::Need::Manage));
-        let create = all.as_array().unwrap().iter().find(|t| t["name"] == "create_project").unwrap();
+        let create = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "create_project")
+            .unwrap();
         assert!(create["inputSchema"]["properties"]["project"].is_object());
-        assert_eq!(create["inputSchema"]["required"], serde_json::json!(["name", "template"]), "project stays optional");
-        let get = all.as_array().unwrap().iter().find(|t| t["name"] == "get_project").unwrap();
+        assert_eq!(
+            create["inputSchema"]["required"],
+            serde_json::json!(["name", "template"]),
+            "project stays optional"
+        );
+        let get = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "get_project")
+            .unwrap();
         assert!(get["inputSchema"]["properties"]["container"].is_object());
         // A developer manages a project of several containers through its name.
-        let dev = db::Profile { name: "dev".into(), can_manage: true, projects: vec!["boutique".into()], ..Default::default() };
+        let dev = db::Profile {
+            name: "dev".into(),
+            can_manage: true,
+            projects: vec!["boutique".into()],
+            ..Default::default()
+        };
         assert!(super::allowed(&dev, "set_route", "boutique"));
         assert!(super::allowed(&dev, "project_action", "boutique"));
         assert!(!super::allowed(&dev, "group_containers", ""));

@@ -114,7 +114,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         c ^= b as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -129,13 +133,18 @@ mod tests {
         let q = Qr::new("HTTPS://DEV.EXAMPLE.COM/A/K7F3QZ2M", 2).unwrap();
         // Version 2 or 3 (25 or 29 modules) plus the margin: big enough modules in 64 px.
         assert!(q.width <= 33, "{}", q.width);
-        assert!(!q.dark(0, 0) && q.dark(2, 2), "light margin, then the finder pattern");
+        assert!(
+            !q.dark(0, 0) && q.dark(2, 2),
+            "light margin, then the finder pattern"
+        );
     }
 
     #[test]
     fn the_png_is_well_formed() {
         assert_eq!(crc32(b"IEND"), 0xAE42_6082);
-        let p = Qr::new("HTTPS://DEV.EXAMPLE.COM/A/K7F3QZ2M", 2).unwrap().png64();
+        let p = Qr::new("HTTPS://DEV.EXAMPLE.COM/A/K7F3QZ2M", 2)
+            .unwrap()
+            .png64();
         assert_eq!(&p[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&p[12..16], b"IHDR");
         assert_eq!(&p[p.len() - 8..p.len() - 4], b"IEND");

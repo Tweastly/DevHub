@@ -19,7 +19,11 @@ pub fn period_seg(base: &str, current: &str) -> Markup {
     }
 }
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     // The owner is on the dashboard: the installation guide is over for good.
     if ctx.profile.admin {
@@ -32,7 +36,12 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     let down: Vec<(String, String)> = all
         .iter()
         .filter(|r| r.s.state != "running")
-        .map(|r| (r.p.label().to_string(), crate::ops::shown_state(&ctx.st, &r.p.name, &r.s.state)))
+        .map(|r| {
+            (
+                r.p.label().to_string(),
+                crate::ops::shown_state(&ctx.st, &r.p.name, &r.s.state),
+            )
+        })
         .collect();
     // One item per project: a project of several containers groups them.
     let mut items = stack::group(all, &ctx.stacks);
@@ -45,20 +54,41 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         let c = st.db.lock().unwrap();
         let (series, peak) = db::metrics_series(&c, "", per.since, per.span, per.buckets);
         let peak = peak.map(|(v, ts)| (v, ts, db::metrics_top_at(&c, ts)));
-        let (mem_series, mem_peak) = db::metrics_series_mem(&c, "", per.since, per.span, per.buckets);
+        let (mem_series, mem_peak) =
+            db::metrics_series_mem(&c, "", per.since, per.span, per.buckets);
         // Non-admin profiles only see what happened to their projects.
-        let (mut recent, _) = db::audit_query(&c, &db::AuditFilter::default(), if ctx.profile.admin { 6 } else { 300 }, 0);
+        let (mut recent, _) = db::audit_query(
+            &c,
+            &db::AuditFilter::default(),
+            if ctx.profile.admin { 6 } else { 300 },
+            0,
+        );
         if !ctx.profile.admin {
             recent.retain(|r| event(&names, &r.action, &r.detail).project.is_some());
             recent.truncate(6);
         }
         let day = db::now() / 86400 * 86400;
-        let today = |a: &str| db::audit_query(&c, &db::AuditFilter { actor: Some(a.into()), since: Some(day), ..Default::default() }, 1, 0).1;
+        let today = |a: &str| {
+            db::audit_query(
+                &c,
+                &db::AuditFilter {
+                    actor: Some(a.into()),
+                    since: Some(day),
+                    ..Default::default()
+                },
+                1,
+                0,
+            )
+            .1
+        };
         (series, peak, mem_series, mem_peak, recent, today("ia"))
     };
     // Memory history as a share of the server's RAM, like the CPU's.
     let mem_total = h.mem_total_mb.max(1) as f64;
-    let mem_series: Vec<Option<f64>> = mem_series.iter().map(|v| v.map(|m| m / mem_total * 100.0)).collect();
+    let mem_series: Vec<Option<f64>> = mem_series
+        .iter()
+        .map(|v| v.map(|m| m / mem_total * 100.0))
+        .collect();
 
     let is_on = |i: &Item| matches!(i.online(), (on, total) if total > 0 && on == total);
     let online = items.iter().filter(|i| is_on(i)).count();
@@ -79,13 +109,21 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     // By project: the containers of a project add up.
     let mut alloc: Vec<(String, i64)> = Vec::new();
     for i in &items {
-        let mb: i64 = i.rows().iter().map(|r| r.p.memory_mb.unwrap_or(ctx.default_mb())).sum();
+        let mb: i64 = i
+            .rows()
+            .iter()
+            .map(|r| r.p.memory_mb.unwrap_or(ctx.default_mb()))
+            .sum();
         if !i.rows().is_empty() {
             alloc.push((i.name().to_string(), mb));
         }
     }
     let alloc_total: i64 = alloc.iter().map(|a| a.1).sum();
-    let cpu_total: f64 = ctx.projects.iter().map(|p| p.cpus.unwrap_or(ctx.default_cpus())).sum();
+    let cpu_total: f64 = ctx
+        .projects
+        .iter()
+        .map(|p| p.cpus.unwrap_or(ctx.default_cpus()))
+        .sum();
     let scale = (alloc_total.max(h.mem_total_mb)).max(1) as f64;
 
     let last = recent.first();
@@ -253,10 +291,17 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
-    Ok(render(&ctx, Shell {
-        title: "Vue d'ensemble",
-        nav: Nav::Overview,
-        crumbs: vec![("DevHub".into(), Some("/".into())), ("Vue d'ensemble".into(), None)],
-        actions: html! {},
-    }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Vue d'ensemble",
+            nav: Nav::Overview,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Vue d'ensemble".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }

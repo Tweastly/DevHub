@@ -13,7 +13,10 @@ pub struct Build {
 }
 
 pub(crate) fn set_step(st: &AppState, name: &str, step: String) {
-    st.builds.lock().unwrap().insert(name.to_string(), Build { step, error: None });
+    st.builds
+        .lock()
+        .unwrap()
+        .insert(name.to_string(), Build { step, error: None });
 }
 
 /// Builds the project's container in the background (pulling an image can take minutes),
@@ -34,7 +37,13 @@ pub fn spawn_build(st: &AppState, p: db::Project) {
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                st.builds.lock().unwrap().insert(p.name.clone(), Build { step: String::new(), error: Some(msg.clone()) });
+                st.builds.lock().unwrap().insert(
+                    p.name.clone(),
+                    Build {
+                        step: String::new(),
+                        error: Some(msg.clone()),
+                    },
+                );
                 db::audit(&c, "system", "project.error", &format!("{}: {msg}", p.name));
             }
         }
@@ -68,7 +77,11 @@ pub fn shown_state(st: &AppState, name: &str, state: &str) -> String {
 
 /// Current build step or error text for a project, if any.
 pub fn build_text(st: &AppState, name: &str) -> Option<String> {
-    st.builds.lock().unwrap().get(name).map(|b| b.error.clone().unwrap_or_else(|| b.step.clone()))
+    st.builds
+        .lock()
+        .unwrap()
+        .get(name)
+        .map(|b| b.error.clone().unwrap_or_else(|| b.step.clone()))
 }
 
 #[derive(Default)]
@@ -114,7 +127,10 @@ pub enum Change {
     Ports(Vec<PortSpec>),
     /// A TCP/UDP port (its `spec`, "25565/tcp") open to all, or only to the addresses opened
     /// from the access page (`portguard`); recreates the container.
-    PortGuard { spec: String, on: bool },
+    PortGuard {
+        spec: String,
+        on: bool,
+    },
     Env(BTreeMap<String, String>),
     /// Extra volumes, as typed in the form (see `parse_volumes`).
     Volumes(String),
@@ -131,18 +147,31 @@ pub enum Change {
     AutoDomain(bool),
     /// Mounts the server's Docker socket in the container (owner only); recreates it.
     DockerAccess(bool),
-    Delete { keep_data: bool },
+    Delete {
+        keep_data: bool,
+    },
     /// `port: None` = the project's first port.
-    AddDomain { host: String, port: Option<u16> },
+    AddDomain {
+        host: String,
+        port: Option<u16>,
+    },
     RemoveDomain(String),
     /// None = back to the server-wide default.
-    Resources { memory_mb: Option<i64>, cpus: Option<f64> },
+    Resources {
+        memory_mb: Option<i64>,
+        cpus: Option<f64>,
+    },
     Pin(bool),
     /// Service (image's command) or dev container; recreates the container.
-    Launch { service: bool },
+    Launch {
+        service: bool,
+    },
     /// Reach `target` by its name on its private network; `env`: add its connection URL
     /// (DATABASE_URL, REDIS_URL) to the variables.
-    Link { target: String, env: bool },
+    Link {
+        target: String,
+        env: bool,
+    },
     Unlink(String),
 }
 
@@ -196,7 +225,11 @@ pub struct PortSpec {
 
 impl PortSpec {
     pub fn http(container: u16) -> Self {
-        PortSpec { container, tcp: false, udp: false }
+        PortSpec {
+            container,
+            tcp: false,
+            udp: false,
+        }
     }
     fn same(&self, m: &db::PortMap) -> bool {
         self.container == m.container && self.tcp == m.tcp && self.udp == m.udp
@@ -211,15 +244,29 @@ pub fn parse_port(x: &str) -> R<PortSpec> {
         Some(_) => return Err(format!("port invalide : {x} (/tcp ou /udp)")),
         None => (x.as_str(), false, false),
     };
-    let container = num.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| format!("port invalide : {x}"))?;
-    Ok(PortSpec { container, tcp, udp })
+    let container = num
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or_else(|| format!("port invalide : {x}"))?;
+    Ok(PortSpec {
+        container,
+        tcp,
+        udp,
+    })
 }
 
 pub fn parse_ports(s: &str) -> R<Vec<PortSpec>> {
-    let v: Vec<PortSpec> = s.split([',', ' ']).filter(|x| !x.is_empty()).map(parse_port).collect::<R<_>>()?;
+    let v: Vec<PortSpec> = s
+        .split([',', ' '])
+        .filter(|x| !x.is_empty())
+        .map(parse_port)
+        .collect::<R<_>>()?;
     for (i, a) in v.iter().enumerate() {
         // The same number may be both TCP and UDP (19132/tcp + 19132/udp), not twice the same.
-        if v[..i].iter().any(|b| b.container == a.container && (b.udp == a.udp || !(a.tcp || a.udp) || !(b.tcp || b.udp))) {
+        if v[..i].iter().any(|b| {
+            b.container == a.container && (b.udp == a.udp || !(a.tcp || a.udp) || !(b.tcp || b.udp))
+        }) {
             return Err(format!("le port {} est indiqué deux fois", a.container));
         }
     }
@@ -232,48 +279,94 @@ pub fn parse_ports(s: &str) -> R<Vec<PortSpec>> {
 /// data of a deleted project. `reserved`: paths DevHub already mounts (/workspace…).
 pub fn parse_volumes(s: &str, project: &str, reserved: &[&str]) -> R<Vec<db::VolumeMount>> {
     let mut out: Vec<db::VolumeMount> = Vec::new();
-    for entry in s.split([',', '\n']).map(str::trim).filter(|x| !x.is_empty()) {
+    for entry in s
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+    {
         let (vol, path) = match entry.rsplit_once(':') {
             Some((v, p)) => (Some(v.trim()), p.trim()),
             None => (None, entry),
         };
         let path = path.trim_end_matches('/');
-        let system = ["/proc", "/sys", "/dev"].iter().any(|s| path == *s || path.starts_with(&format!("{s}/")));
-        if !path.starts_with('/') || path.len() > 200 || path.contains(char::is_whitespace) || path.split('/').any(|x| x == "..") || system {
-            return Err(format!("chemin de volume invalide : « {entry} » (un chemin absolu, ex. /data)"));
+        let system = ["/proc", "/sys", "/dev"]
+            .iter()
+            .any(|s| path == *s || path.starts_with(&format!("{s}/")));
+        if !path.starts_with('/')
+            || path.len() > 200
+            || path.contains(char::is_whitespace)
+            || path.split('/').any(|x| x == "..")
+            || system
+        {
+            return Err(format!(
+                "chemin de volume invalide : « {entry} » (un chemin absolu, ex. /data)"
+            ));
         }
         if reserved.contains(&path) || out.iter().any(|m| m.path == path) {
             return Err(format!("{path} est déjà monté"));
         }
         let volume = match vol.filter(|v| !v.is_empty()) {
             Some(v) => {
-                let v = if v.starts_with(docker::volume_prefix()) { v.to_string() } else { docker::volume_name(v) };
-                if !v.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)) {
+                let v = if v.starts_with(docker::volume_prefix()) {
+                    v.to_string()
+                } else {
+                    docker::volume_name(v)
+                };
+                if !v
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+                {
                     return Err(format!("nom de volume invalide : {v}"));
                 }
                 v
             }
             None => {
                 let last = path.rsplit('/').next().unwrap_or("");
-                let slug: String = last.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-                let slug = Some(slug.trim_matches('-').chars().take(32).collect::<String>()).filter(|s| !s.is_empty()).unwrap_or_else(|| "vol".into());
+                let slug: String = last
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+                let slug = Some(slug.trim_matches('-').chars().take(32).collect::<String>())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "vol".into());
                 let base = format!("{}.{slug}", docker::volume_name(project));
-                (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") }).find(|n| !out.iter().any(|m| &m.volume == n)).unwrap()
+                (1..)
+                    .map(|i| {
+                        if i == 1 {
+                            base.clone()
+                        } else {
+                            format!("{base}-{i}")
+                        }
+                    })
+                    .find(|n| !out.iter().any(|m| &m.volume == n))
+                    .unwrap()
             }
         };
-        out.push(db::VolumeMount { volume, path: path.to_string() });
+        out.push(db::VolumeMount {
+            volume,
+            path: path.to_string(),
+        });
     }
     Ok(out)
 }
 
 /// The form text of a project's volumes (the reverse of `parse_volumes`).
 pub fn volumes_text(p: &db::Project) -> String {
-    p.mounts.iter().map(|m| format!("{}:{}", m.volume, m.path)).collect::<Vec<_>>().join("\n")
+    p.mounts
+        .iter()
+        .map(|m| format!("{}:{}", m.volume, m.path))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Paths DevHub mounts itself in a project's container.
 pub fn reserved_paths(game: bool) -> &'static [&'static str] {
-    if game { &["/workspace", "/data"] } else { &["/workspace"] }
+    if game {
+        &["/workspace", "/data"]
+    } else {
+        &["/workspace"]
+    }
 }
 
 /// `who` may mount these volumes in `project`: its own, those of projects it sees, and for
@@ -284,9 +377,21 @@ pub fn volumes_allowed(st: &AppState, who: &db::Profile, project: &str, text: &s
     let mounts = parse_volumes(text, project, reserved_paths(p.is_game()))?;
     let own = format!("{}.", docker::volume_name(project));
     let projects = db::list_projects(&st.db.lock().unwrap()).map_err(internal)?;
-    for m in mounts.iter().filter(|m| !m.volume.starts_with(&own) && m.volume != p.main_volume()) {
-        let owners: Vec<&db::Project> = projects.iter().filter(|o| o.main_volume() == m.volume || o.mounts.iter().any(|x| x.volume == m.volume)).collect();
-        let ok = if owners.is_empty() { who.admin } else { owners.iter().all(|o| who.sees(&o.name)) };
+    for m in mounts
+        .iter()
+        .filter(|m| !m.volume.starts_with(&own) && m.volume != p.main_volume())
+    {
+        let owners: Vec<&db::Project> = projects
+            .iter()
+            .filter(|o| {
+                o.main_volume() == m.volume || o.mounts.iter().any(|x| x.volume == m.volume)
+            })
+            .collect();
+        let ok = if owners.is_empty() {
+            who.admin
+        } else {
+            owners.iter().all(|o| who.sees(&o.name))
+        };
         if !ok {
             return Err(format!("volume introuvable : {}", m.volume));
         }
@@ -307,7 +412,10 @@ async fn check_volumes(st: &AppState, project: &str, mounts: &[db::VolumeMount])
 
 /// POSIX-style variable name: letters, digits and _, not starting with a digit.
 pub fn valid_env_key(k: &str) -> bool {
-    !k.is_empty() && k.len() <= 128 && !k.starts_with(|c: char| c.is_ascii_digit()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    !k.is_empty()
+        && k.len() <= 128
+        && !k.starts_with(|c: char| c.is_ascii_digit())
+        && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub fn parse_env(s: &str) -> BTreeMap<String, String> {
@@ -326,7 +434,10 @@ pub fn web_port_free(st: &AppState, port: u16) -> R<()> {
         return Err(format!("port hors de la plage des projets : {lo}–{hi}"));
     }
     let projects = db::list_projects(&st.db.lock().unwrap()).map_err(internal)?;
-    match projects.iter().find(|p| p.ports.iter().any(|m| m.host == port)) {
+    match projects
+        .iter()
+        .find(|p| p.ports.iter().any(|m| m.host == port))
+    {
         Some(p) => Err(format!("port déjà pris par « {} »", p.name)),
         None => Ok(()),
     }
@@ -335,7 +446,11 @@ pub fn web_port_free(st: &AppState, port: u16) -> R<()> {
 /// Keeps existing host ports for unchanged ports, allocates the rest. A public TCP port
 /// gets the same host port as inside the container when it's free (25565 → 25565),
 /// otherwise the next free one (a second Minecraft server lands on 25566).
-fn map_ports(st: &AppState, existing: &[db::PortMap], wanted: &[PortSpec]) -> anyhow::Result<Vec<db::PortMap>> {
+fn map_ports(
+    st: &AppState,
+    existing: &[db::PortMap],
+    wanted: &[PortSpec],
+) -> anyhow::Result<Vec<db::PortMap>> {
     let c = st.db.lock().unwrap();
     let mut out: Vec<db::PortMap> = Vec::new();
     for w in wanted {
@@ -345,15 +460,37 @@ fn map_ports(st: &AppState, existing: &[db::PortMap], wanted: &[PortSpec]) -> an
         }
         let mut taken: Vec<u16> = out.iter().map(|m| m.host).collect();
         // Ports this project currently holds are about to be released: reuse is fine.
-        taken.retain(|h| !existing.iter().any(|m| m.host == *h && !wanted.iter().any(|w| w.same(m))));
+        taken.retain(|h| {
+            !existing
+                .iter()
+                .any(|m| m.host == *h && !wanted.iter().any(|w| w.same(m)))
+        });
         let host = if w.tcp || w.udp {
+            taken.extend(kept_from_projects(w, crate::portguard::gate_udp_port()));
             db::allocate_public_port(&c, w.container, &taken, existing)?
         } else {
             db::allocate_port(&c, st.cfg.port_range, &taken)?
         };
-        out.push(db::PortMap { container: w.container, host, tcp: w.tcp, udp: w.udp, ..Default::default() });
+        out.push(db::PortMap {
+            container: w.container,
+            host,
+            tcp: w.tcp,
+            udp: w.udp,
+            ..Default::default()
+        });
     }
     Ok(out)
+}
+
+/// Host ports a new public port never gets: the Bedrock gate's UDP port belongs to DevHub
+/// itself (it listens there on the server's network), so a project asking for it is given
+/// the next free one instead of stealing it from the gate.
+fn kept_from_projects(w: &PortSpec, gate_udp: u16) -> Vec<u16> {
+    if w.udp {
+        vec![gate_udp]
+    } else {
+        Vec::new()
+    }
 }
 
 pub fn load(st: &AppState, name: &str) -> R<db::Project> {
@@ -366,7 +503,12 @@ pub fn load(st: &AppState, name: &str) -> R<db::Project> {
 /// (pulling an image can take minutes).
 /// a-z, 0-9 and dashes, 32 characters at most: the name is also the subdomain.
 pub fn valid_name(name: &str) -> R<()> {
-    if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
         return Err("nom invalide (a-z, 0-9, -, 32 caractères max)".into());
     }
     // Taken by the pages /projects/new and /projects/bulk.
@@ -418,7 +560,12 @@ pub fn slug(s: &str, max: usize) -> String {
 /// A free name (« Le Fournil ») and the identifier made from it: its slug, else `fallback`
 /// (a name of emoji or of another alphabet), with "-2", "-3"… while `taken` says it is used.
 /// The identifier fits in `max` characters. The name itself is trimmed, 60 characters at most.
-pub fn ident_for(input: &str, fallback: &str, max: usize, taken: impl Fn(&str) -> bool) -> R<(String, String)> {
+pub fn ident_for(
+    input: &str,
+    fallback: &str,
+    max: usize,
+    taken: impl Fn(&str) -> bool,
+) -> R<(String, String)> {
     let title: String = input.split_whitespace().collect::<Vec<_>>().join(" ");
     if title.is_empty() {
         return Err("choisis un nom".into());
@@ -427,8 +574,17 @@ pub fn ident_for(input: &str, fallback: &str, max: usize, taken: impl Fn(&str) -
         return Err("nom trop long (60 caractères max)".into());
     }
     // Already an identifier ("my--app"): kept as it is.
-    let plain = title.len() <= max && !title.starts_with('-') && !title.ends_with('-') && title.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    let mut base = if plain { title.clone() } else { slug(&title, max) };
+    let plain = title.len() <= max
+        && !title.starts_with('-')
+        && !title.ends_with('-')
+        && title
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let mut base = if plain {
+        title.clone()
+    } else {
+        slug(&title, max)
+    };
     if base.is_empty() {
         base = slug(fallback, max);
     }
@@ -437,7 +593,10 @@ pub fn ident_for(input: &str, fallback: &str, max: usize, taken: impl Fn(&str) -
             base.clone()
         } else {
             let suffix = format!("-{n}");
-            let head: String = base.chars().take(max.saturating_sub(suffix.len())).collect();
+            let head: String = base
+                .chars()
+                .take(max.saturating_sub(suffix.len()))
+                .collect();
             format!("{}{suffix}", head.trim_end_matches('-'))
         };
         if !taken(&id) {
@@ -451,13 +610,19 @@ pub fn ident_for(input: &str, fallback: &str, max: usize, taken: impl Fn(&str) -
 /// among the projects and their containers, not a reserved word.
 pub fn project_ident(st: &AppState, input: &str) -> R<(String, String)> {
     let c = st.db.lock().unwrap();
-    ident_for(input, "projet", 32, |id| valid_name(id).is_err() || db::name_in_use(&c, id).is_some())
+    ident_for(input, "projet", 32, |id| {
+        valid_name(id).is_err() || db::name_in_use(&c, id).is_some()
+    })
 }
 
 /// The name to keep for a project named `title` with identifier `id`: nothing when the
 /// name is the identifier itself (it is shown anyway).
 pub fn title_for(id: &str, title: &str) -> String {
-    if title == id { String::new() } else { title.to_string() }
+    if title == id {
+        String::new()
+    } else {
+        title.to_string()
+    }
 }
 
 /// Is `name` free for a new container (or one renamed)? Containers and projects of several
@@ -466,7 +631,9 @@ pub fn title_for(id: &str, title: &str) -> String {
 pub fn name_free(st: &AppState, name: &str, stack: Option<&str>) -> R<()> {
     match db::name_in_use(&st.db.lock().unwrap(), name) {
         Some("container") => Err(format!("le projet {name} existe déjà")),
-        Some(_) if stack != Some(name) => Err(format!("le projet {name} existe déjà (projet de plusieurs conteneurs)")),
+        Some(_) if stack != Some(name) => Err(format!(
+            "le projet {name} existe déjà (projet de plusieurs conteneurs)"
+        )),
         _ => Ok(()),
     }
 }
@@ -477,13 +644,22 @@ fn check_links(st: &AppState, name: &str, wanted: &[String]) -> R<Vec<String>> {
 }
 
 /// Same, `batch` being projects created right after (a docker-compose.yml import).
-fn check_links_in(st: &AppState, name: &str, wanted: &[String], batch: &[String]) -> R<Vec<String>> {
+fn check_links_in(
+    st: &AppState,
+    name: &str,
+    wanted: &[String],
+    batch: &[String],
+) -> R<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for t in wanted.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
         if t == name {
             return Err("un projet ne peut pas se lier à lui-même".into());
         }
-        if !batch.iter().any(|b| b == t) && db::get_project(&st.db.lock().unwrap(), t).map_err(internal)?.is_none() {
+        if !batch.iter().any(|b| b == t)
+            && db::get_project(&st.db.lock().unwrap(), t)
+                .map_err(internal)?
+                .is_none()
+        {
             return Err(format!("projet introuvable : {t}"));
         }
         if !out.iter().any(|o| o == t) {
@@ -534,12 +710,21 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
     let image = if np.build.is_some() {
         crate::imagebuild::tag(&name)
     } else if np.template == "custom" {
-        let typed = np.image.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or("image requise")?;
+        let typed = np
+            .image
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or("image requise")?;
         crate::web::images::reference(&typed)?
     } else {
-        docker::image_for(&np.template).ok_or_else(|| format!("modèle inconnu : {}", np.template))?.to_string()
+        docker::image_for(&np.template)
+            .ok_or_else(|| format!("modèle inconnu : {}", np.template))?
+            .to_string()
     };
-    let git_url = np.git_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let git_url = np
+        .git_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     if let Some(u) = &git_url {
         if !(u.starts_with("https://") || u.starts_with("git@")) {
             return Err("URL git invalide".into());
@@ -559,15 +744,29 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
         wanted.push(PortSpec::http(8000));
     }
     if np.template == "minecraft" && wanted.is_empty() {
-        wanted.push(PortSpec { container: 25565, tcp: true, udp: false });
+        wanted.push(PortSpec {
+            container: 25565,
+            tcp: true,
+            udp: false,
+        });
     }
     if np.template == "pocketmine" && wanted.is_empty() {
-        wanted.push(PortSpec { container: 19132, tcp: false, udp: true });
+        wanted.push(PortSpec {
+            container: 19132,
+            tcp: false,
+            udp: true,
+        });
     }
     let mut env = BTreeMap::new();
     if np.template == "minecraft" {
         // Sensible defaults, all editable in Paramètres → Variables.
-        for (k, v) in [("EULA", "TRUE"), ("TYPE", "PAPER"), ("VERSION", "LATEST"), ("DIFFICULTY", "normal"), ("MAX_PLAYERS", "20")] {
+        for (k, v) in [
+            ("EULA", "TRUE"),
+            ("TYPE", "PAPER"),
+            ("VERSION", "LATEST"),
+            ("DIFFICULTY", "normal"),
+            ("MAX_PLAYERS", "20"),
+        ] {
             env.insert(k.to_string(), v.to_string());
         }
         env.insert("MOTD".into(), format!("{name} · hébergé avec DevHub"));
@@ -576,10 +775,16 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
     // digits only: it goes into a URL as it is.
     match np.template.as_str() {
         "postgres" => {
-            env.insert("POSTGRES_PASSWORD".into(), random_token(24).replace(['-', '_'], "x"));
+            env.insert(
+                "POSTGRES_PASSWORD".into(),
+                random_token(24).replace(['-', '_'], "x"),
+            );
         }
         "mariadb" => {
-            env.insert("MARIADB_ROOT_PASSWORD".into(), random_token(24).replace(['-', '_'], "x"));
+            env.insert(
+                "MARIADB_ROOT_PASSWORD".into(),
+                random_token(24).replace(['-', '_'], "x"),
+            );
             env.insert("MARIADB_DATABASE".into(), "app".into());
         }
         _ => {}
@@ -592,7 +797,11 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
             env.entry(key.to_string()).or_insert(url);
         }
     }
-    let mounts = parse_volumes(&np.volumes, &name, reserved_paths(matches!(np.template.as_str(), "minecraft" | "pocketmine")))?;
+    let mounts = parse_volumes(
+        &np.volumes,
+        &name,
+        reserved_paths(matches!(np.template.as_str(), "minecraft" | "pocketmine")),
+    )?;
     check_volumes(st, &name, &mounts).await?;
     if let Some(want) = np.web_port.filter(|_| st.cfg.ip_mode) {
         web_port_free(st, want)?;
@@ -642,12 +851,22 @@ pub async fn create_with(st: &AppState, np: NewProject, x: Extras, actor: &str) 
         taken_from: None,
         title: np.title.trim().to_string(),
         // A container added to a project gets its project's variables from the start.
-        stack_env: np.stack.as_deref().and_then(|s| db::get_stack(&st.db.lock().unwrap(), s)).map(|s| s.env).unwrap_or_default(),
+        stack_env: np
+            .stack
+            .as_deref()
+            .and_then(|s| db::get_stack(&st.db.lock().unwrap(), s))
+            .map(|s| s.env)
+            .unwrap_or_default(),
     };
     {
         let c = st.db.lock().unwrap();
         db::save_project(&c, &p).map_err(internal)?;
-        db::audit(&c, actor, "project.create", &format!("{} ({})", p.name, p.image));
+        db::audit(
+            &c,
+            actor,
+            "project.create",
+            &format!("{} ({})", p.name, p.image),
+        );
     }
     spawn_build(st, p.clone());
     Ok(p)
@@ -666,11 +885,17 @@ async fn build(st: &AppState, p: &db::Project) -> anyhow::Result<()> {
     };
     if let Some(spec) = &p.build {
         let (st2, name) = (st.clone(), p.name.clone());
-        crate::imagebuild::run(st, &p.name, spec, &p.image, move |step| set_step(&st2, &name, step)).await?;
+        crate::imagebuild::run(st, &p.name, spec, &p.image, move |step| {
+            set_step(&st2, &name, step)
+        })
+        .await?;
     } else if st.docker.inspect_image(&p.image).await.is_err() {
         set_step(st, &p.name, format!("Téléchargement de {}", p.image));
         let (st2, name, image) = (st.clone(), p.name.clone(), p.image.clone());
-        docker::pull_with(&st.docker, &p.image, move |prog| set_step(&st2, &name, format!("Téléchargement de {image} · {prog}"))).await?;
+        docker::pull_with(&st.docker, &p.image, move |prog| {
+            set_step(&st2, &name, format!("Téléchargement de {image} · {prog}"))
+        })
+        .await?;
     }
     // Deleted while its image downloaded (an import cancelled after another service failed):
     // no container for a project that no longer exists.
@@ -699,7 +924,16 @@ async fn seed_site(st: &AppState, p: &db::Project) -> anyhow::Result<()> {
     let d = &st.docker;
     let port = p.first_http().map(|m| m.container).unwrap_or(8000);
     let name = maud::html! { (p.name) }.into_string(); // HTML-escaped
-    docker::write_file(d, &p.name, "index.html", SITE_TEMPLATE.replace("{{PROJECT}}", &name).replace("{{PORT}}", &port.to_string()).as_bytes()).await?;
+    docker::write_file(
+        d,
+        &p.name,
+        "index.html",
+        SITE_TEMPLATE
+            .replace("{{PROJECT}}", &name)
+            .replace("{{PORT}}", &port.to_string())
+            .as_bytes(),
+    )
+    .await?;
     let start = format!("#!/bin/sh\n# Lancé automatiquement au démarrage du conteneur.\nexec python3 -m http.server {port} --bind 0.0.0.0\n");
     docker::write_file(d, &p.name, "start.sh", start.as_bytes()).await?;
     let cmd = "chmod +x start.sh && (nohup ./start.sh > /tmp/start.log 2>&1 &)";
@@ -717,7 +951,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
         Change::Stop => docker::stop(d, name).await.map_err(internal)?,
         Change::Restart => docker::restart(d, name).await.map_err(internal)?,
         Change::Rebuild if docker::state(d, name).await == "absent" => {
-            if st.builds.lock().unwrap().get(name).is_some_and(|b| b.error.is_none()) {
+            if st
+                .builds
+                .lock()
+                .unwrap()
+                .get(name)
+                .is_some_and(|b| b.error.is_none())
+            {
                 return Err("construction déjà en cours".into());
             }
             spawn_build(st, p.clone());
@@ -726,7 +966,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
         Change::Rebuild if p.build.is_some() => {
             // Built from Git: the latest commit, in the background (minutes). The container
             // keeps running until the new image is ready, then is replaced.
-            if st.builds.lock().unwrap().get(name).is_some_and(|b| b.error.is_none()) {
+            if st
+                .builds
+                .lock()
+                .unwrap()
+                .get(name)
+                .is_some_and(|b| b.error.is_none())
+            {
                 return Err("construction déjà en cours".into());
             }
             spawn_build(st, p.clone());
@@ -739,9 +985,14 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                 if d.inspect_image(&docker::with_tag(&p.image)).await.is_err() {
                     return Err(format!("{e:#}"));
                 }
-                tracing::warn!("{} : image non retéléchargée, version locale gardée : {e:#}", p.name);
+                tracing::warn!(
+                    "{} : image non retéléchargée, version locale gardée : {e:#}",
+                    p.name
+                );
             }
-            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            docker::create(d, &p, &st.limits())
+                .await
+                .map_err(internal)?;
         }
         Change::RotateToken => {
             p.mcp_token = random_token(32);
@@ -758,26 +1009,43 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             // DevHub lets a private port go before Docker takes it, and takes one once Docker
             // has let it go.
             crate::portguard::release(st).await;
-            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            docker::create(d, &p, &st.limits())
+                .await
+                .map_err(internal)?;
             crate::portguard::reconcile(st).await;
         }
         Change::PortGuard { spec, on } => {
             if on && !crate::portguard::supported(st) {
                 return Err("cette installation de DevHub ne peut pas garder un port elle-même (DevHub doit être sur le réseau du serveur)".into());
             }
-            let m = p.ports.iter_mut().find(|m| m.is_public() && m.spec() == spec).ok_or_else(|| format!("port introuvable : {spec}"))?;
+            let m = p
+                .ports
+                .iter_mut()
+                .find(|m| m.is_public() && m.spec() == spec)
+                .ok_or_else(|| format!("port introuvable : {spec}"))?;
             m.guarded = on;
-            detail = format!("{name} {spec} → {}", if on { "connexion demandée" } else { "ouvert à tous" });
+            detail = format!(
+                "{name} {spec} → {}",
+                if on {
+                    "connexion demandée"
+                } else {
+                    "ouvert à tous"
+                }
+            );
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
             crate::portguard::release(st).await;
-            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            docker::create(d, &p, &st.limits())
+                .await
+                .map_err(internal)?;
             crate::portguard::reconcile(st).await;
         }
         Change::Env(env) => {
             detail = format!("{name} ({} vars)", env.len());
             p.env = env;
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
-            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            docker::create(d, &p, &st.limits())
+                .await
+                .map_err(internal)?;
         }
         Change::Volumes(text) => {
             let mounts = parse_volumes(&text, name, reserved_paths(p.is_game()))?;
@@ -787,11 +1055,15 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             // saved before the container goes, and put back into its new (empty) volume.
             let mut saved = Vec::new();
             if docker::state(d, name).await != "absent" {
-                for m in mounts.iter().filter(|m| !p.mounts.iter().any(|o| o.path == m.path)) {
+                for m in mounts
+                    .iter()
+                    .filter(|m| !p.mounts.iter().any(|o| o.path == m.path))
+                {
                     if d.inspect_volume(&m.volume).await.is_ok() {
                         continue; // existing data (another project's, or an old one) wins
                     }
-                    let file = std::env::temp_dir().join(format!("devhub-keep-{}.tar", random_token(8)));
+                    let file =
+                        std::env::temp_dir().join(format!("devhub-keep-{}.tar", random_token(8)));
                     match docker::save_dir(d, name, &m.path, &file).await {
                         Ok(true) => saved.push((m.path.clone(), file)),
                         Ok(false) => {}
@@ -811,7 +1083,11 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             let mut failed = Vec::new();
             for (path, file) in &saved {
                 if created.is_ok() {
-                    let parent = path.rsplit_once('/').map(|x| x.0).filter(|x| !x.is_empty()).unwrap_or("/");
+                    let parent = path
+                        .rsplit_once('/')
+                        .map(|x| x.0)
+                        .filter(|x| !x.is_empty())
+                        .unwrap_or("/");
                     if let Err(e) = docker::restore_dir(d, name, parent, file).await {
                         failed.push(format!("{path} : {e}"));
                     }
@@ -820,7 +1096,10 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             }
             created?;
             if !failed.is_empty() {
-                return Err(format!("volumes appliqués, mais contenu non recopié : {}", failed.join(" · ")));
+                return Err(format!(
+                    "volumes appliqués, mais contenu non recopié : {}",
+                    failed.join(" · ")
+                ));
             }
         }
         Change::Rename(new) => {
@@ -830,7 +1109,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             }
             valid_name(&new)?;
             name_free(st, &new, p.stack.as_deref())?;
-            if st.builds.lock().unwrap().get(name).is_some_and(|b| b.error.is_none()) {
+            if st
+                .builds
+                .lock()
+                .unwrap()
+                .get(name)
+                .is_some_and(|b| b.error.is_none())
+            {
                 return Err("construction en cours : attends qu'elle finisse".into());
             }
             // Same data: the volume keeps its name, only the container, its network and
@@ -842,14 +1127,23 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             st.stats.lock().unwrap().remove(name);
             detail = format!("{name} → {new}");
             let p = load(st, &new)?;
-            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            docker::create(d, &p, &st.limits())
+                .await
+                .map_err(internal)?;
             // Projects linked to it follow it on its new network, and the connection URL they
             // were given (DATABASE_URL…) to its new name: their container is then recreated.
-            let old_url = db::Project { name: name.to_string(), ..p.clone() }.connection().map(|c| c.1);
+            let old_url = db::Project {
+                name: name.to_string(),
+                ..p.clone()
+            }
+            .connection()
+            .map(|c| c.1);
             let new_url = load(st, &new)?.connection().map(|c| c.1);
             let linked = db::retarget_links(&st.db.lock().unwrap(), name, Some(&new));
             for other in linked {
-                let Ok(mut o) = load(st, &other) else { continue };
+                let Ok(mut o) = load(st, &other) else {
+                    continue;
+                };
                 let mut changed = false;
                 if let (Some(old), Some(nu)) = (&old_url, &new_url) {
                     for v in o.env.values_mut().filter(|v| *v == old) {
@@ -890,15 +1184,27 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             return Ok(());
         }
         Change::Icon(icon) => {
-            if icon.as_deref().is_some_and(|i| !crate::web::stack::CONTAINER_ICONS.iter().any(|(k, _)| *k == i)) {
+            if icon.as_deref().is_some_and(|i| {
+                !crate::web::stack::CONTAINER_ICONS
+                    .iter()
+                    .any(|(k, _)| *k == i)
+            }) {
                 return Err("icône inconnue".into());
             }
-            db::set_container_icon(&st.db.lock().unwrap(), name, icon.as_deref()).map_err(internal)?;
+            db::set_container_icon(&st.db.lock().unwrap(), name, icon.as_deref())
+                .map_err(internal)?;
             return Ok(());
         }
         Change::AutoDomain(on) => {
             p.auto_domain = on;
-            detail = format!("{name} → {}", if on { "adresse automatique activée" } else { "adresse automatique désactivée" });
+            detail = format!(
+                "{name} → {}",
+                if on {
+                    "adresse automatique activée"
+                } else {
+                    "adresse automatique désactivée"
+                }
+            );
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
         }
         Change::DockerAccess(on) => {
@@ -906,24 +1212,50 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                 return Ok(());
             }
             p.docker_access = on;
-            detail = format!("{name} → {}", if on { "accès à Docker du serveur activé" } else { "accès à Docker du serveur retiré" });
+            detail = format!(
+                "{name} → {}",
+                if on {
+                    "accès à Docker du serveur activé"
+                } else {
+                    "accès à Docker du serveur retiré"
+                }
+            );
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
             // Absent (still building or failed): the next build mounts it, or not.
             if docker::state(d, name).await != "absent" {
-                docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+                docker::create(d, &p, &st.limits())
+                    .await
+                    .map_err(internal)?;
             }
         }
         Change::Autostart(on) => {
             p.autostart = on;
-            detail = format!("{name} → {}", if on { "démarrage automatique" } else { "démarrage manuel" });
+            detail = format!(
+                "{name} → {}",
+                if on {
+                    "démarrage automatique"
+                } else {
+                    "démarrage manuel"
+                }
+            );
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
             // The restart policy changes in place: no recreation.
             let policy = bollard::models::RestartPolicy {
-                name: Some(if on { bollard::models::RestartPolicyNameEnum::UNLESS_STOPPED } else { bollard::models::RestartPolicyNameEnum::NO }),
+                name: Some(if on {
+                    bollard::models::RestartPolicyNameEnum::UNLESS_STOPPED
+                } else {
+                    bollard::models::RestartPolicyNameEnum::NO
+                }),
                 ..Default::default()
             };
             let _ = d
-                .update_container(&docker::container_name(name), bollard::container::UpdateContainerOptions::<String> { restart_policy: Some(policy), ..Default::default() })
+                .update_container(
+                    &docker::container_name(name),
+                    bollard::container::UpdateContainerOptions::<String> {
+                        restart_policy: Some(policy),
+                        ..Default::default()
+                    },
+                )
                 .await;
         }
         Change::AddDomain { host, port } => {
@@ -931,7 +1263,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             let host = subdomain_host(st, &host)?;
             let base = crate::proxy::base_host(st);
             if host == base || host.ends_with(&format!(".{base}")) {
-                return Err(format!("{host} est déjà géré automatiquement (sous-domaine de {base})"));
+                return Err(format!(
+                    "{host} est déjà géré automatiquement (sous-domaine de {base})"
+                ));
             }
             let port = match port {
                 Some(port) if p.http_ports().any(|m| m.container == port) => port,
@@ -973,7 +1307,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             p.memory_mb = memory_mb;
             p.cpus = cpus;
             if p.template == "minecraft" && !p.env.contains_key("MEMORY") {
-                docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+                docker::create(d, &p, &st.limits())
+                    .await
+                    .map_err(internal)?;
             } else {
                 docker::update_limits(d, &p, &st.limits()).await.map_err(|e| {
                     format!("Docker refuse ces limites ({e:#}). La RAM utilisée dépasse peut-être la nouvelle limite : arrête le projet ou choisis plus haut.")
@@ -981,25 +1317,42 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             }
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
             let show = |v: Option<String>| v.unwrap_or_else(|| "défaut".into());
-            detail = format!("{name} : RAM {} Mo, CPU {}", show(memory_mb.map(|m| m.to_string())), show(cpus.map(|c| c.to_string())));
+            detail = format!(
+                "{name} : RAM {} Mo, CPU {}",
+                show(memory_mb.map(|m| m.to_string())),
+                show(cpus.map(|c| c.to_string()))
+            );
         }
         Change::Launch { service } => {
             p.service = service;
-            detail = format!("{name} → {}", if service { "service" } else { "environnement de dev" });
+            detail = format!(
+                "{name} → {}",
+                if service {
+                    "service"
+                } else {
+                    "environnement de dev"
+                }
+            );
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
-            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            docker::create(d, &p, &st.limits())
+                .await
+                .map_err(internal)?;
         }
         Change::Pin(pinned) => {
             // Only projects are pinned: a container of a project of several containers isn't.
             if let (true, Some(stack)) = (pinned, &p.stack) {
-                return Err(format!("{name} est un conteneur du projet {stack} : seul le projet s'épingle"));
+                return Err(format!(
+                    "{name} est un conteneur du projet {stack} : seul le projet s'épingle"
+                ));
             }
             db::set_pinned(&st.db.lock().unwrap(), name, pinned).map_err(internal)?;
             // Pins are a UI preference: not worth an audit entry.
             return Ok(());
         }
         Change::Link { target, env } => {
-            let target = check_links(st, name, &[target])?.pop().ok_or("choisis un projet")?;
+            let target = check_links(st, name, &[target])?
+                .pop()
+                .ok_or("choisis un projet")?;
             if p.links.contains(&target) {
                 return Err(format!("{name} est déjà lié à {target}"));
             }
@@ -1016,7 +1369,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             // A new variable needs a new container; otherwise it joins the network live.
             match docker::state(d, name).await.as_str() {
                 "absent" => {}
-                _ if recreate => docker::create(d, &p, &st.limits()).await.map_err(internal)?,
+                _ if recreate => docker::create(d, &p, &st.limits())
+                    .await
+                    .map_err(internal)?,
                 _ => docker::link(d, name, &target).await.map_err(internal)?,
             }
         }
@@ -1039,9 +1394,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             if !keep_data {
                 // Its volumes go too, unless another project still mounts them.
                 let others = db::list_projects(&st.db.lock().unwrap()).map_err(internal)?;
-                let vols = std::iter::once(p.main_volume()).chain(p.mounts.iter().map(|m| m.volume.clone()));
+                let vols = std::iter::once(p.main_volume())
+                    .chain(p.mounts.iter().map(|m| m.volume.clone()));
                 for v in vols {
-                    let used = others.iter().filter(|o| o.name != p.name).any(|o| o.main_volume() == v || o.mounts.iter().any(|x| x.volume == v));
+                    let used = others
+                        .iter()
+                        .filter(|o| o.name != p.name)
+                        .any(|o| o.main_volume() == v || o.mounts.iter().any(|x| x.volume == v));
                     if !used {
                         let _ = d.remove_volume(&v, None).await;
                     }
@@ -1057,7 +1416,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                 }
                 st.builds.lock().unwrap().remove(name);
                 // Its project of several containers goes with its last container.
-                p.stack.clone().filter(|s| db::stack_members(&c, s).is_empty())
+                p.stack
+                    .clone()
+                    .filter(|s| db::stack_members(&c, s).is_empty())
             };
             if let Some(s) = emptied {
                 crate::stacks::forget(st, &s).await;
@@ -1066,29 +1427,56 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             crate::portguard::release(st).await;
         }
     }
-    db::audit(&st.db.lock().unwrap(), actor, &format!("project.{label}"), &detail);
+    db::audit(
+        &st.db.lock().unwrap(),
+        actor,
+        &format!("project.{label}"),
+        &detail,
+    );
     Ok(())
 }
 
 /// Lowercase host name, optional :port (local dev), without scheme or path.
 pub fn normalize_host(input: &str) -> R<String> {
-    let h = input.trim().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_ascii_lowercase();
-    let (name, port) = h.split_once(':').map_or((h.as_str(), None), |(n, p)| (n, Some(p)));
-    let label_ok = |l: &str| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
-        && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    let ok = name.contains('.') && name.len() <= 253 && name.split('.').all(label_ok)
+    let h = input
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    let (name, port) = h
+        .split_once(':')
+        .map_or((h.as_str(), None), |(n, p)| (n, Some(p)));
+    let label_ok = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let ok = name.contains('.')
+        && name.len() <= 253
+        && name.split('.').all(label_ok)
         && port.is_none_or(|p| p.parse::<u16>().is_ok());
-    if ok { Ok(h) } else { Err(format!("domaine invalide : {input}")) }
+    if ok {
+        Ok(h)
+    } else {
+        Err(format!("domaine invalide : {input}"))
+    }
 }
 
 /// "new" → "new.example.com". Custom domains are limited to one-level subdomains of
 /// the apps domain; with no apps domain configured (local dev), any host is accepted.
 pub fn subdomain_host(st: &AppState, input: &str) -> R<String> {
-    let Some(apps) = &st.cfg.apps_domain else { return normalize_host(input) };
+    let Some(apps) = &st.cfg.apps_domain else {
+        return normalize_host(input);
+    };
     let raw = input.trim().to_ascii_lowercase();
     let label = raw.strip_suffix(&format!(".{apps}")).unwrap_or(&raw);
     if label.is_empty() || label.contains('.') || label.contains(':') {
-        return Err(format!("sous-domaine invalide : indique seulement le nom, par ex. « new » pour new.{apps}"));
+        return Err(format!(
+            "sous-domaine invalide : indique seulement le nom, par ex. « new » pour new.{apps}"
+        ));
     }
     normalize_host(&format!("{label}.{apps}"))
 }
@@ -1098,23 +1486,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_bedrock_gate_keeps_its_udp_port() {
+        let udp = PortSpec {
+            container: 19140,
+            tcp: false,
+            udp: true,
+        };
+        let tcp = PortSpec {
+            container: 19140,
+            tcp: true,
+            udp: false,
+        };
+        assert_eq!(kept_from_projects(&udp, 19140), [19140]);
+        assert!(kept_from_projects(&tcp, 19140).is_empty());
+        assert!(kept_from_projects(&PortSpec::http(19140), 19140).is_empty());
+    }
+
+    #[test]
     fn bare_paths_get_their_own_volume() {
-        let v = parse_volumes("/var/lib/postgresql/data/, /config\n/srv/data", "db", &["/workspace"]).unwrap();
+        let v = parse_volumes(
+            "/var/lib/postgresql/data/, /config\n/srv/data",
+            "db",
+            &["/workspace"],
+        )
+        .unwrap();
         let names: Vec<&str> = v.iter().map(|m| m.volume.as_str()).collect();
-        assert_eq!(names, ["devhub-vol-db.data", "devhub-vol-db.config", "devhub-vol-db.data-2"]);
+        assert_eq!(
+            names,
+            [
+                "devhub-vol-db.data",
+                "devhub-vol-db.config",
+                "devhub-vol-db.data-2"
+            ]
+        );
         assert_eq!(v[0].path, "/var/lib/postgresql/data");
     }
 
     #[test]
     fn named_volumes_are_devhub_ones() {
-        let v = parse_volumes("ancien:/data, devhub-vol-x.cfg:/etc/app", "db", &["/workspace"]).unwrap();
+        let v = parse_volumes(
+            "ancien:/data, devhub-vol-x.cfg:/etc/app",
+            "db",
+            &["/workspace"],
+        )
+        .unwrap();
         assert_eq!(v[0].volume, "devhub-vol-ancien");
         assert_eq!(v[1].volume, "devhub-vol-x.cfg");
     }
 
     #[test]
     fn bad_paths_are_refused() {
-        for bad in ["data", "/workspace", "/proc/x", "/a/../b", "/a, /a", "x y:/data"] {
+        for bad in [
+            "data",
+            "/workspace",
+            "/proc/x",
+            "/a/../b",
+            "/a, /a",
+            "x y:/data",
+        ] {
             assert!(parse_volumes(bad, "db", &["/workspace"]).is_err(), "{bad}");
         }
     }
@@ -1128,16 +1557,33 @@ mod tests {
         assert_eq!(slug(&"Très long nom ".repeat(5), 20).len(), 20);
         assert!(!slug("abc def ghi jkl", 8).ends_with('-'));
         let free = |_: &str| false;
-        assert_eq!(ident_for("Le  Fournil ", "projet", 32, free).unwrap(), ("le-fournil".into(), "Le Fournil".into()));
+        assert_eq!(
+            ident_for("Le  Fournil ", "projet", 32, free).unwrap(),
+            ("le-fournil".into(), "Le Fournil".into())
+        );
         // Already an identifier: kept as it is.
-        assert_eq!(ident_for("my--app", "projet", 32, free).unwrap().0, "my--app");
+        assert_eq!(
+            ident_for("my--app", "projet", 32, free).unwrap().0,
+            "my--app"
+        );
         // Nothing usable in the name: the fallback.
-        assert_eq!(ident_for("🍞🥐", "projet", 32, free).unwrap(), ("projet".into(), "🍞🥐".into()));
+        assert_eq!(
+            ident_for("🍞🥐", "projet", 32, free).unwrap(),
+            ("projet".into(), "🍞🥐".into())
+        );
         // Taken: a number after it, still within the length.
         let taken = ["le-fournil", "le-fournil-2"];
-        assert_eq!(ident_for("Le Fournil", "projet", 32, |id| taken.contains(&id)).unwrap().0, "le-fournil-3");
+        assert_eq!(
+            ident_for("Le Fournil", "projet", 32, |id| taken.contains(&id))
+                .unwrap()
+                .0,
+            "le-fournil-3"
+        );
         let long = "x".repeat(32);
-        assert_eq!(ident_for(&long, "projet", 32, |id| id == long).unwrap().0, format!("{}-2", "x".repeat(30)));
+        assert_eq!(
+            ident_for(&long, "projet", 32, |id| id == long).unwrap().0,
+            format!("{}-2", "x".repeat(30))
+        );
         assert!(ident_for("   ", "projet", 32, free).is_err());
         assert!(ident_for(&"a".repeat(61), "projet", 32, free).is_err());
         assert_eq!(title_for("blog", "blog"), "");
@@ -1147,12 +1593,28 @@ mod tests {
     #[test]
     fn a_new_project_gets_a_free_identifier() {
         let st = crate::compose::tests::state(":memory:");
-        assert_eq!(project_ident(&st, "Le Fournil").unwrap(), ("le-fournil".into(), "Le Fournil".into()));
+        assert_eq!(
+            project_ident(&st, "Le Fournil").unwrap(),
+            ("le-fournil".into(), "Le Fournil".into())
+        );
         {
             let c = st.db.lock().unwrap();
-            let p = db::Project { name: "le-fournil".into(), title: "Le Fournil".into(), mcp_token: "t1".into(), ..crate::compose::tests::blank() };
+            let p = db::Project {
+                name: "le-fournil".into(),
+                title: "Le Fournil".into(),
+                mcp_token: "t1".into(),
+                ..crate::compose::tests::blank()
+            };
             db::save_project(&c, &p).unwrap();
-            db::save_stack(&c, &db::Stack { name: "boutique".into(), title: "La Boutique".into(), ..Default::default() }).unwrap();
+            db::save_stack(
+                &c,
+                &db::Stack {
+                    name: "boutique".into(),
+                    title: "La Boutique".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         }
         // Projects and projects of several containers share the identifiers; reserved words too.
         assert_eq!(project_ident(&st, "le fournil").unwrap().0, "le-fournil-2");
@@ -1162,8 +1624,21 @@ mod tests {
         let c = st.db.lock().unwrap();
         let p = db::get_project(&c, "le-fournil").unwrap().unwrap();
         assert_eq!((p.label(), p.name.as_str()), ("Le Fournil", "le-fournil"));
-        assert_eq!(db::get_stack(&c, "boutique").unwrap().label(), "La Boutique");
-        let old = db::Project { name: "blog".into(), ..p.clone() };
-        assert_eq!(db::Project { title: String::new(), ..old }.label(), "blog");
+        assert_eq!(
+            db::get_stack(&c, "boutique").unwrap().label(),
+            "La Boutique"
+        );
+        let old = db::Project {
+            name: "blog".into(),
+            ..p.clone()
+        };
+        assert_eq!(
+            db::Project {
+                title: String::new(),
+                ..old
+            }
+            .label(),
+            "blog"
+        );
     }
 }

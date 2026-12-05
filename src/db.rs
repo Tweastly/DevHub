@@ -23,14 +23,22 @@ pub struct PortMap {
 impl PortMap {
     /// "25565/tcp" / "19132/udp" for public ports, "3000" for HTTP ones (the ports field syntax).
     pub fn spec(&self) -> String {
-        if self.is_public() { format!("{}/{}", self.container, self.proto()) } else { self.container.to_string() }
+        if self.is_public() {
+            format!("{}/{}", self.container, self.proto())
+        } else {
+            self.container.to_string()
+        }
     }
     /// Published as-is on every interface (TCP or UDP), not behind the HTTP proxy.
     pub fn is_public(&self) -> bool {
         self.tcp || self.udp
     }
     pub fn proto(&self) -> &'static str {
-        if self.udp { "udp" } else { "tcp" }
+        if self.udp {
+            "udp"
+        } else {
+            "tcp"
+        }
     }
 }
 
@@ -133,7 +141,11 @@ pub struct Stack {
 impl Stack {
     /// The name shown: its own, else its identifier.
     pub fn label(&self) -> &str {
-        if self.title.trim().is_empty() { &self.name } else { &self.title }
+        if self.title.trim().is_empty() {
+            &self.name
+        } else {
+            &self.title
+        }
     }
 }
 
@@ -147,7 +159,11 @@ pub struct VolumeMount {
 impl Project {
     /// The name shown: its own (« Le Fournil »), else its identifier.
     pub fn label(&self) -> &str {
-        if self.title.trim().is_empty() { &self.name } else { &self.title }
+        if self.title.trim().is_empty() {
+            &self.name
+        } else {
+            &self.title
+        }
     }
     /// The variables the container gets: its project's (`stack_env`), then its own, which win.
     pub fn effective_env(&self) -> BTreeMap<String, String> {
@@ -157,7 +173,11 @@ impl Project {
     }
     /// The name shown inside its project: its own, else its short name ("api").
     pub fn short_label(&self) -> &str {
-        if self.title.trim().is_empty() { self.short_name() } else { &self.title }
+        if self.title.trim().is_empty() {
+            self.short_name()
+        } else {
+            &self.title
+        }
     }
     /// Its name inside its project (and on the project's network): its alias ("api"), else its
     /// name without the project's ("boutique-api" → "api"), else its name.
@@ -173,7 +193,9 @@ impl Project {
     }
     /// The Docker volume mounted on /workspace (and /data for game servers).
     pub fn main_volume(&self) -> String {
-        self.volume.clone().unwrap_or_else(|| crate::docker::volume_name(&self.name))
+        self.volume
+            .clone()
+            .unwrap_or_else(|| crate::docker::volume_name(&self.name))
     }
     /// Ports served over HTTP(S) through the subdomain proxy.
     pub fn http_ports(&self) -> impl Iterator<Item = &PortMap> {
@@ -210,8 +232,25 @@ impl Project {
         let e = |k: &str, d: &str| self.env.get(k).cloned().unwrap_or_else(|| d.to_string());
         let n = &self.name;
         match self.template.as_str() {
-            "postgres" => Some(("DATABASE_URL", format!("postgres://{}:{}@{n}:5432/{}", e("POSTGRES_USER", "postgres"), e("POSTGRES_PASSWORD", ""), e("POSTGRES_DB", &e("POSTGRES_USER", "postgres"))), 5432)),
-            "mariadb" => Some(("DATABASE_URL", format!("mysql://root:{}@{n}:3306/{}", e("MARIADB_ROOT_PASSWORD", ""), e("MARIADB_DATABASE", "")), 3306)),
+            "postgres" => Some((
+                "DATABASE_URL",
+                format!(
+                    "postgres://{}:{}@{n}:5432/{}",
+                    e("POSTGRES_USER", "postgres"),
+                    e("POSTGRES_PASSWORD", ""),
+                    e("POSTGRES_DB", &e("POSTGRES_USER", "postgres"))
+                ),
+                5432,
+            )),
+            "mariadb" => Some((
+                "DATABASE_URL",
+                format!(
+                    "mysql://root:{}@{n}:3306/{}",
+                    e("MARIADB_ROOT_PASSWORD", ""),
+                    e("MARIADB_DATABASE", "")
+                ),
+                3306,
+            )),
             "redis" => Some(("REDIS_URL", format!("redis://{n}:6379"), 6379)),
             _ => None,
         }
@@ -249,29 +288,65 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
         let _ = c.execute(&format!("ALTER TABLE deploys ADD COLUMN {col} INTEGER"), []);
     }
     // Migration: column added after the first release.
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN public INTEGER NOT NULL DEFAULT 0", []);
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN public INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     let _ = c.execute("ALTER TABLE projects ADD COLUMN memory_mb INTEGER", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN cpus REAL", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", []);
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     let _ = c.execute("ALTER TABLE projects ADD COLUMN mcp_last_used INTEGER", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN service INTEGER NOT NULL DEFAULT 0", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN mounts TEXT NOT NULL DEFAULT '[]'", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT ''", []);
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN service INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN mounts TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     let _ = c.execute("ALTER TABLE projects ADD COLUMN volume TEXT", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN autostart INTEGER NOT NULL DEFAULT 1", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN auto_domain INTEGER NOT NULL DEFAULT 1", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN docker_access INTEGER NOT NULL DEFAULT 0", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN links TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN autostart INTEGER NOT NULL DEFAULT 1",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN auto_domain INTEGER NOT NULL DEFAULT 1",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN docker_access INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN links TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
     let _ = c.execute("ALTER TABLE projects ADD COLUMN alias TEXT", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN command TEXT NOT NULL DEFAULT '[]'", []);
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN entrypoint TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN command TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN entrypoint TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
     let _ = c.execute("ALTER TABLE projects ADD COLUMN build TEXT", []);
     // Projects of several containers: the containers stay rows of `projects` (nothing of the
     // projects of one container changes), the project itself is a row of `stacks`.
     let _ = c.execute("ALTER TABLE projects ADD COLUMN stack TEXT", []);
     // Containers created outside DevHub: those it follows in a project (« Suivre »), by their
     // Docker name, and what the ones it took over (« Reprendre ») kept of their old life.
-    let _ = c.execute("ALTER TABLE projects ADD COLUMN networks TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN networks TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
     let _ = c.execute("ALTER TABLE projects ADD COLUMN taken_from TEXT", []);
     // Addresses let through the private TCP/UDP ports of a project (`portguard`): `ip` is an
     // IPv4 address or an IPv6 /64, `project` the project (or container alone) they open.
@@ -308,33 +383,51 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     )?;
     // Free names (« Le Fournil ») shown instead of the identifiers, which stay as they were.
     for t in ["projects", "stacks", "shared_networks"] {
-        let _ = c.execute(&format!("ALTER TABLE {t} ADD COLUMN title TEXT NOT NULL DEFAULT ''"), []);
+        let _ = c.execute(
+            &format!("ALTER TABLE {t} ADD COLUMN title TEXT NOT NULL DEFAULT ''"),
+            [],
+        );
     }
     // Only projects are pinned: a container of a project of several containers gives its pin
     // to its project (pins made before, containers that joined a project).
-    let _ = c.execute("ALTER TABLE stacks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", []);
+    let _ = c.execute(
+        "ALTER TABLE stacks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     // Variables given to all the containers of a project (`Stack.env`).
-    let _ = c.execute("ALTER TABLE stacks ADD COLUMN env TEXT NOT NULL DEFAULT '{}'", []);
+    let _ = c.execute(
+        "ALTER TABLE stacks ADD COLUMN env TEXT NOT NULL DEFAULT '{}'",
+        [],
+    );
     move_container_pins(&c)?;
     // Without a domain ("IP seule"), sign-in is by password: the session then names the profile.
     c.execute_batch("CREATE TABLE IF NOT EXISTS passwords(profile_id INTEGER PRIMARY KEY, hash TEXT NOT NULL, updated INTEGER NOT NULL)")?;
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN profile_id INTEGER", []);
     c.execute_batch("CREATE TABLE IF NOT EXISTS project_logos(name TEXT PRIMARY KEY, data BLOB NOT NULL, type TEXT NOT NULL, ver INTEGER NOT NULL)")?;
     // Icon chosen for a container of a project (else its role's).
-    c.execute_batch("CREATE TABLE IF NOT EXISTS container_icons(name TEXT PRIMARY KEY, icon TEXT NOT NULL)")?;
-    let _ = c.execute("ALTER TABLE images ADD COLUMN volumes TEXT NOT NULL DEFAULT ''", []);
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS container_icons(name TEXT PRIMARY KEY, icon TEXT NOT NULL)",
+    )?;
+    let _ = c.execute(
+        "ALTER TABLE images ADD COLUMN volumes TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     let _ = c.execute("ALTER TABLE passkeys ADD COLUMN last_used INTEGER", []);
     let _ = c.execute("ALTER TABLE sessions ADD COLUMN passkey_id INTEGER", []);
     // A session opened on a project's own domain (proxy.rs handoff) lives as long as the
     // DevHub session it came from: signing out of DevHub closes it too. Those opened before
     // can't be told apart: when the column arrives, everyone signs in again once.
-    if c.execute("ALTER TABLE sessions ADD COLUMN parent TEXT", []).is_ok() {
+    if c.execute("ALTER TABLE sessions ADD COLUMN parent TEXT", [])
+        .is_ok()
+    {
         c.execute("DELETE FROM sessions", [])?;
     }
     // Such a session only opens its own domain (`host`), never the dashboard: a code that
     // reached the wrong server gives nothing more than that domain. Those opened before
     // had no host: they go, and the domain asks DevHub again.
-    if c.execute("ALTER TABLE sessions ADD COLUMN host TEXT", []).is_ok() {
+    if c.execute("ALTER TABLE sessions ADD COLUMN host TEXT", [])
+        .is_ok()
+    {
         c.execute("DELETE FROM sessions WHERE parent IS NOT NULL", [])?;
     }
     // When the session was opened: the riskiest actions want a recent sign-in (`auth::recent`).
@@ -344,17 +437,27 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     if setting(&c, "sessions_hashed").is_none() {
         let rows: Vec<(String, Option<String>)> = {
             let mut q = c.prepare("SELECT token, parent FROM sessions")?;
-            let r = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(Result::ok).collect();
+            let r = q
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .filter_map(Result::ok)
+                .collect();
             r
         };
         let tx = c.unchecked_transaction()?;
         for (token, parent) in rows {
             tx.execute(
                 "UPDATE sessions SET token=?1, parent=?2 WHERE token=?3",
-                params![session_key(&token), parent.as_deref().map(session_key), token],
+                params![
+                    session_key(&token),
+                    parent.as_deref().map(session_key),
+                    token
+                ],
             )?;
         }
-        tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('sessions_hashed', '1')", [])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES ('sessions_hashed', '1')",
+            [],
+        )?;
         tx.commit()?;
     }
     c.execute_batch(
@@ -380,7 +483,10 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     // Profile pictures: the image itself, its type, and a version for cache busting (0 = none).
     let _ = c.execute("ALTER TABLE profiles ADD COLUMN avatar BLOB", []);
     let _ = c.execute("ALTER TABLE profiles ADD COLUMN avatar_type TEXT", []);
-    let _ = c.execute("ALTER TABLE profiles ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0", []);
+    let _ = c.execute(
+        "ALTER TABLE profiles ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     // The admin MCP used to be a secret URL; it is now OAuth on a fixed URL. An install that
     // had it enabled keeps Claude's access enabled.
     if setting(&c, "admin_mcp_token").is_some() {
@@ -388,7 +494,10 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
         set_setting(&c, "admin_mcp_token", None)?;
     }
     // Profiles arrived after single-user installs: the existing passkeys belong to the owner (profile 1).
-    let _ = c.execute("ALTER TABLE passkeys ADD COLUMN profile_id INTEGER NOT NULL DEFAULT 1", []);
+    let _ = c.execute(
+        "ALTER TABLE passkeys ADD COLUMN profile_id INTEGER NOT NULL DEFAULT 1",
+        [],
+    );
     c.execute(
         "INSERT OR IGNORE INTO profiles(id, name, admin, all_projects, can_manage, can_shell, created_at) VALUES (1, 'Propriétaire', 1, 1, 1, 1, ?1)",
         [now()],
@@ -427,7 +536,10 @@ impl Profile {
     /// `project`: a container (a row of `projects`) or a project of several containers.
     pub fn sees(&self, project: &str) -> bool {
         let has = |n: &str| self.projects.iter().any(|p| p == n);
-        self.admin || self.all_projects || has(project) || self.stacks.get(project).is_some_and(|s| has(s))
+        self.admin
+            || self.all_projects
+            || has(project)
+            || self.stacks.get(project).is_some_and(|s| has(s))
     }
     pub fn manages(&self, project: &str) -> bool {
         self.sees(project) && (self.admin || self.can_manage)
@@ -437,7 +549,11 @@ impl Profile {
     }
     /// Name written in the audit log: "owner" for the owner (as before profiles), the profile name otherwise.
     pub fn actor(&self) -> String {
-        if self.is_owner() { "owner".into() } else { self.name.clone() }
+        if self.is_owner() {
+            "owner".into()
+        } else {
+            self.name.clone()
+        }
     }
     pub fn role(&self) -> &'static str {
         if self.is_owner() {
@@ -471,30 +587,58 @@ fn row_to_profile(r: &rusqlite::Row) -> rusqlite::Result<Profile> {
 
 /// Container → project of several containers, for `Profile::stacks`.
 fn stack_map(c: &Connection) -> BTreeMap<String, String> {
-    let Ok(mut s) = c.prepare("SELECT name, stack FROM projects WHERE stack IS NOT NULL") else { return BTreeMap::new() };
-    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare("SELECT name, stack FROM projects WHERE stack IS NOT NULL") else {
+        return BTreeMap::new();
+    };
+    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
 }
 
-const PROFILE_COLS: &str = "id, name, admin, all_projects, projects, can_manage, can_shell, created_at, avatar_ver";
+const PROFILE_COLS: &str =
+    "id, name, admin, all_projects, projects, can_manage, can_shell, created_at, avatar_ver";
 
 pub fn profiles(c: &Connection) -> Vec<Profile> {
-    let Ok(mut s) = c.prepare(&format!("SELECT {PROFILE_COLS} FROM profiles ORDER BY id")) else { return Vec::new() };
+    let Ok(mut s) = c.prepare(&format!("SELECT {PROFILE_COLS} FROM profiles ORDER BY id")) else {
+        return Vec::new();
+    };
     let stacks = stack_map(c);
     s.query_map([], row_to_profile)
-        .map(|rows| rows.filter_map(Result::ok).map(|p| Profile { stacks: stacks.clone(), ..p }).collect())
+        .map(|rows| {
+            rows.filter_map(Result::ok)
+                .map(|p| Profile {
+                    stacks: stacks.clone(),
+                    ..p
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 pub fn profile(c: &Connection, id: i64) -> Option<Profile> {
-    let p = c.query_row(&format!("SELECT {PROFILE_COLS} FROM profiles WHERE id=?1"), [id], row_to_profile).ok()?;
-    Some(Profile { stacks: stack_map(c), ..p })
+    let p = c
+        .query_row(
+            &format!("SELECT {PROFILE_COLS} FROM profiles WHERE id=?1"),
+            [id],
+            row_to_profile,
+        )
+        .ok()?;
+    Some(Profile {
+        stacks: stack_map(c),
+        ..p
+    })
 }
 
 /// Inserts (id 0) or updates a profile; the owner always keeps every right.
 pub fn save_profile(c: &Connection, p: &Profile) -> anyhow::Result<i64> {
     let owner = p.id == OWNER;
     let projects = serde_json::to_string(&p.projects)?;
-    let flags = (owner || p.admin, owner || p.all_projects, owner || p.can_manage, owner || p.can_shell);
+    let flags = (
+        owner || p.admin,
+        owner || p.all_projects,
+        owner || p.can_manage,
+        owner || p.can_shell,
+    );
     if p.id == 0 {
         c.execute(
             "INSERT INTO profiles(name, admin, all_projects, projects, can_manage, can_shell, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -510,7 +654,6 @@ pub fn save_profile(c: &Connection, p: &Profile) -> anyhow::Result<i64> {
     }
 }
 
-
 /// Drops a deleted or renamed project from every profile's list.
 pub fn rename_in_profiles(c: &Connection, old: &str, new: Option<&str>) {
     for mut p in profiles(c) {
@@ -524,12 +667,15 @@ pub fn rename_in_profiles(c: &Connection, old: &str, new: Option<&str>) {
     }
 }
 
-
 /// Profile an unexpired invitation is for.
 pub fn invite_profile(c: &Connection, token: &str) -> Option<(i64, i64)> {
-    c.query_row("SELECT profile_id, expires FROM invites WHERE token=?1 AND expires > ?2", params![token, now()], |r| Ok((r.get(0)?, r.get(1)?))).ok()
+    c.query_row(
+        "SELECT profile_id, expires FROM invites WHERE token=?1 AND expires > ?2",
+        params![token, now()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .ok()
 }
-
 
 pub fn delete_invite(c: &Connection, token: &str) {
     let _ = c.execute("DELETE FROM invites WHERE token=?1", [token]);
@@ -598,7 +744,9 @@ fn row_to_project(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         alias: r.get(21)?,
         command: serde_json::from_str(&r.get::<_, String>(22)?).unwrap_or_default(),
         entrypoint: serde_json::from_str(&r.get::<_, String>(23)?).unwrap_or_default(),
-        build: r.get::<_, Option<String>>(24)?.and_then(|b| serde_json::from_str(&b).ok()),
+        build: r
+            .get::<_, Option<String>>(24)?
+            .and_then(|b| serde_json::from_str(&b).ok()),
         stack: r.get(25)?,
         networks: serde_json::from_str(&r.get::<_, String>(26)?).unwrap_or_default(),
         taken_from: r.get(27)?,
@@ -617,13 +765,21 @@ pub fn list_projects(c: &Connection) -> anyhow::Result<Vec<Project>> {
 }
 
 pub fn get_project(c: &Connection, name: &str) -> anyhow::Result<Option<Project>> {
-    Ok(c.query_row(&format!("SELECT {COLS} FROM projects WHERE name=?1"), [name], row_to_project)
-        .optional()?)
+    Ok(c.query_row(
+        &format!("SELECT {COLS} FROM projects WHERE name=?1"),
+        [name],
+        row_to_project,
+    )
+    .optional()?)
 }
 
 pub fn project_by_token(c: &Connection, token: &str) -> anyhow::Result<Option<Project>> {
-    Ok(c.query_row(&format!("SELECT {COLS} FROM projects WHERE mcp_token=?1"), [token], row_to_project)
-        .optional()?)
+    Ok(c.query_row(
+        &format!("SELECT {COLS} FROM projects WHERE mcp_token=?1"),
+        [token],
+        row_to_project,
+    )
+    .optional()?)
 }
 
 pub fn save_project(c: &Connection, p: &Project) -> anyhow::Result<()> {
@@ -671,7 +827,10 @@ pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("DELETE FROM projects WHERE name=?1", [name])?;
     c.execute("DELETE FROM domains WHERE project=?1", [name])?;
     // A container may bear its project's name: the project's logo stays.
-    c.execute("DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)", [name])?;
+    c.execute(
+        "DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)",
+        [name],
+    )?;
     c.execute("DELETE FROM container_icons WHERE name=?1", [name])?;
     c.execute("DELETE FROM followed WHERE project=?1", [name])?;
     Ok(())
@@ -681,16 +840,43 @@ pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
 /// domains, colour, logo and the profiles that may see it.
 pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()> {
     let tx = c.unchecked_transaction()?;
-    tx.execute("UPDATE projects SET name=?2, volume=COALESCE(volume, ?3) WHERE name=?1", params![old, new, crate::docker::volume_name(old)])?;
-    tx.execute("UPDATE domains SET project=?2 WHERE project=?1", params![old, new])?;
+    tx.execute(
+        "UPDATE projects SET name=?2, volume=COALESCE(volume, ?3) WHERE name=?1",
+        params![old, new, crate::docker::volume_name(old)],
+    )?;
+    tx.execute(
+        "UPDATE domains SET project=?2 WHERE project=?1",
+        params![old, new],
+    )?;
     // A container named like its project leaves the project its colour and logo.
-    tx.execute("UPDATE project_colors SET name=?2 WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)", params![old, new])?;
-    tx.execute("UPDATE project_logos SET name=?2 WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)", params![old, new])?;
-    tx.execute("UPDATE container_icons SET name=?2 WHERE name=?1", params![old, new])?;
-    tx.execute("UPDATE metrics SET scope=?2 WHERE scope=?1", params![old, new])?;
-    tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
-    tx.execute("UPDATE stack_routes SET project=?2 WHERE project=?1", params![old, new])?;
-    tx.execute("UPDATE followed SET project=?2 WHERE project=?1", params![old, new])?;
+    tx.execute(
+        "UPDATE project_colors SET name=?2 WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)",
+        params![old, new],
+    )?;
+    tx.execute(
+        "UPDATE project_logos SET name=?2 WHERE name=?1 AND name NOT IN (SELECT name FROM stacks)",
+        params![old, new],
+    )?;
+    tx.execute(
+        "UPDATE container_icons SET name=?2 WHERE name=?1",
+        params![old, new],
+    )?;
+    tx.execute(
+        "UPDATE metrics SET scope=?2 WHERE scope=?1",
+        params![old, new],
+    )?;
+    tx.execute(
+        "UPDATE stacks SET entry=?2 WHERE entry=?1",
+        params![old, new],
+    )?;
+    tx.execute(
+        "UPDATE stack_routes SET project=?2 WHERE project=?1",
+        params![old, new],
+    )?;
+    tx.execute(
+        "UPDATE followed SET project=?2 WHERE project=?1",
+        params![old, new],
+    )?;
     // The openings of its private ports follow it (a container of a project leaves its
     // project's, even under the same name).
     tx.execute("UPDATE port_access SET project=?2 WHERE project=?1 AND NOT EXISTS (SELECT 1 FROM projects WHERE name=?2 AND stack IS NOT NULL)", params![old, new])?;
@@ -734,15 +920,25 @@ fn row_to_stack(r: &rusqlite::Row) -> rusqlite::Result<Stack> {
     })
 }
 
-const STACK_COLS: &str = "name, description, entry, memory_mb, cpus, created_at, title, pinned, env";
+const STACK_COLS: &str =
+    "name, description, entry, memory_mb, cpus, created_at, title, pinned, env";
 
 pub fn list_stacks(c: &Connection) -> Vec<Stack> {
-    let Ok(mut s) = c.prepare(&format!("SELECT {STACK_COLS} FROM stacks ORDER BY name")) else { return Vec::new() };
-    s.query_map([], row_to_stack).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare(&format!("SELECT {STACK_COLS} FROM stacks ORDER BY name")) else {
+        return Vec::new();
+    };
+    s.query_map([], row_to_stack)
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 pub fn get_stack(c: &Connection, name: &str) -> Option<Stack> {
-    c.query_row(&format!("SELECT {STACK_COLS} FROM stacks WHERE name=?1"), [name], row_to_stack).ok()
+    c.query_row(
+        &format!("SELECT {STACK_COLS} FROM stacks WHERE name=?1"),
+        [name],
+        row_to_stack,
+    )
+    .ok()
 }
 
 pub fn save_stack(c: &Connection, s: &Stack) -> anyhow::Result<()> {
@@ -759,8 +955,14 @@ pub fn delete_stack(c: &Connection, name: &str) -> anyhow::Result<()> {
     c.execute("DELETE FROM stack_routes WHERE stack=?1", [name])?;
     c.execute("DELETE FROM stacks WHERE name=?1", [name])?;
     c.execute("DELETE FROM followed WHERE project=?1", [name])?;
-    c.execute("DELETE FROM project_colors WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
-    c.execute("DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM projects)", [name])?;
+    c.execute(
+        "DELETE FROM project_colors WHERE name=?1 AND name NOT IN (SELECT name FROM projects)",
+        [name],
+    )?;
+    c.execute(
+        "DELETE FROM project_logos WHERE name=?1 AND name NOT IN (SELECT name FROM projects)",
+        [name],
+    )?;
     Ok(())
 }
 
@@ -768,17 +970,29 @@ pub fn delete_stack(c: &Connection, name: &str) -> anyhow::Result<()> {
 
 /// Every followed container (its Docker name) and the project it is shown in.
 pub fn followed(c: &Connection) -> Vec<(String, String)> {
-    let Ok(mut s) = c.prepare("SELECT container, project FROM followed ORDER BY container") else { return Vec::new() };
-    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare("SELECT container, project FROM followed ORDER BY container") else {
+        return Vec::new();
+    };
+    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 /// The project a container created outside DevHub is followed in, if any.
 pub fn followed_in(c: &Connection, container: &str) -> Option<String> {
-    c.query_row("SELECT project FROM followed WHERE container=?1", [container], |r| r.get(0)).ok()
+    c.query_row(
+        "SELECT project FROM followed WHERE container=?1",
+        [container],
+        |r| r.get(0),
+    )
+    .ok()
 }
 
 pub fn follow(c: &Connection, container: &str, project: &str) -> anyhow::Result<()> {
-    c.execute("INSERT OR REPLACE INTO followed(container, project, created_at) VALUES (?1,?2,?3)", params![container, project, now()])?;
+    c.execute(
+        "INSERT OR REPLACE INTO followed(container, project, created_at) VALUES (?1,?2,?3)",
+        params![container, project, now()],
+    )?;
     Ok(())
 }
 
@@ -788,15 +1002,25 @@ pub fn unfollow(c: &Connection, container: &str) {
 
 /// Containers created outside DevHub hidden from the projects list.
 pub fn hidden_containers(c: &Connection) -> std::collections::HashSet<String> {
-    let Ok(mut s) = c.prepare("SELECT container FROM hidden_containers") else { return Default::default() };
-    s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare("SELECT container FROM hidden_containers") else {
+        return Default::default();
+    };
+    s.query_map([], |r| r.get(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 pub fn set_hidden(c: &Connection, container: &str, hidden: bool) -> anyhow::Result<()> {
     if hidden {
-        c.execute("INSERT OR IGNORE INTO hidden_containers(container) VALUES (?1)", [container])?;
+        c.execute(
+            "INSERT OR IGNORE INTO hidden_containers(container) VALUES (?1)",
+            [container],
+        )?;
     } else {
-        c.execute("DELETE FROM hidden_containers WHERE container=?1", [container])?;
+        c.execute(
+            "DELETE FROM hidden_containers WHERE container=?1",
+            [container],
+        )?;
     }
     Ok(())
 }
@@ -815,19 +1039,37 @@ pub struct SharedNet {
 
 impl SharedNet {
     pub fn label(&self) -> &str {
-        if self.title.trim().is_empty() { &self.name } else { &self.title }
+        if self.title.trim().is_empty() {
+            &self.name
+        } else {
+            &self.title
+        }
     }
 }
 
 pub fn shared_networks(c: &Connection) -> Vec<SharedNet> {
-    let Ok(mut s) = c.prepare("SELECT name, description, created_at, title FROM shared_networks ORDER BY name") else { return Vec::new() };
-    s.query_map([], |r| Ok(SharedNet { name: r.get(0)?, description: r.get(1)?, created_at: r.get(2)?, title: r.get(3)? }))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+    let Ok(mut s) =
+        c.prepare("SELECT name, description, created_at, title FROM shared_networks ORDER BY name")
+    else {
+        return Vec::new();
+    };
+    s.query_map([], |r| {
+        Ok(SharedNet {
+            name: r.get(0)?,
+            description: r.get(1)?,
+            created_at: r.get(2)?,
+            title: r.get(3)?,
+        })
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 pub fn add_shared_network(c: &Connection, n: &SharedNet) -> anyhow::Result<()> {
-    c.execute("INSERT INTO shared_networks(name, description, created_at, title) VALUES (?1,?2,?3,?4)", params![n.name, n.description, n.created_at, n.title])?;
+    c.execute(
+        "INSERT INTO shared_networks(name, description, created_at, title) VALUES (?1,?2,?3,?4)",
+        params![n.name, n.description, n.created_at, n.title],
+    )?;
     Ok(())
 }
 
@@ -860,14 +1102,24 @@ pub struct NetPreset {
 }
 
 pub fn net_presets(c: &Connection) -> Vec<NetPreset> {
-    let Ok(mut s) = c.prepare("SELECT data FROM net_presets ORDER BY name") else { return Vec::new() };
+    let Ok(mut s) = c.prepare("SELECT data FROM net_presets ORDER BY name") else {
+        return Vec::new();
+    };
     s.query_map([], |r| r.get::<_, String>(0))
-        .map(|rows| rows.filter_map(Result::ok).filter_map(|d| serde_json::from_str(&d).ok()).collect())
+        .map(|rows| {
+            rows.filter_map(Result::ok)
+                .filter_map(|d| serde_json::from_str(&d).ok())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 pub fn net_preset(c: &Connection, name: &str) -> Option<NetPreset> {
-    let d: String = c.query_row("SELECT data FROM net_presets WHERE name=?1", [name], |r| r.get(0)).ok()?;
+    let d: String = c
+        .query_row("SELECT data FROM net_presets WHERE name=?1", [name], |r| {
+            r.get(0)
+        })
+        .ok()?;
     serde_json::from_str(&d).ok()
 }
 
@@ -887,20 +1139,33 @@ pub fn remove_net_preset(c: &Connection, name: &str) -> anyhow::Result<()> {
 
 /// The containers of a project of several containers, by name.
 pub fn stack_members(c: &Connection, stack: &str) -> Vec<Project> {
-    list_projects(c).unwrap_or_default().into_iter().filter(|p| p.stack.as_deref() == Some(stack)).collect()
+    list_projects(c)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.stack.as_deref() == Some(stack))
+        .collect()
 }
 
 /// The container served on the project's address: the one chosen, else the first one with a
 /// web port (a front before an API: "web", "front", "app" first).
 pub fn stack_entry(stack: &Stack, members: &[Project]) -> Option<Project> {
-    if let Some(e) = stack.entry.as_deref().and_then(|e| members.iter().find(|m| m.name == e)) {
+    if let Some(e) = stack
+        .entry
+        .as_deref()
+        .and_then(|e| members.iter().find(|m| m.name == e))
+    {
         return Some(e.clone());
     }
     let web = |m: &&Project| m.first_http().is_some();
     members
         .iter()
         .filter(web)
-        .find(|m| matches!(m.short_name(), "web" | "front" | "frontend" | "app" | "site"))
+        .find(|m| {
+            matches!(
+                m.short_name(),
+                "web" | "front" | "frontend" | "app" | "site"
+            )
+        })
         .or_else(|| members.iter().find(web))
         .cloned()
 }
@@ -919,9 +1184,17 @@ pub struct Route {
 /// The project's paths, longest first (the one that matches first).
 pub fn routes_of(c: &Connection, stack: &str) -> Vec<Route> {
     let Ok(mut s) = c.prepare("SELECT stack, path, project, port, strip FROM stack_routes WHERE stack=?1 ORDER BY length(path) DESC, path") else { return Vec::new() };
-    s.query_map([stack], |r| Ok(Route { stack: r.get(0)?, path: r.get(1)?, project: r.get(2)?, port: r.get(3)?, strip: r.get::<_, i64>(4)? != 0 }))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+    s.query_map([stack], |r| {
+        Ok(Route {
+            stack: r.get(0)?,
+            path: r.get(1)?,
+            project: r.get(2)?,
+            port: r.get(3)?,
+            strip: r.get::<_, i64>(4)? != 0,
+        })
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 pub fn add_route(c: &Connection, r: &Route) -> anyhow::Result<()> {
@@ -933,12 +1206,20 @@ pub fn add_route(c: &Connection, r: &Route) -> anyhow::Result<()> {
 }
 
 pub fn remove_route(c: &Connection, stack: &str, path: &str) -> anyhow::Result<bool> {
-    Ok(c.execute("DELETE FROM stack_routes WHERE stack=?1 AND path=?2", params![stack, path])? > 0)
+    Ok(c.execute(
+        "DELETE FROM stack_routes WHERE stack=?1 AND path=?2",
+        params![stack, path],
+    )? > 0)
 }
 
 /// The route a request path goes to, if any: "/api" matches "/api" and "/api/…", not "/apis".
 pub fn route_for<'a>(routes: &'a [Route], path: &str) -> Option<&'a Route> {
-    routes.iter().find(|r| path == r.path || path.strip_prefix(r.path.as_str()).is_some_and(|rest| rest.starts_with('/')))
+    routes.iter().find(|r| {
+        path == r.path
+            || path
+                .strip_prefix(r.path.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 /// The path the container sees: without the route's prefix when it strips it ("/api/x" → "/x").
@@ -947,7 +1228,11 @@ pub fn routed_path(r: &Route, path: &str) -> String {
         return path.to_string();
     }
     let rest = path.strip_prefix(r.path.as_str()).unwrap_or(path);
-    if rest.is_empty() { "/".into() } else { rest.to_string() }
+    if rest.is_empty() {
+        "/".into()
+    } else {
+        rest.to_string()
+    }
 }
 
 /// What already holds a name that a new project or container wants: a container, or a project
@@ -963,38 +1248,60 @@ pub fn name_in_use(c: &Connection, name: &str) -> Option<&'static str> {
 }
 
 pub fn set_color(c: &Connection, name: &str, hue: i64) -> anyhow::Result<()> {
-    c.execute("INSERT OR REPLACE INTO project_colors(name, hue) VALUES (?1,?2)", params![name, hue.rem_euclid(360)])?;
+    c.execute(
+        "INSERT OR REPLACE INTO project_colors(name, hue) VALUES (?1,?2)",
+        params![name, hue.rem_euclid(360)],
+    )?;
     Ok(())
 }
 
 /// Version of each project's logo (bumped on change, for caching), by project.
 pub fn logo_versions(c: &Connection) -> std::collections::HashMap<String, i64> {
-    let Ok(mut s) = c.prepare("SELECT name, ver FROM project_logos") else { return Default::default() };
-    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare("SELECT name, ver FROM project_logos") else {
+        return Default::default();
+    };
+    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
 }
 
 /// Icon chosen for each container that has one (`web::stack::CONTAINER_ICONS`).
 pub fn container_icons(c: &Connection) -> std::collections::HashMap<String, String> {
-    let Ok(mut s) = c.prepare("SELECT name, icon FROM container_icons") else { return Default::default() };
-    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare("SELECT name, icon FROM container_icons") else {
+        return Default::default();
+    };
+    s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
 }
 
 /// None: back to the icon of its role.
 pub fn set_container_icon(c: &Connection, name: &str, icon: Option<&str>) -> anyhow::Result<()> {
     match icon {
-        Some(i) => c.execute("INSERT OR REPLACE INTO container_icons(name, icon) VALUES (?1,?2)", params![name, i])?,
+        Some(i) => c.execute(
+            "INSERT OR REPLACE INTO container_icons(name, icon) VALUES (?1,?2)",
+            params![name, i],
+        )?,
         None => c.execute("DELETE FROM container_icons WHERE name=?1", [name])?,
     };
     Ok(())
 }
 
 pub fn logo(c: &Connection, name: &str) -> Option<(Vec<u8>, String)> {
-    c.query_row("SELECT data, type FROM project_logos WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?))).ok()
+    c.query_row(
+        "SELECT data, type FROM project_logos WHERE name=?1",
+        [name],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .ok()
 }
 
 pub fn set_logo(c: &Connection, name: &str, image: Option<(&[u8], &str)>) -> anyhow::Result<()> {
     match image {
-        Some((data, typ)) => c.execute("INSERT OR REPLACE INTO project_logos(name, data, type, ver) VALUES (?1,?2,?3,?4)", params![name, data, typ, now()])?,
+        Some((data, typ)) => c.execute(
+            "INSERT OR REPLACE INTO project_logos(name, data, type, ver) VALUES (?1,?2,?3,?4)",
+            params![name, data, typ, now()],
+        )?,
         None => c.execute("DELETE FROM project_logos WHERE name=?1", [name])?,
     };
     Ok(())
@@ -1002,10 +1309,20 @@ pub fn set_logo(c: &Connection, name: &str, image: Option<(&[u8], &str)>) -> any
 
 /// Host port for a public TCP port: the container port itself if no project uses it,
 /// else the next free one above. `releasing` = this project's current ports, reusable.
-pub fn allocate_public_port(c: &Connection, wanted: u16, extra_used: &[u16], releasing: &[PortMap]) -> anyhow::Result<u16> {
+pub fn allocate_public_port(
+    c: &Connection,
+    wanted: u16,
+    extra_used: &[u16],
+    releasing: &[PortMap],
+) -> anyhow::Result<u16> {
     let mut used: Vec<u16> = extra_used.to_vec();
     for p in list_projects(c)? {
-        used.extend(p.ports.iter().map(|m| m.host).filter(|h| !releasing.iter().any(|r| r.host == *h)));
+        used.extend(
+            p.ports
+                .iter()
+                .map(|m| m.host)
+                .filter(|h| !releasing.iter().any(|r| r.host == *h)),
+        );
     }
     (wanted..=u16::MAX)
         .find(|p| !used.contains(p))
@@ -1030,10 +1347,16 @@ pub fn audit(c: &Connection, actor: &str, action: &str, detail: &str) {
     );
 }
 
-pub fn audit_list(c: &Connection, limit: i64) -> anyhow::Result<Vec<(i64, String, String, String)>> {
-    let mut s = c.prepare("SELECT ts, actor, action, detail FROM audit ORDER BY id DESC LIMIT ?1")?;
+pub fn audit_list(
+    c: &Connection,
+    limit: i64,
+) -> anyhow::Result<Vec<(i64, String, String, String)>> {
+    let mut s =
+        c.prepare("SELECT ts, actor, action, detail FROM audit ORDER BY id DESC LIMIT ?1")?;
     let v = s
-        .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
         .collect::<Result<_, _>>()?;
     Ok(v)
 }
@@ -1066,13 +1389,26 @@ pub fn delete_passkey(c: &Connection, id: i64) -> anyhow::Result<()> {
 }
 
 /// A session opened with a passkey (`passkey_id`) or, without a domain, a password (`profile_id`).
-pub fn create_session(c: &Connection, token: &str, ttl: i64, passkey_id: Option<i64>, profile_id: Option<i64>) -> anyhow::Result<()> {
+pub fn create_session(
+    c: &Connection,
+    token: &str,
+    ttl: i64,
+    passkey_id: Option<i64>,
+    profile_id: Option<i64>,
+) -> anyhow::Result<()> {
     create_session_from(c, token, ttl, passkey_id, profile_id, None)
 }
 
 /// A session of a project's own domain `host`: it ends with `parent` (see the `parent`
 /// column) and opens nothing but that domain.
-pub fn create_session_from(c: &Connection, token: &str, ttl: i64, passkey_id: Option<i64>, profile_id: Option<i64>, parent: Option<(&str, &str)>) -> anyhow::Result<()> {
+pub fn create_session_from(
+    c: &Connection,
+    token: &str,
+    ttl: i64,
+    passkey_id: Option<i64>,
+    profile_id: Option<i64>,
+    parent: Option<(&str, &str)>,
+) -> anyhow::Result<()> {
     c.execute("DELETE FROM sessions WHERE expires < ?1", [now()])?;
     c.execute("DELETE FROM sessions WHERE parent IS NOT NULL AND parent NOT IN (SELECT token FROM sessions)", [])?;
     c.execute(
@@ -1093,18 +1429,30 @@ pub fn set_password(c: &Connection, profile_id: i64, hash: &str) -> anyhow::Resu
 
 /// (profile, hash) of every profile that has a password.
 pub fn passwords(c: &Connection) -> Vec<(i64, String)> {
-    let Ok(mut s) = c.prepare("SELECT profile_id, hash FROM passwords ORDER BY profile_id") else { return Vec::new() };
-    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    let Ok(mut s) = c.prepare("SELECT profile_id, hash FROM passwords ORDER BY profile_id") else {
+        return Vec::new();
+    };
+    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 /// When updated (None = no password).
 pub fn password_updated(c: &Connection, profile_id: i64) -> Option<i64> {
-    c.query_row("SELECT updated FROM passwords WHERE profile_id=?1", [profile_id], |r| r.get(0)).ok()
+    c.query_row(
+        "SELECT updated FROM passwords WHERE profile_id=?1",
+        [profile_id],
+        |r| r.get(0),
+    )
+    .ok()
 }
 
 /// A new password signs out the profile's other password sessions.
 pub fn drop_password_sessions(c: &Connection, profile_id: i64, keep: &str) -> anyhow::Result<()> {
-    c.execute("DELETE FROM sessions WHERE passkey_id IS NULL AND profile_id=?1 AND token != ?2", params![profile_id, session_key(keep)])?;
+    c.execute(
+        "DELETE FROM sessions WHERE passkey_id IS NULL AND profile_id=?1 AND token != ?2",
+        params![profile_id, session_key(keep)],
+    )?;
     Ok(())
 }
 
@@ -1139,16 +1487,25 @@ pub fn session_created(c: &Connection, token: &str) -> Option<i64> {
 }
 
 pub fn delete_session(c: &Connection, token: &str) {
-    let _ = c.execute("DELETE FROM sessions WHERE token=?1 OR parent=?1", [session_key(token)]);
+    let _ = c.execute(
+        "DELETE FROM sessions WHERE token=?1 OR parent=?1",
+        [session_key(token)],
+    );
 }
 
 pub fn setting(c: &Connection, key: &str) -> Option<String> {
-    c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).ok()
+    c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+        r.get(0)
+    })
+    .ok()
 }
 
 pub fn set_setting(c: &Connection, key: &str, value: Option<&str>) -> anyhow::Result<()> {
     match value {
-        Some(v) => c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?1,?2)", params![key, v])?,
+        Some(v) => c.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES (?1,?2)",
+            params![key, v],
+        )?,
         None => c.execute("DELETE FROM settings WHERE key=?1", [key])?,
     };
     Ok(())
@@ -1156,23 +1513,37 @@ pub fn set_setting(c: &Connection, key: &str, value: Option<&str>) -> anyhow::Re
 
 /// Custom domains (e.g. app.example.com) pointing at one port of a project.
 pub fn domains_of(c: &Connection, project: &str) -> Vec<(String, u16)> {
-    let Ok(mut s) = c.prepare("SELECT host, port FROM domains WHERE project=?1 ORDER BY host") else { return Vec::new() };
+    let Ok(mut s) = c.prepare("SELECT host, port FROM domains WHERE project=?1 ORDER BY host")
+    else {
+        return Vec::new();
+    };
     s.query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
 }
 
 pub fn domain(c: &Connection, host: &str) -> Option<(String, u16)> {
-    c.query_row("SELECT project, port FROM domains WHERE host=?1", [host], |r| Ok((r.get(0)?, r.get(1)?))).ok()
+    c.query_row(
+        "SELECT project, port FROM domains WHERE host=?1",
+        [host],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .ok()
 }
 
 pub fn add_domain(c: &Connection, host: &str, project: &str, port: u16) -> anyhow::Result<()> {
-    c.execute("INSERT INTO domains(host, project, port) VALUES (?1,?2,?3)", params![host, project, port])?;
+    c.execute(
+        "INSERT INTO domains(host, project, port) VALUES (?1,?2,?3)",
+        params![host, project, port],
+    )?;
     Ok(())
 }
 
 pub fn remove_domain(c: &Connection, host: &str, project: &str) -> anyhow::Result<bool> {
-    Ok(c.execute("DELETE FROM domains WHERE host=?1 AND project=?2", params![host, project])? > 0)
+    Ok(c.execute(
+        "DELETE FROM domains WHERE host=?1 AND project=?2",
+        params![host, project],
+    )? > 0)
 }
 
 pub struct PasskeyRow {
@@ -1184,23 +1555,44 @@ pub struct PasskeyRow {
 }
 
 pub fn passkey_rows(c: &Connection) -> Vec<PasskeyRow> {
-    let Ok(mut s) = c.prepare("SELECT id, name, created_at, last_used, profile_id FROM passkeys ORDER BY id") else { return Vec::new() };
-    s.query_map([], |r| Ok(PasskeyRow { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)?, last_used: r.get(3)?, profile_id: r.get(4)? }))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+    let Ok(mut s) =
+        c.prepare("SELECT id, name, created_at, last_used, profile_id FROM passkeys ORDER BY id")
+    else {
+        return Vec::new();
+    };
+    s.query_map([], |r| {
+        Ok(PasskeyRow {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            created_at: r.get(2)?,
+            last_used: r.get(3)?,
+            profile_id: r.get(4)?,
+        })
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 pub fn passkey_used(c: &Connection, id: i64) {
-    let _ = c.execute("UPDATE passkeys SET last_used=?1 WHERE id=?2", params![now(), id]);
+    let _ = c.execute(
+        "UPDATE passkeys SET last_used=?1 WHERE id=?2",
+        params![now(), id],
+    );
 }
 
 pub fn set_pinned(c: &Connection, name: &str, pinned: bool) -> anyhow::Result<()> {
-    c.execute("UPDATE projects SET pinned=?1 WHERE name=?2", params![pinned as i64, name])?;
+    c.execute(
+        "UPDATE projects SET pinned=?1 WHERE name=?2",
+        params![pinned as i64, name],
+    )?;
     Ok(())
 }
 
 pub fn set_stack_pinned(c: &Connection, name: &str, pinned: bool) -> anyhow::Result<()> {
-    c.execute("UPDATE stacks SET pinned=?1 WHERE name=?2", params![pinned as i64, name])?;
+    c.execute(
+        "UPDATE stacks SET pinned=?1 WHERE name=?2",
+        params![pinned as i64, name],
+    )?;
     Ok(())
 }
 
@@ -1211,36 +1603,64 @@ pub fn move_container_pins(c: &Connection) -> anyhow::Result<()> {
         "UPDATE stacks SET pinned=1 WHERE name IN (SELECT stack FROM projects WHERE pinned=1 AND stack IS NOT NULL AND stack != '')",
         [],
     )?;
-    c.execute("UPDATE projects SET pinned=0 WHERE pinned=1 AND stack IS NOT NULL AND stack != ''", [])?;
+    c.execute(
+        "UPDATE projects SET pinned=0 WHERE pinned=1 AND stack IS NOT NULL AND stack != ''",
+        [],
+    )?;
     Ok(())
 }
 
 pub fn touch_mcp(c: &Connection, name: &str) {
-    let _ = c.execute("UPDATE projects SET mcp_last_used=?1 WHERE name=?2", params![now(), name]);
+    let _ = c.execute(
+        "UPDATE projects SET mcp_last_used=?1 WHERE name=?2",
+        params![now(), name],
+    );
 }
 
 // --- Metrics history: one sample per minute per scope ("" = the whole server) ---
 
 pub fn metrics_insert(c: &Connection, ts: i64, rows: &[(String, f64, i64)]) {
     for (scope, cpu, mem) in rows {
-        let _ = c.execute("INSERT INTO metrics(ts, scope, cpu, mem) VALUES (?1,?2,?3,?4)", params![ts, scope, cpu, mem]);
+        let _ = c.execute(
+            "INSERT INTO metrics(ts, scope, cpu, mem) VALUES (?1,?2,?3,?4)",
+            params![ts, scope, cpu, mem],
+        );
     }
     let _ = c.execute("DELETE FROM metrics WHERE ts < ?1", [ts - 31 * 86400]);
 }
 
 /// Average CPU per bucket of `span` seconds from `since` (None = no sample), plus the
 /// peak sample (cpu, ts).
-pub fn metrics_series(c: &Connection, scope: &str, since: i64, span: i64, buckets: i64) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
+pub fn metrics_series(
+    c: &Connection,
+    scope: &str,
+    since: i64,
+    span: i64,
+    buckets: i64,
+) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
     series_of(c, "cpu", scope, since, span, buckets)
 }
 
 /// Same for the memory used (Mo).
-pub fn metrics_series_mem(c: &Connection, scope: &str, since: i64, span: i64, buckets: i64) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
+pub fn metrics_series_mem(
+    c: &Connection,
+    scope: &str,
+    since: i64,
+    span: i64,
+    buckets: i64,
+) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
     series_of(c, "mem", scope, since, span, buckets)
 }
 
 /// `col`: "cpu" or "mem" (never from a request).
-fn series_of(c: &Connection, col: &'static str, scope: &str, since: i64, span: i64, buckets: i64) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
+fn series_of(
+    c: &Connection,
+    col: &'static str,
+    scope: &str,
+    since: i64,
+    span: i64,
+    buckets: i64,
+) -> (Vec<Option<f64>>, Option<(f64, i64)>) {
     let mut out = vec![None; buckets as usize];
     if let Ok(mut s) = c.prepare(&format!("SELECT (ts - ?2) / ?3 AS b, AVG({col}) FROM metrics WHERE scope=?1 AND ts >= ?2 GROUP BY b")) {
         if let Ok(rows) = s.query_map(params![scope, since, span.max(1)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) {
@@ -1316,17 +1736,31 @@ fn audit_where(f: &AuditFilter) -> (String, Vec<rusqlite::types::Value>) {
     (w.join(" AND "), p)
 }
 
-pub fn audit_query(c: &Connection, f: &AuditFilter, limit: i64, offset: i64) -> (Vec<AuditRow>, i64) {
+pub fn audit_query(
+    c: &Connection,
+    f: &AuditFilter,
+    limit: i64,
+    offset: i64,
+) -> (Vec<AuditRow>, i64) {
     let (w, p) = audit_where(f);
     let total = c
-        .query_row(&format!("SELECT COUNT(*) FROM audit WHERE {w}"), rusqlite::params_from_iter(p.iter()), |r| r.get(0))
+        .query_row(
+            &format!("SELECT COUNT(*) FROM audit WHERE {w}"),
+            rusqlite::params_from_iter(p.iter()),
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     let sql = format!("SELECT ts, actor, action, detail FROM audit WHERE {w} ORDER BY ts DESC, id DESC LIMIT {limit} OFFSET {offset}");
     let rows = c
         .prepare(&sql)
         .and_then(|mut s| {
             s.query_map(rusqlite::params_from_iter(p.iter()), |r| {
-                Ok(AuditRow { ts: r.get(0)?, actor: r.get(1)?, action: r.get(2)?, detail: r.get(3)? })
+                Ok(AuditRow {
+                    ts: r.get(0)?,
+                    actor: r.get(1)?,
+                    action: r.get(2)?,
+                    detail: r.get(3)?,
+                })
             })
             .map(|rows| rows.filter_map(Result::ok).collect())
         })
@@ -1336,20 +1770,31 @@ pub fn audit_query(c: &Connection, f: &AuditFilter, limit: i64, offset: i64) -> 
 
 /// Entry count per actor for the filter chips (same project/period filter, any actor).
 pub fn audit_actor_counts(c: &Connection, f: &AuditFilter) -> Vec<(String, i64)> {
-    let f = AuditFilter { actor: None, project: f.project.clone(), since: f.since };
+    let f = AuditFilter {
+        actor: None,
+        project: f.project.clone(),
+        since: f.since,
+    };
     let (w, p) = audit_where(&f);
-    c.prepare(&format!("SELECT actor, COUNT(*) FROM audit WHERE {w} GROUP BY actor"))
-        .and_then(|mut s| {
-            s.query_map(rusqlite::params_from_iter(p.iter()), |r| Ok((r.get(0)?, r.get(1)?)))
-                .map(|rows| rows.filter_map(Result::ok).collect())
+    c.prepare(&format!(
+        "SELECT actor, COUNT(*) FROM audit WHERE {w} GROUP BY actor"
+    ))
+    .and_then(|mut s| {
+        s.query_map(rusqlite::params_from_iter(p.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?))
         })
-        .unwrap_or_default()
+        .map(|rows| rows.filter_map(Result::ok).collect())
+    })
+    .unwrap_or_default()
 }
 
 // ---------- OAuth (MCP authorization) ----------
 
 pub fn sha256_hex(s: &str) -> String {
-    openssl::sha::sha256(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    openssl::sha::sha256(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub struct OAuthClient {
@@ -1358,7 +1803,12 @@ pub struct OAuthClient {
     pub redirect_uris: Vec<String>,
 }
 
-pub fn add_oauth_client(c: &Connection, id: &str, name: &str, redirect_uris: &[String]) -> anyhow::Result<()> {
+pub fn add_oauth_client(
+    c: &Connection,
+    id: &str,
+    name: &str,
+    redirect_uris: &[String],
+) -> anyhow::Result<()> {
     // Registrations nobody authorized within a day are dropped (anyone may register a client).
     c.execute(
         "DELETE FROM oauth_clients WHERE created_at < ?1 AND id NOT IN (SELECT client_id FROM oauth_tokens)",
@@ -1382,14 +1832,29 @@ pub fn pending_oauth_clients(c: &Connection) -> i64 {
 }
 
 pub fn oauth_client(c: &Connection, id: &str) -> Option<OAuthClient> {
-    c.query_row("SELECT id, name, redirect_uris FROM oauth_clients WHERE id=?1", [id], |r| {
-        let uris: String = r.get(2)?;
-        Ok(OAuthClient { id: r.get(0)?, name: r.get(1)?, redirect_uris: serde_json::from_str(&uris).unwrap_or_default() })
-    })
+    c.query_row(
+        "SELECT id, name, redirect_uris FROM oauth_clients WHERE id=?1",
+        [id],
+        |r| {
+            let uris: String = r.get(2)?;
+            Ok(OAuthClient {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                redirect_uris: serde_json::from_str(&uris).unwrap_or_default(),
+            })
+        },
+    )
     .ok()
 }
 
-pub fn add_oauth_code(c: &Connection, code: &str, client_id: &str, profile_id: i64, redirect_uri: &str, challenge: &str) -> anyhow::Result<()> {
+pub fn add_oauth_code(
+    c: &Connection,
+    code: &str,
+    client_id: &str,
+    profile_id: i64,
+    redirect_uri: &str,
+    challenge: &str,
+) -> anyhow::Result<()> {
     c.execute("DELETE FROM oauth_codes WHERE expires < ?1", [now()])?;
     c.execute(
         "INSERT INTO oauth_codes(code, client_id, profile_id, redirect_uri, challenge, expires) VALUES (?1,?2,?3,?4,?5,?6)",
@@ -1413,7 +1878,16 @@ pub fn take_oauth_code(c: &Connection, code: &str) -> Option<(String, i64, Strin
 }
 
 /// New connection (id 0) or rotation of an existing one: a fresh access and refresh token.
-pub fn save_oauth_tokens(c: &Connection, id: i64, client_id: &str, profile_id: i64, access: &str, access_ttl: i64, refresh: &str, refresh_ttl: i64) -> anyhow::Result<()> {
+pub fn save_oauth_tokens(
+    c: &Connection,
+    id: i64,
+    client_id: &str,
+    profile_id: i64,
+    access: &str,
+    access_ttl: i64,
+    refresh: &str,
+    refresh_ttl: i64,
+) -> anyhow::Result<()> {
     let (a, r, t) = (sha256_hex(access), sha256_hex(refresh), now());
     if id == 0 {
         c.execute(
@@ -1451,13 +1925,21 @@ pub fn oauth_access(c: &Connection, access: &str) -> Option<(Profile, String)> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok()?;
-    let _ = c.execute("UPDATE oauth_tokens SET last_used=?1 WHERE id=?2", params![now(), id]);
+    let _ = c.execute(
+        "UPDATE oauth_tokens SET last_used=?1 WHERE id=?2",
+        params![now(), id],
+    );
     Some((profile(c, pid)?, client.unwrap_or_default()))
 }
 
 /// Audit actor of an AI assistant: "ia:<its name>" (older entries: "claude", "claude-admin").
 pub fn ai_actor(client: &str) -> String {
-    let name: String = client.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+    let name: String = client
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
     format!("ia:{}", if name.is_empty() { "assistant" } else { &name })
 }
 
@@ -1486,9 +1968,18 @@ pub fn oauth_connections(c: &Connection) -> Vec<OAuthConnection> {
     ) else {
         return Vec::new();
     };
-    s.query_map([now()], |r| Ok(OAuthConnection { id: r.get(0)?, client: r.get(1)?, profile: r.get(2)?, profile_id: r.get(5)?, created_at: r.get(3)?, last_used: r.get(4)? }))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+    s.query_map([now()], |r| {
+        Ok(OAuthConnection {
+            id: r.get(0)?,
+            client: r.get(1)?,
+            profile: r.get(2)?,
+            profile_id: r.get(5)?,
+            created_at: r.get(3)?,
+            last_used: r.get(4)?,
+        })
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 /// Revokes one connection, or every one (None); with `profile`, only that profile's.
@@ -1501,17 +1992,29 @@ pub fn revoke_oauth(c: &Connection, id: Option<i64>, profile: Option<i64>) {
 
 /// Profile picture: (bytes, content type).
 pub fn avatar(c: &Connection, profile_id: i64) -> Option<(Vec<u8>, String)> {
-    c.query_row("SELECT avatar, avatar_type FROM profiles WHERE id=?1 AND avatar IS NOT NULL", [profile_id], |r| Ok((r.get(0)?, r.get(1)?))).ok()
+    c.query_row(
+        "SELECT avatar, avatar_type FROM profiles WHERE id=?1 AND avatar IS NOT NULL",
+        [profile_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .ok()
 }
 
 /// Sets (Some) or removes (None) a profile picture.
-pub fn set_avatar(c: &Connection, profile_id: i64, image: Option<(&[u8], &str)>) -> anyhow::Result<()> {
+pub fn set_avatar(
+    c: &Connection,
+    profile_id: i64,
+    image: Option<(&[u8], &str)>,
+) -> anyhow::Result<()> {
     match image {
         Some((bytes, typ)) => c.execute(
             "UPDATE profiles SET avatar=?1, avatar_type=?2, avatar_ver=?3 WHERE id=?4",
             params![bytes, typ, now(), profile_id],
         )?,
-        None => c.execute("UPDATE profiles SET avatar=NULL, avatar_type=NULL, avatar_ver=0 WHERE id=?1", [profile_id])?,
+        None => c.execute(
+            "UPDATE profiles SET avatar=NULL, avatar_type=NULL, avatar_ver=0 WHERE id=?1",
+            [profile_id],
+        )?,
     };
     Ok(())
 }
@@ -1529,10 +2032,22 @@ pub struct CatalogImage {
 }
 
 pub fn catalog(c: &Connection) -> Vec<CatalogImage> {
-    let Ok(mut s) = c.prepare("SELECT ref, label, ports, service, volumes FROM images ORDER BY label COLLATE NOCASE") else { return vec![] };
-    s.query_map([], |r| Ok(CatalogImage { reference: r.get(0)?, label: r.get(1)?, ports: r.get(2)?, service: r.get::<_, i64>(3)? != 0, volumes: r.get(4)? }))
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
+    let Ok(mut s) = c.prepare(
+        "SELECT ref, label, ports, service, volumes FROM images ORDER BY label COLLATE NOCASE",
+    ) else {
+        return vec![];
+    };
+    s.query_map([], |r| {
+        Ok(CatalogImage {
+            reference: r.get(0)?,
+            label: r.get(1)?,
+            ports: r.get(2)?,
+            service: r.get::<_, i64>(3)? != 0,
+            volumes: r.get(4)?,
+        })
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
 }
 
 pub fn catalog_save(c: &Connection, i: &CatalogImage) -> anyhow::Result<()> {
@@ -1565,10 +2080,25 @@ pub fn colors(c: &Connection, names: &[String]) -> std::collections::HashMap<Str
             continue;
         }
         let taken: Vec<i64> = map.values().copied().collect();
-        let dist = |h: i64| taken.iter().map(|t| { let d = (h - t).rem_euclid(360); d.min(360 - d) }).min().unwrap_or(180);
+        let dist = |h: i64| {
+            taken
+                .iter()
+                .map(|t| {
+                    let d = (h - t).rem_euclid(360);
+                    d.min(360 - d)
+                })
+                .min()
+                .unwrap_or(180)
+        };
         let start: i64 = rng.gen_range(0..360);
-        let hue = (0..24).map(|i| (start + i * 15) % 360).max_by_key(|h| dist(*h)).unwrap_or(start);
-        let _ = c.execute("INSERT OR REPLACE INTO project_colors(name, hue) VALUES (?1,?2)", params![n, hue]);
+        let hue = (0..24)
+            .map(|i| (start + i * 15) % 360)
+            .max_by_key(|h| dist(*h))
+            .unwrap_or(start);
+        let _ = c.execute(
+            "INSERT OR REPLACE INTO project_colors(name, hue) VALUES (?1,?2)",
+            params![n, hue],
+        );
         map.insert(n.clone(), hue);
     }
     map
@@ -1593,14 +2123,20 @@ pub struct Deploy {
 }
 
 pub fn deploy_start(c: &Connection, sha: &str, message: &str) -> anyhow::Result<()> {
-    c.execute("INSERT INTO deploys(sha, message, started_at) VALUES (?1,?2,?3)", params![sha, message, now()])?;
+    c.execute(
+        "INSERT INTO deploys(sha, message, started_at) VALUES (?1,?2,?3)",
+        params![sha, message, now()],
+    )?;
     Ok(())
 }
 
 /// Records how long a part of the update took: "wait_s", "pull_s" or "restart_s".
 pub fn deploy_timing(c: &Connection, id: i64, part: &str, secs: i64) {
     if matches!(part, "wait_s" | "pull_s" | "restart_s") {
-        let _ = c.execute(&format!("UPDATE deploys SET {part}=?2 WHERE id=?1"), params![id, secs.max(0)]);
+        let _ = c.execute(
+            &format!("UPDATE deploys SET {part}=?2 WHERE id=?1"),
+            params![id, secs.max(0)],
+        );
     }
 }
 
@@ -1617,11 +2153,19 @@ pub struct DeployTimes {
 pub fn deploy_times(c: &Connection) -> DeployTimes {
     let median = |sql: &str| -> Option<i64> {
         let mut s = c.prepare(sql).ok()?;
-        let mut v: Vec<i64> = s.query_map([], |r| r.get::<_, i64>(0)).ok()?.filter_map(Result::ok).collect();
+        let mut v: Vec<i64> = s
+            .query_map([], |r| r.get::<_, i64>(0))
+            .ok()?
+            .filter_map(Result::ok)
+            .collect();
         v.sort_unstable();
         v.get(v.len() / 2).copied()
     };
-    let recent = |col: &str| format!("SELECT {col} FROM deploys WHERE ok=1 AND {col} IS NOT NULL ORDER BY id DESC LIMIT 9");
+    let recent = |col: &str| {
+        format!(
+            "SELECT {col} FROM deploys WHERE ok=1 AND {col} IS NOT NULL ORDER BY id DESC LIMIT 9"
+        )
+    };
     DeployTimes {
         // Only the updates that did wait: most don't, and a zero says nothing of how long.
         wait: median("SELECT wait_s FROM deploys WHERE ok=1 AND wait_s > 0 ORDER BY id DESC LIMIT 9"),
@@ -1631,8 +2175,18 @@ pub fn deploy_times(c: &Connection) -> DeployTimes {
     }
 }
 
-pub fn deploy_finish(c: &Connection, id: i64, finished_at: i64, ok: bool, method: &str, error: &str) -> anyhow::Result<()> {
-    c.execute("UPDATE deploys SET finished_at=?2, ok=?3, method=?4, error=?5 WHERE id=?1", params![id, finished_at, ok as i64, method, error])?;
+pub fn deploy_finish(
+    c: &Connection,
+    id: i64,
+    finished_at: i64,
+    ok: bool,
+    method: &str,
+    error: &str,
+) -> anyhow::Result<()> {
+    c.execute(
+        "UPDATE deploys SET finished_at=?2, ok=?3, method=?4, error=?5 WHERE id=?1",
+        params![id, finished_at, ok as i64, method, error],
+    )?;
     Ok(())
 }
 
@@ -1640,9 +2194,13 @@ pub fn deploy_finish(c: &Connection, id: i64, finished_at: i64, ok: bool, method
 /// former version back, or was cut before its end. Automatic deployment doesn't try it again.
 pub fn deploy_failed(c: &Connection, sha: &str) -> bool {
     let short = &sha[..7.min(sha.len())];
-    c.query_row("SELECT ok FROM deploys WHERE sha=?1 ORDER BY id DESC LIMIT 1", [short], |r| r.get::<_, Option<i64>>(0))
-        .map(|ok| ok != Some(1))
-        .unwrap_or(false)
+    c.query_row(
+        "SELECT ok FROM deploys WHERE sha=?1 ORDER BY id DESC LIMIT 1",
+        [short],
+        |r| r.get::<_, Option<i64>>(0),
+    )
+    .map(|ok| ok != Some(1))
+    .unwrap_or(false)
 }
 
 pub fn deploys(c: &Connection, limit: i64) -> Vec<Deploy> {
@@ -1674,7 +2232,15 @@ mod deploy_tests {
         assert!(!deploy_failed(&c, "abcdef0123456789"), "jamais tentée");
         deploy_start(&c, "abcdef0", "x").unwrap();
         assert!(deploy_failed(&c, "abcdef0123456789"), "coupée avant la fin");
-        deploy_finish(&c, last(&c), now(), false, "image GitHub", "la nouvelle version ne répond pas").unwrap();
+        deploy_finish(
+            &c,
+            last(&c),
+            now(),
+            false,
+            "image GitHub",
+            "la nouvelle version ne répond pas",
+        )
+        .unwrap();
         assert!(deploy_failed(&c, "abcdef0123456789"));
         // Tried again by hand, and it worked.
         deploy_start(&c, "abcdef0", "x").unwrap();
@@ -1696,7 +2262,10 @@ mod hidden_tests {
         set_hidden(&c, "lefournil-dev-db-1", true).unwrap();
         set_hidden(&c, "solo", true).unwrap();
         set_hidden(&c, "solo", false).unwrap();
-        assert_eq!(hidden_containers(&c).into_iter().collect::<Vec<_>>(), vec!["lefournil-dev-db-1".to_string()]);
+        assert_eq!(
+            hidden_containers(&c).into_iter().collect::<Vec<_>>(),
+            vec!["lefournil-dev-db-1".to_string()]
+        );
     }
 }
 
@@ -1710,10 +2279,16 @@ mod icon_tests {
         set_container_icon(&c, "shop-worker", Some("clock")).unwrap();
         set_container_icon(&c, "shop-db", Some("database")).unwrap();
         set_container_icon(&c, "shop-db", None).unwrap();
-        assert_eq!(container_icons(&c).get("shop-worker").map(String::as_str), Some("clock"));
+        assert_eq!(
+            container_icons(&c).get("shop-worker").map(String::as_str),
+            Some("clock")
+        );
         assert!(!container_icons(&c).contains_key("shop-db"));
         rename_project(&c, "shop-worker", "shop-jobs").unwrap();
-        assert_eq!(container_icons(&c).get("shop-jobs").map(String::as_str), Some("clock"));
+        assert_eq!(
+            container_icons(&c).get("shop-jobs").map(String::as_str),
+            Some("clock")
+        );
         delete_project(&c, "shop-jobs").unwrap();
         assert!(container_icons(&c).is_empty());
     }
@@ -1721,7 +2296,14 @@ mod icon_tests {
     #[test]
     fn a_project_of_several_containers_keeps_its_logo() {
         let c = open(":memory:").unwrap();
-        save_stack(&c, &Stack { name: "shop".into(), ..Default::default() }).unwrap();
+        save_stack(
+            &c,
+            &Stack {
+                name: "shop".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         set_logo(&c, "shop", Some((b"png", "image/png"))).unwrap();
         set_color(&c, "shop", 200).unwrap();
         assert!(logo_versions(&c).contains_key("shop"));
@@ -1762,7 +2344,15 @@ mod session_tests {
     fn a_project_domain_session_opens_only_that_domain() {
         let c = open(":memory:").unwrap();
         create_session(&c, "dash", 3600, None, Some(OWNER)).unwrap();
-        create_session_from(&c, "app", 3600, None, Some(OWNER), Some(("dash", "app.example.com"))).unwrap();
+        create_session_from(
+            &c,
+            "app",
+            3600,
+            None,
+            Some(OWNER),
+            Some(("dash", "app.example.com")),
+        )
+        .unwrap();
         // The dashboard's session: the dashboard, its subdomains and the project's domains.
         assert!(session_profile(&c, "dash").is_some() && session_valid(&c, "dash"));
         assert!(session_created(&c, "dash").is_some_and(|t| now() - t < 5));
@@ -1784,14 +2374,21 @@ mod session_tests {
         {
             let c = open(path).unwrap();
             create_session(&c, "fresh", 3600, None, Some(OWNER)).unwrap();
-            let kept: String = c.query_row("SELECT token FROM sessions", [], |r| r.get(0)).unwrap();
+            let kept: String = c
+                .query_row("SELECT token FROM sessions", [], |r| r.get(0))
+                .unwrap();
             assert_ne!(kept, "fresh");
             assert!(session_profile(&c, "fresh").is_some());
             c.execute("DELETE FROM sessions", []).unwrap();
             // Sessions kept in clear by an older DevHub.
-            c.execute("INSERT INTO sessions(token, expires, profile_id) VALUES ('old', ?1, ?2)", params![now() + 3600, OWNER]).unwrap();
+            c.execute(
+                "INSERT INTO sessions(token, expires, profile_id) VALUES ('old', ?1, ?2)",
+                params![now() + 3600, OWNER],
+            )
+            .unwrap();
             c.execute("INSERT INTO sessions(token, expires, profile_id, parent, host) VALUES ('oldapp', ?1, ?2, 'old', 'app.example.com')", params![now() + 3600, OWNER]).unwrap();
-            c.execute("DELETE FROM settings WHERE key='sessions_hashed'", []).unwrap();
+            c.execute("DELETE FROM settings WHERE key='sessions_hashed'", [])
+                .unwrap();
         }
         let c = open(path).unwrap();
         assert!(session_profile(&c, "old").is_some());
@@ -1826,16 +2423,30 @@ pub struct Opener {
 
 impl Opener {
     pub fn profile(p: &Profile) -> Self {
-        Opener { profile_id: p.id, actor: p.actor(), invite: None }
+        Opener {
+            profile_id: p.id,
+            actor: p.actor(),
+            invite: None,
+        }
     }
     pub fn guest(i: &PortInvite) -> Self {
-        Opener { profile_id: 0, actor: format!("invité « {} »", i.label), invite: Some(i.id) }
+        Opener {
+            profile_id: 0,
+            actor: format!("invité « {} »", i.label),
+            invite: Some(i.id),
+        }
     }
 }
 
 /// Opens `project`'s private ports to `ip` until `expires_at`; the same address opened again
 /// keeps one line, with the later end.
-pub fn port_access_grant(c: &Connection, ip: &str, project: &str, who: &Opener, expires_at: i64) -> anyhow::Result<()> {
+pub fn port_access_grant(
+    c: &Connection,
+    ip: &str,
+    project: &str,
+    who: &Opener,
+    expires_at: i64,
+) -> anyhow::Result<()> {
     let n = c.execute(
         "UPDATE port_access SET expires_at = MAX(expires_at, ?3), profile_id = ?4, actor = ?5, invite = ?6 WHERE ip = ?1 AND project = ?2",
         params![ip, project, expires_at, who.profile_id, who.actor, who.invite],
@@ -1851,27 +2462,43 @@ pub fn port_access_grant(c: &Connection, ip: &str, project: &str, who: &Opener, 
 
 /// `ip` may open a new connection to `project`'s private ports.
 pub fn port_access_ok(c: &Connection, ip: &str, project: &str) -> bool {
-    c.query_row("SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2 AND expires_at > ?3", params![ip, project, now()], |_| Ok(()))
-        .optional()
-        .ok()
-        .flatten()
-        .is_some()
+    c.query_row(
+        "SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2 AND expires_at > ?3",
+        params![ip, project, now()],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 /// Whether the address still has a line for the project, expired or not (tests).
 #[cfg(test)]
 pub fn port_access_kept(c: &Connection, ip: &str, project: &str) -> bool {
-    c.query_row("SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2", params![ip, project], |_| Ok(()))
-        .optional()
-        .ok()
-        .flatten()
-        .is_some()
+    c.query_row(
+        "SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2",
+        params![ip, project],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 pub fn port_access_list(c: &Connection, project: &str) -> Vec<PortAccess> {
     let Ok(mut s) = c.prepare("SELECT id, ip, project, profile_id, actor, created_at, expires_at FROM port_access WHERE project = ?1 AND expires_at > ?2 ORDER BY expires_at DESC") else { return vec![] };
     s.query_map(params![project, now()], |r| {
-        Ok(PortAccess { id: r.get(0)?, ip: r.get(1)?, project: r.get(2)?, profile_id: r.get(3)?, actor: r.get(4)?, created_at: r.get(5)?, expires_at: r.get(6)? })
+        Ok(PortAccess {
+            id: r.get(0)?,
+            ip: r.get(1)?,
+            project: r.get(2)?,
+            profile_id: r.get(3)?,
+            actor: r.get(4)?,
+            created_at: r.get(5)?,
+            expires_at: r.get(6)?,
+        })
     })
     .map(|rows| rows.flatten().collect())
     .unwrap_or_default()
@@ -1892,24 +2519,39 @@ pub fn port_access_revoke(c: &Connection, id: i64) {
 
 /// Lines ended long enough ago that no game started before their end is still running.
 pub fn port_access_prune(c: &Connection) {
-    let _ = c.execute("DELETE FROM port_access WHERE expires_at < ?1", [now() - 12 * 3600]);
+    let _ = c.execute(
+        "DELETE FROM port_access WHERE expires_at < ?1",
+        [now() - 12 * 3600],
+    );
     let _ = c.execute("DELETE FROM port_invites WHERE expires_at < ?1", [now()]);
 }
 
 /// A project renamed or deleted: its openings follow it, or go.
 pub fn port_access_retarget(c: &Connection, old: &str, new: Option<&str>) {
     let _ = match new {
-        Some(n) => c.execute("UPDATE port_access SET project = ?2 WHERE project = ?1", params![old, n]),
+        Some(n) => c.execute(
+            "UPDATE port_access SET project = ?2 WHERE project = ?1",
+            params![old, n],
+        ),
         None => c.execute("DELETE FROM port_access WHERE project = ?1", [old]),
     };
     let _ = match new {
-        Some(n) => c.execute("UPDATE port_invites SET project = ?2 WHERE project = ?1", params![old, n]),
+        Some(n) => c.execute(
+            "UPDATE port_invites SET project = ?2 WHERE project = ?1",
+            params![old, n],
+        ),
         None => c.execute("DELETE FROM port_invites WHERE project = ?1", [old]),
     };
     // The language of its refusals (`portguard::lang_key`).
     let _ = match new {
-        Some(n) => c.execute("UPDATE OR REPLACE settings SET key = ?2 WHERE key = ?1", params![format!("port_lang:{old}"), format!("port_lang:{n}")]),
-        None => c.execute("DELETE FROM settings WHERE key = ?1", [format!("port_lang:{old}")]),
+        Some(n) => c.execute(
+            "UPDATE OR REPLACE settings SET key = ?2 WHERE key = ?1",
+            params![format!("port_lang:{old}"), format!("port_lang:{n}")],
+        ),
+        None => c.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            [format!("port_lang:{old}")],
+        ),
     };
 }
 
@@ -1928,11 +2570,25 @@ pub struct PortInvite {
 const INVITE_COLS: &str = "id, project, label, actor, created_at, expires_at";
 
 fn invite_row(r: &rusqlite::Row) -> rusqlite::Result<PortInvite> {
-    Ok(PortInvite { id: r.get(0)?, project: r.get(1)?, label: r.get(2)?, actor: r.get(3)?, created_at: r.get(4)?, expires_at: r.get(5)? })
+    Ok(PortInvite {
+        id: r.get(0)?,
+        project: r.get(1)?,
+        label: r.get(2)?,
+        actor: r.get(3)?,
+        created_at: r.get(4)?,
+        expires_at: r.get(5)?,
+    })
 }
 
 /// A new invitation; `token` is the link's secret (only its sha256 is kept).
-pub fn port_invite_create(c: &Connection, token: &str, project: &str, label: &str, who: &Profile, expires_at: i64) -> anyhow::Result<()> {
+pub fn port_invite_create(
+    c: &Connection,
+    token: &str,
+    project: &str,
+    label: &str,
+    who: &Profile,
+    expires_at: i64,
+) -> anyhow::Result<()> {
     c.execute(
         "INSERT INTO port_invites(token, project, label, profile_id, actor, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![sha256_hex(token), project, label, who.id, who.actor(), now(), expires_at],
@@ -1942,19 +2598,32 @@ pub fn port_invite_create(c: &Connection, token: &str, project: &str, label: &st
 
 /// The invitation of a link, while it is valid.
 pub fn port_invite_by_token(c: &Connection, token: &str) -> Option<PortInvite> {
-    c.query_row(&format!("SELECT {INVITE_COLS} FROM port_invites WHERE token = ?1 AND expires_at > ?2"), params![sha256_hex(token), now()], invite_row)
-        .optional()
-        .ok()
-        .flatten()
+    c.query_row(
+        &format!("SELECT {INVITE_COLS} FROM port_invites WHERE token = ?1 AND expires_at > ?2"),
+        params![sha256_hex(token), now()],
+        invite_row,
+    )
+    .optional()
+    .ok()
+    .flatten()
 }
 
 pub fn port_invite_get(c: &Connection, id: i64) -> Option<PortInvite> {
-    c.query_row(&format!("SELECT {INVITE_COLS} FROM port_invites WHERE id = ?1"), [id], invite_row).optional().ok().flatten()
+    c.query_row(
+        &format!("SELECT {INVITE_COLS} FROM port_invites WHERE id = ?1"),
+        [id],
+        invite_row,
+    )
+    .optional()
+    .ok()
+    .flatten()
 }
 
 pub fn port_invites(c: &Connection, project: &str) -> Vec<PortInvite> {
     let Ok(mut s) = c.prepare(&format!("SELECT {INVITE_COLS} FROM port_invites WHERE project = ?1 AND expires_at > ?2 ORDER BY created_at DESC")) else { return vec![] };
-    s.query_map(params![project, now()], invite_row).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    s.query_map(params![project, now()], invite_row)
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
 }
 
 /// Takes an invitation back, with the addresses it opened.

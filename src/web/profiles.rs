@@ -25,8 +25,13 @@ fn image_type(b: &[u8]) -> Option<&'static str> {
 
 /// Your own picture, or anyone's for an administrator.
 fn may_edit(st: &AppState, jar: &CookieJar, id: i64) -> Result<db::Profile, Response> {
-    let me = crate::auth::current_profile(st, jar).ok_or_else(|| Redirect::to("/login").into_response())?;
-    if me.id == id || me.admin { Ok(me) } else { Err((axum::http::StatusCode::FORBIDDEN, "interdit").into_response()) }
+    let me = crate::auth::current_profile(st, jar)
+        .ok_or_else(|| Redirect::to("/login").into_response())?;
+    if me.id == id || me.admin {
+        Ok(me)
+    } else {
+        Err((axum::http::StatusCode::FORBIDDEN, "interdit").into_response())
+    }
 }
 
 fn err_to(url: &str, e: &str) -> Redirect {
@@ -34,10 +39,17 @@ fn err_to(url: &str, e: &str) -> Redirect {
 }
 
 fn back_of(q: &HashMap<String, String>) -> String {
-    q.get("back").filter(|b| b.starts_with('/') && !b.starts_with("//")).cloned().unwrap_or_else(|| "/security".to_string())
+    q.get("back")
+        .filter(|b| b.starts_with('/') && !b.starts_with("//"))
+        .cloned()
+        .unwrap_or_else(|| "/security".to_string())
 }
 
-pub async fn avatar_get(State(st): State<AppState>, jar: CookieJar, Path(id): Path<i64>) -> Response {
+pub async fn avatar_get(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<i64>,
+) -> Response {
     if crate::auth::current_profile(&st, &jar).is_none() {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
     }
@@ -46,8 +58,14 @@ pub async fn avatar_get(State(st): State<AppState>, jar: CookieJar, Path(id): Pa
             [
                 (axum::http::header::CONTENT_TYPE, typ),
                 // The URL carries the version (?v=), so it can be cached for long.
-                (axum::http::header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
-                (axum::http::header::HeaderName::from_static("x-content-type-options"), "nosniff".to_string()),
+                (
+                    axum::http::header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable".to_string(),
+                ),
+                (
+                    axum::http::header::HeaderName::from_static("x-content-type-options"),
+                    "nosniff".to_string(),
+                ),
             ],
             bytes,
         )
@@ -81,17 +99,31 @@ pub async fn avatar_set(
         return Ok(err_to(&back, "image trop lourde (2 Mo maximum)"));
     }
     let Some(typ) = image_type(&data) else {
-        return Ok(err_to(&back, "format non pris en charge : PNG, JPEG, WebP ou GIF"));
+        return Ok(err_to(
+            &back,
+            "format non pris en charge : PNG, JPEG, WebP ou GIF",
+        ));
     };
     let c = st.db.lock().unwrap();
     db::set_avatar(&c, id, Some((&data, typ))).map_err(|e| crate::AppError(e).into_response())?;
-    db::audit(&c, &me.actor(), "profile.avatar", &db::profile(&c, id).map(|p| p.name).unwrap_or_default());
+    db::audit(
+        &c,
+        &me.actor(),
+        "profile.avatar",
+        &db::profile(&c, id).map(|p| p.name).unwrap_or_default(),
+    );
     Ok(Redirect::to(&back))
 }
 
-pub async fn avatar_remove(State(st): State<AppState>, jar: CookieJar, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn avatar_remove(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     may_edit(&st, &jar, id)?;
-    db::set_avatar(&st.db.lock().unwrap(), id, None).map_err(|e| crate::AppError(e).into_response())?;
+    db::set_avatar(&st.db.lock().unwrap(), id, None)
+        .map_err(|e| crate::AppError(e).into_response())?;
     Ok(Redirect::to(&back_of(&q)))
 }
 
@@ -120,14 +152,24 @@ pub fn avatar_card(p: &db::Profile, back: &str) -> Markup {
 
 // ---------- Project logos ----------
 
-pub async fn logo_get(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Response, Response> {
+pub async fn logo_get(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Response, Response> {
     crate::auth::require_project(&st, &jar, &name, crate::auth::Need::See)?;
     Ok(match db::logo(&st.db.lock().unwrap(), &name) {
         Some((bytes, typ)) => (
             [
                 (axum::http::header::CONTENT_TYPE, typ),
-                (axum::http::header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
-                (axum::http::header::HeaderName::from_static("x-content-type-options"), "nosniff".to_string()),
+                (
+                    axum::http::header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable".to_string(),
+                ),
+                (
+                    axum::http::header::HeaderName::from_static("x-content-type-options"),
+                    "nosniff".to_string(),
+                ),
             ],
             bytes,
         )
@@ -160,20 +202,35 @@ pub async fn logo_set(
         return Ok(err_to(&back, "image trop lourde (2 Mo maximum)"));
     }
     let Some(typ) = image_type(&data) else {
-        return Ok(err_to(&back, "format non pris en charge : PNG, JPEG, WebP ou GIF"));
+        return Ok(err_to(
+            &back,
+            "format non pris en charge : PNG, JPEG, WebP ou GIF",
+        ));
     };
     let c = st.db.lock().unwrap();
     db::set_logo(&c, &name, Some((&data, typ))).map_err(|e| crate::AppError(e).into_response())?;
     db::audit(&c, &me.actor(), "project.logo", &name);
-    Ok(Redirect::to(&crate::with_param(&back, "ok", "Logo enregistré.")))
+    Ok(Redirect::to(&crate::with_param(
+        &back,
+        "ok",
+        "Logo enregistré.",
+    )))
 }
 
-pub async fn logo_remove(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Redirect, Response> {
+pub async fn logo_remove(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Redirect, Response> {
     let me = crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
     let c = st.db.lock().unwrap();
     db::set_logo(&c, &name, None).map_err(|e| crate::AppError(e).into_response())?;
     db::audit(&c, &me.actor(), "project.logo", &format!("{name} (retiré)"));
-    Ok(Redirect::to(&crate::with_param(&logo_back(&st, &name), "ok", "Logo retiré.")))
+    Ok(Redirect::to(&crate::with_param(
+        &logo_back(&st, &name),
+        "ok",
+        "Logo retiré.",
+    )))
 }
 
 /// Where the logo's settings are: the project of several containers' own page when `name`

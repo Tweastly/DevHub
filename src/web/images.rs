@@ -12,11 +12,20 @@ use bollard::image::{ListImagesOptions, PruneImagesOptions, RemoveImageOptions};
 /// Images DevHub itself runs on: never offered for removal.
 pub(crate) fn is_system(tag: &str) -> bool {
     let repo = tag.split(':').next().unwrap_or("");
-    repo == "devhub" || repo.starts_with("devhub-") || repo.ends_with("-devhub") || repo == "caddy" || repo.ends_with("/caddy") || repo == "docker"
+    repo == "devhub"
+        || repo.starts_with("devhub-")
+        || repo.ends_with("-devhub")
+        || repo == "caddy"
+        || repo.ends_with("/caddy")
+        || repo == "docker"
 }
 
 fn human(bytes: i64) -> String {
-    if bytes >= 1_073_741_824 { format!("{:.1} Go", bytes as f64 / 1_073_741_824.0) } else { format!("{:.0} Mo", bytes as f64 / 1_048_576.0) }
+    if bytes >= 1_073_741_824 {
+        format!("{:.1} Go", bytes as f64 / 1_073_741_824.0)
+    } else {
+        format!("{:.0} Mo", bytes as f64 / 1_048_576.0)
+    }
 }
 
 #[derive(Clone)]
@@ -32,11 +41,23 @@ pub struct Local {
 pub async fn reload(st: &AppState) -> Vec<Local> {
     let mut v: Vec<Local> = st
         .docker
-        .list_images(Some(ListImagesOptions::<String> { all: false, ..Default::default() }))
+        .list_images(Some(ListImagesOptions::<String> {
+            all: false,
+            ..Default::default()
+        }))
         .await
         .unwrap_or_default()
         .into_iter()
-        .map(|i| Local { tags: i.repo_tags.into_iter().filter(|t| t != "<none>:<none>").collect(), id: i.id, size: i.size, created: i.created })
+        .map(|i| Local {
+            tags: i
+                .repo_tags
+                .into_iter()
+                .filter(|t| t != "<none>:<none>")
+                .collect(),
+            id: i.id,
+            size: i.size,
+            created: i.created,
+        })
         .collect();
     v.sort_by(|a, b| b.size.cmp(&a.size));
     *st.images.lock().unwrap() = Some(v.clone());
@@ -85,18 +106,29 @@ fn fields(label: &str, ports: &str, volumes: &str, service: bool) -> Markup {
     }
 }
 
-pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let catalog = db::catalog(&st.db.lock().unwrap());
     let images = local(&st).await;
     let pulls = st.pulls.lock().unwrap().clone();
-    let have: std::collections::HashSet<String> = images.iter().flat_map(|i| i.tags.iter().cloned()).collect();
+    let have: std::collections::HashSet<String> =
+        images.iter().flat_map(|i| i.tags.iter().cloned()).collect();
     // Which projects run each image (by tag).
     let mut users: HashMap<String, Vec<String>> = HashMap::new();
     for p in &ctx.projects {
-        users.entry(docker::with_tag(&p.image)).or_default().push(p.name.clone());
+        users
+            .entry(docker::with_tag(&p.image))
+            .or_default()
+            .push(p.name.clone());
     }
-    let in_catalog: std::collections::HashSet<String> = catalog.iter().map(|c| docker::with_tag(&c.reference)).collect();
+    let in_catalog: std::collections::HashSet<String> = catalog
+        .iter()
+        .map(|c| docker::with_tag(&c.reference))
+        .collect();
     let unused = images.iter().filter(|i| i.tags.is_empty()).count();
     let total: i64 = images.iter().map(|i| i.size).sum();
     let pulling = pulls.values().any(|s| !s.starts_with("erreur"));
@@ -225,7 +257,16 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
-    Ok(render(&ctx, Shell { title: "Images", nav: Nav::Images, crumbs: vec![("DevHub".into(), Some("/".into())), ("Images".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Images",
+            nav: Nav::Images,
+            crumbs: vec![("DevHub".into(), Some("/".into())), ("Images".into(), None)],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// Checks an image reference typed in a form. A pasted `docker pull …` command or registry
@@ -234,21 +275,42 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
 pub(crate) fn reference(s: &str) -> Result<String, String> {
     let words: Vec<&str> = s.split_whitespace().skip_while(|w| *w == "sudo").collect();
     let r = match words.as_slice() {
-        ["docker" | "podman", "run" | "create", ..] => return Err("colle seulement le nom de l'image, sans la commande docker run (ex. nginx:latest)".into()),
-        ["docker" | "podman", "pull", rest @ ..] | ["docker" | "podman", "image", "pull", rest @ ..] => rest.last().copied().unwrap_or(""),
+        ["docker" | "podman", "run" | "create", ..] => {
+            return Err(
+                "colle seulement le nom de l'image, sans la commande docker run (ex. nginx:latest)"
+                    .into(),
+            )
+        }
+        ["docker" | "podman", "pull", rest @ ..]
+        | ["docker" | "podman", "image", "pull", rest @ ..] => rest.last().copied().unwrap_or(""),
         [one] => one,
         [] => "",
-        _ => return Err(format!("image invalide : « {} » (un seul nom, sans espace, ex. nginx:latest)", s.trim())),
+        _ => {
+            return Err(format!(
+                "image invalide : « {} » (un seul nom, sans espace, ex. nginx:latest)",
+                s.trim()
+            ))
+        }
     };
-    let r = r.trim_start_matches("https://").trim_start_matches("http://");
+    let r = r
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
     // Tag and digest keep their case; the repository part can't have any.
     let split = r.find('@').unwrap_or_else(|| match r.rfind(':') {
         Some(i) if !r[i..].contains('/') => i,
         _ => r.len(),
     });
     let r = format!("{}{}", r[..split].to_ascii_lowercase(), &r[split..]);
-    let ok = !r.is_empty() && r.len() <= 255 && r.chars().all(|c| c.is_ascii_alphanumeric() || "./:-_@".contains(c)) && !r.starts_with(['-', '.', '/', ':']);
-    if ok { Ok(r) } else { Err(format!("image invalide : « {r} »")) }
+    let ok = !r.is_empty()
+        && r.len() <= 255
+        && r.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "./:-_@".contains(c))
+        && !r.starts_with(['-', '.', '/', ':']);
+    if ok {
+        Ok(r)
+    } else {
+        Err(format!("image invalide : « {r} »"))
+    }
 }
 
 #[cfg(test)]
@@ -257,12 +319,27 @@ mod tests {
 
     #[test]
     fn pasted_commands_and_case() {
-        assert_eq!(reference("docker pull ghcr.io/tweastly/devhub:latest").unwrap(), "ghcr.io/tweastly/devhub:latest");
-        assert_eq!(reference(" sudo docker pull --platform linux/amd64 nginx ").unwrap(), "nginx");
+        assert_eq!(
+            reference("docker pull ghcr.io/tweastly/devhub:latest").unwrap(),
+            "ghcr.io/tweastly/devhub:latest"
+        );
+        assert_eq!(
+            reference(" sudo docker pull --platform linux/amd64 nginx ").unwrap(),
+            "nginx"
+        );
         assert_eq!(reference("docker image pull redis:7").unwrap(), "redis:7");
-        assert_eq!(reference("ghcr.io/Tweastly/DevHub:Latest").unwrap(), "ghcr.io/tweastly/devhub:Latest");
-        assert_eq!(reference("https://ghcr.io/tweastly/devhub").unwrap(), "ghcr.io/tweastly/devhub");
-        assert_eq!(reference("localhost:5000/app").unwrap(), "localhost:5000/app");
+        assert_eq!(
+            reference("ghcr.io/Tweastly/DevHub:Latest").unwrap(),
+            "ghcr.io/tweastly/devhub:Latest"
+        );
+        assert_eq!(
+            reference("https://ghcr.io/tweastly/devhub").unwrap(),
+            "ghcr.io/tweastly/devhub"
+        );
+        assert_eq!(
+            reference("localhost:5000/app").unwrap(),
+            "localhost:5000/app"
+        );
         assert!(reference("docker run -p 80:80 nginx").is_err());
         assert!(reference("nginx latest").is_err());
         assert!(reference("").is_err());
@@ -285,7 +362,10 @@ pub(crate) fn start_pull(st: &AppState, image: &str) {
         let s2 = st.clone();
         let t2 = tag.clone();
         let r = docker::pull_with(&st.docker, &image, move |step| {
-            s2.pulls.lock().unwrap().insert(t2.clone(), step.to_string());
+            s2.pulls
+                .lock()
+                .unwrap()
+                .insert(t2.clone(), step.to_string());
         })
         .await;
         reload(&st).await;
@@ -301,7 +381,11 @@ pub(crate) fn start_pull(st: &AppState, image: &str) {
     });
 }
 
-pub async fn pull(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn pull(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
     let image = match reference(f.get("image").map(String::as_str).unwrap_or("")) {
         Ok(i) => i,
@@ -312,7 +396,11 @@ pub async fn pull(State(st): State<AppState>, jar: CookieJar, Form(f): Form<Hash
     Ok(Redirect::to("/images"))
 }
 
-pub async fn catalog_add(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn catalog_add(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
     let get = |k: &str| f.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
     let image = match reference(&get("image")) {
@@ -321,59 +409,170 @@ pub async fn catalog_add(State(st): State<AppState>, jar: CookieJar, Form(f): Fo
     };
     let ports = get("ports");
     if let Err(e) = crate::ops::parse_ports(&ports) {
-        return Ok(Redirect::to(&crate::with_param(&crate::with_param("/images", "err", &e), "image", &image)));
+        return Ok(Redirect::to(&crate::with_param(
+            &crate::with_param("/images", "err", &e),
+            "image",
+            &image,
+        )));
     }
     // Paths only: each project gets its own volumes for them.
     let volumes = get("volumes");
-    let checked = if volumes.contains(':') { Err("volumes : seulement des chemins, ex. /data".to_string()) } else { crate::ops::parse_volumes(&volumes, "x", &["/workspace"]) };
+    let checked = if volumes.contains(':') {
+        Err("volumes : seulement des chemins, ex. /data".to_string())
+    } else {
+        crate::ops::parse_volumes(&volumes, "x", &["/workspace"])
+    };
     if let Err(e) = checked {
-        return Ok(Redirect::to(&crate::with_param(&crate::with_param("/images", "err", &e), "image", &image)));
+        return Ok(Redirect::to(&crate::with_param(
+            &crate::with_param("/images", "err", &e),
+            "image",
+            &image,
+        )));
     }
-    let volumes = volumes.split(',').map(|v| v.trim().trim_end_matches('/')).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", ");
+    let volumes = volumes
+        .split(',')
+        .map(|v| v.trim().trim_end_matches('/'))
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
     // Default name: the image without registry, owner or tag ("ghcr.io/moi/app:1" → "app").
-    let label = Some(get("label")).filter(|l| !l.is_empty()).unwrap_or_else(|| image.rsplit('/').next().unwrap_or(&image).split([':', '@']).next().unwrap_or(&image).to_string());
-    let item = db::CatalogImage { reference: image.clone(), label, ports, service: f.get("mode").map_or(f.contains_key("service"), |m| m != "dev"), volumes };
-    let existed = db::catalog(&st.db.lock().unwrap()).iter().any(|c| c.reference == image);
-    db::catalog_save(&st.db.lock().unwrap(), &item).map_err(|e| crate::AppError(e).into_response())?;
-    db::audit(&st.db.lock().unwrap(), &who.actor(), "image.catalog-add", &image);
-    let present = st.docker.inspect_image(&docker::with_tag(&image)).await.is_ok();
+    let label = Some(get("label"))
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| {
+            image
+                .rsplit('/')
+                .next()
+                .unwrap_or(&image)
+                .split([':', '@'])
+                .next()
+                .unwrap_or(&image)
+                .to_string()
+        });
+    let item = db::CatalogImage {
+        reference: image.clone(),
+        label,
+        ports,
+        service: f
+            .get("mode")
+            .map_or(f.contains_key("service"), |m| m != "dev"),
+        volumes,
+    };
+    let existed = db::catalog(&st.db.lock().unwrap())
+        .iter()
+        .any(|c| c.reference == image);
+    db::catalog_save(&st.db.lock().unwrap(), &item)
+        .map_err(|e| crate::AppError(e).into_response())?;
+    db::audit(
+        &st.db.lock().unwrap(),
+        &who.actor(),
+        "image.catalog-add",
+        &image,
+    );
+    let present = st
+        .docker
+        .inspect_image(&docker::with_tag(&image))
+        .await
+        .is_ok();
     if !present {
         start_pull(&st, &image);
     }
-    let msg = if existed { format!("« {} » enregistrée.", item.label) } else { format!("« {} » ajoutée au catalogue{}.", item.label, if present { "" } else { ", téléchargement en cours" }) };
+    let msg = if existed {
+        format!("« {} » enregistrée.", item.label)
+    } else {
+        format!(
+            "« {} » ajoutée au catalogue{}.",
+            item.label,
+            if present {
+                ""
+            } else {
+                ", téléchargement en cours"
+            }
+        )
+    };
     Ok(Redirect::to(&crate::with_param("/images", "ok", &msg)))
 }
 
-pub async fn catalog_remove(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn catalog_remove(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
     let image = f.get("image").cloned().unwrap_or_default();
-    db::catalog_remove(&st.db.lock().unwrap(), &image).map_err(|e| crate::AppError(e).into_response())?;
-    db::audit(&st.db.lock().unwrap(), &who.actor(), "image.catalog-remove", &image);
+    db::catalog_remove(&st.db.lock().unwrap(), &image)
+        .map_err(|e| crate::AppError(e).into_response())?;
+    db::audit(
+        &st.db.lock().unwrap(),
+        &who.actor(),
+        "image.catalog-remove",
+        &image,
+    );
     Ok(Redirect::to("/images"))
 }
 
 /// Removes an image no project uses (Docker refuses one a container still runs on).
-pub async fn remove(State(st): State<AppState>, jar: CookieJar, Form(f): Form<HashMap<String, String>>) -> Result<Redirect, Response> {
+pub async fn remove(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Form(f): Form<HashMap<String, String>>,
+) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
     let id = f.get("id").cloned().unwrap_or_default();
     let img = local(&st).await.into_iter().find(|i| i.id == id);
-    let Some(img) = img else { return Ok(Redirect::to(&crate::with_param("/images", "err", "image introuvable"))) };
+    let Some(img) = img else {
+        return Ok(Redirect::to(&crate::with_param(
+            "/images",
+            "err",
+            "image introuvable",
+        )));
+    };
     if img.tags.iter().any(|t| is_system(t)) {
-        return Ok(Redirect::to(&crate::with_param("/images", "err", "image utilisée par DevHub lui-même")));
+        return Ok(Redirect::to(&crate::with_param(
+            "/images",
+            "err",
+            "image utilisée par DevHub lui-même",
+        )));
     }
     let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
-    if let Some(p) = projects.iter().find(|p| img.tags.contains(&docker::with_tag(&p.image))) {
-        return Ok(Redirect::to(&crate::with_param("/images", "err", &format!("utilisée par le projet « {} »", p.name))));
+    if let Some(p) = projects
+        .iter()
+        .find(|p| img.tags.contains(&docker::with_tag(&p.image)))
+    {
+        return Ok(Redirect::to(&crate::with_param(
+            "/images",
+            "err",
+            &format!("utilisée par le projet « {} »", p.name),
+        )));
     }
     let name = img.tags.first().cloned().unwrap_or_else(|| id.clone());
-    let removed = st.docker.remove_image(&id, Some(RemoveImageOptions { force: false, noprune: false }), None).await;
+    let removed = st
+        .docker
+        .remove_image(
+            &id,
+            Some(RemoveImageOptions {
+                force: false,
+                noprune: false,
+            }),
+            None,
+        )
+        .await;
     reload(&st).await;
     Ok(Redirect::to(&match removed {
         Ok(_) => {
             db::audit(&st.db.lock().unwrap(), &who.actor(), "image.remove", &name);
-            crate::with_param("/images", "ok", &format!("{name} supprimée ({}).", human(img.size)))
+            crate::with_param(
+                "/images",
+                "ok",
+                &format!("{name} supprimée ({}).", human(img.size)),
+            )
         }
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => crate::with_param("/images", "err", &format!("{name} est encore utilisée par un conteneur")),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 409, ..
+        }) => crate::with_param(
+            "/images",
+            "err",
+            &format!("{name} est encore utilisée par un conteneur"),
+        ),
         Err(e) => crate::with_param("/images", "err", &e.to_string()),
     }))
 }
@@ -382,14 +581,26 @@ pub async fn remove(State(st): State<AppState>, jar: CookieJar, Form(f): Form<Ha
 pub async fn prune(State(st): State<AppState>, jar: CookieJar) -> Result<Redirect, Response> {
     let who = crate::auth::require_admin(&st, &jar)?;
     let filters = HashMap::from([("dangling".to_string(), vec!["true".to_string()])]);
-    let pruned = st.docker.prune_images(Some(PruneImagesOptions { filters })).await;
+    let pruned = st
+        .docker
+        .prune_images(Some(PruneImagesOptions { filters }))
+        .await;
     reload(&st).await;
     Ok(Redirect::to(&match pruned {
         Ok(r) => {
             let freed = r.space_reclaimed.unwrap_or(0);
             let n = r.images_deleted.map(|v| v.len()).unwrap_or(0);
-            db::audit(&st.db.lock().unwrap(), &who.actor(), "image.prune", &format!("{n} · {}", human(freed)));
-            crate::with_param("/images", "ok", &format!("Nettoyage : {} libérés.", human(freed)))
+            db::audit(
+                &st.db.lock().unwrap(),
+                &who.actor(),
+                "image.prune",
+                &format!("{n} · {}", human(freed)),
+            );
+            crate::with_param(
+                "/images",
+                "ok",
+                &format!("Nettoyage : {} libérés.", human(freed)),
+            )
         }
         Err(e) => crate::with_param("/images", "err", &e.to_string()),
     }))

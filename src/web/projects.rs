@@ -13,13 +13,19 @@ pub struct Row {
 /// Fresh state for every project (one inspect each, in parallel) + cached CPU/RAM.
 pub async fn rows(ctx: &Ctx) -> Vec<Row> {
     let d = &ctx.st.docker;
-    let details = futures_util::future::join_all(ctx.projects.iter().map(|p| docker::detail(d, &p.name))).await;
+    let details =
+        futures_util::future::join_all(ctx.projects.iter().map(|p| docker::detail(d, &p.name)))
+            .await;
     ctx.projects
         .iter()
         .cloned()
         .zip(details)
         .map(|(p, d)| {
-            let mut s = if d.state == "running" { ctx.status(&p.name) } else { Status::default() };
+            let mut s = if d.state == "running" {
+                ctx.status(&p.name)
+            } else {
+                Status::default()
+            };
             s.state = d.state.clone();
             if s.mem_limit == 0 {
                 s.mem_limit = p.memory_mb.unwrap_or(ctx.default_mb()) as u64 * 1_048_576;
@@ -32,7 +38,12 @@ pub async fn rows(ctx: &Ctx) -> Vec<Row> {
 /// Latest audit timestamp per project, for "sorted by activity".
 pub fn last_activity(ctx: &Ctx) -> HashMap<String, i64> {
     let names = ctx.names();
-    let (recent, _) = db::audit_query(&ctx.st.db.lock().unwrap(), &db::AuditFilter::default(), 1000, 0);
+    let (recent, _) = db::audit_query(
+        &ctx.st.db.lock().unwrap(),
+        &db::AuditFilter::default(),
+        1000,
+        0,
+    );
     let mut m = HashMap::new();
     for r in recent {
         if let Some(p) = event(&names, &r.action, &r.detail).project {
@@ -51,7 +62,10 @@ pub fn sort_items_by_activity(ctx: &Ctx, items: &mut [super::stack::Item]) {
             Item::Stack(s, _) => act.get(&s.name).copied().unwrap_or(s.created_at),
             Item::Solo(_) => 0,
         };
-        i.rows().iter().map(|r| act.get(&r.p.name).copied().unwrap_or(r.p.created_at)).fold(own, i64::max)
+        i.rows()
+            .iter()
+            .map(|r| act.get(&r.p.name).copied().unwrap_or(r.p.created_at))
+            .fold(own, i64::max)
     };
     items.sort_by_key(|i| std::cmp::Reverse(last(i)));
 }
@@ -174,7 +188,11 @@ pub fn card(ctx: &Ctx, r: &Row, back: &str) -> Markup {
     let domains = db::domains_of(&ctx.st.db.lock().unwrap(), n);
     let running = r.s.state == "running";
     let http = p.first_http().is_some();
-    let site = domains.first().map(|(h, _)| format!("https://{h}")).or_else(|| crate::proxy::auto_url(&ctx.st, p, None)).unwrap_or_default();
+    let site = domains
+        .first()
+        .map(|(h, _)| format!("https://{h}"))
+        .or_else(|| crate::proxy::auto_url(&ctx.st, p, None))
+        .unwrap_or_default();
     let manages = ctx.profile.manages(n);
     let console = p.is_service() || ctx.profile.shell(n);
     let game = match p.template.as_str() {
@@ -264,17 +282,27 @@ pub fn card(ctx: &Ctx, r: &Row, back: &str) -> Markup {
     }
 }
 
-pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn list(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     use super::stack::{self, Item};
     let ctx = ctx(&st, &jar)?;
     let (all, mut others) = tokio::join!(rows(&ctx), super::containers::list(&ctx));
     let n_containers = all.len();
     // One item per project: a project of several containers groups them.
     let mut items = stack::group(all, &ctx.stacks);
-    let query = q.get("q").map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    let query = q
+        .get("q")
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
     if let Some(term) = &query {
         items.retain(|i| i.matches(term));
-        others.retain(|(o, _)| o.name.to_lowercase().contains(term.as_str()) || o.image.to_lowercase().contains(term.as_str()));
+        others.retain(|(o, _)| {
+            o.name.to_lowercase().contains(term.as_str())
+                || o.image.to_lowercase().contains(term.as_str())
+        });
     }
     let stopped = |s: &str| matches!(s, "exited" | "dead" | "created" | "paused");
     // A project of several containers is online when all of them are, stopped when none is,
@@ -345,9 +373,18 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
         _ => {}
     }
     let link = |k: &str, v: &str| {
-        let mut m: Vec<(String, String)> = q.iter().filter(|(a, _)| a.as_str() != k).map(|(a, b)| (a.clone(), b.clone())).collect();
+        let mut m: Vec<(String, String)> = q
+            .iter()
+            .filter(|(a, _)| a.as_str() != k)
+            .map(|(a, b)| (a.clone(), b.clone()))
+            .collect();
         m.push((k.into(), v.into()));
-        format!("/projects?{}", url::form_urlencoded::Serializer::new(String::new()).extend_pairs(m).finish())
+        format!(
+            "/projects?{}",
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(m)
+                .finish()
+        )
     };
     let chip = |key: &str, label: &str, n: usize, dot: Option<&str>| {
         html! {
@@ -357,7 +394,11 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
-    let back = if view == "list" { "/projects?view=list" } else { "/projects" };
+    let back = if view == "list" {
+        "/projects?view=list"
+    } else {
+        "/projects"
+    };
     let body = html! {
         div.page-head {
             div {
@@ -465,7 +506,19 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
             }
         }
     };
-    Ok(render(&ctx, Shell { title: "Projets", nav: Nav::Projects, crumbs: vec![("DevHub".into(), Some("/".into())), ("Projets".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Projets",
+            nav: Nav::Projects,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Projets".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// "4 projets, 11 conteneurs sur vps." (and the containers created outside DevHub), built
@@ -473,15 +526,30 @@ pub async fn list(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
 fn lead(projects: usize, containers: usize, host: &str, others: usize) -> String {
     use super::stack::n_of;
     if crate::i18n::en() {
-        let mut t = format!("{}, {} on {host}.", n_of(projects, ("", ""), ("project", "projects")), n_of(containers, ("", ""), ("container", "containers")));
+        let mut t = format!(
+            "{}, {} on {host}.",
+            n_of(projects, ("", ""), ("project", "projects")),
+            n_of(containers, ("", ""), ("container", "containers"))
+        );
         if others > 0 {
-            t += &format!(" And {} created outside DevHub.", n_of(others, ("", ""), ("other", "others")));
+            t += &format!(
+                " And {} created outside DevHub.",
+                n_of(others, ("", ""), ("other", "others"))
+            );
         }
         t
     } else {
-        let mut t = format!("{}, {} sur {host}.", n_of(projects, ("projet", "projets"), ("", "")), n_of(containers, ("conteneur", "conteneurs"), ("", "")));
+        let mut t = format!(
+            "{}, {} sur {host}.",
+            n_of(projects, ("projet", "projets"), ("", "")),
+            n_of(containers, ("conteneur", "conteneurs"), ("", ""))
+        );
         if others > 0 {
-            t += &format!(" Et {}, créé{} hors de DevHub.", n_of(others, ("autre", "autres"), ("", "")), if others > 1 { "s" } else { "" });
+            t += &format!(
+                " Et {}, créé{} hors de DevHub.",
+                n_of(others, ("autre", "autres"), ("", "")),
+                if others > 1 { "s" } else { "" }
+            );
         }
         t
     }
@@ -520,7 +588,11 @@ pub(super) fn tpl_label(key: &str) -> (&'static str, &'static str) {
 
 /// Without a domain name: may a new project's site take this port of the IP? For the live
 /// check of the "Adresse du site" field.
-pub async fn port_check(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<axum::Json<serde_json::Value>, Response> {
+pub async fn port_check(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<axum::Json<serde_json::Value>, Response> {
     ctx_admin(&st, &jar)?;
     let res = match q.get("port").and_then(|p| p.trim().parse::<u16>().ok()) {
         None => Err("indique un numéro de port".to_string()),
@@ -532,13 +604,26 @@ pub async fn port_check(State(st): State<AppState>, jar: CookieJar, Query(q): Qu
     }))
 }
 
-pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn new_form(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
     let suffix = format!(".{}", crate::proxy::base_host(&st));
     // Without a domain name there are no subdomains: the site answers on a port of the IP,
     // the next free one unless chosen.
-    let free_port = st.cfg.ip_mode.then(|| db::allocate_port(&st.db.lock().unwrap(), st.cfg.port_range, &[]).ok()).flatten();
-    let web_port = q.get("web_port").filter(|p| !p.is_empty()).cloned().or(free_port.map(|p| p.to_string())).unwrap_or_default();
+    let free_port = st
+        .cfg
+        .ip_mode
+        .then(|| db::allocate_port(&st.db.lock().unwrap(), st.cfg.port_range, &[]).ok())
+        .flatten();
+    let web_port = q
+        .get("web_port")
+        .filter(|p| !p.is_empty())
+        .cloned()
+        .or(free_port.map(|p| p.to_string()))
+        .unwrap_or_default();
     let (lo, hi) = st.cfg.port_range;
     let v = |k: &str| q.get(k).cloned().unwrap_or_default();
     let chosen = q.get("template").cloned().unwrap_or_else(|| "site".into());
@@ -695,27 +780,50 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
             }
         }
     };
-    Ok(render(&ctx, Shell {
-        title: "Nouveau projet",
-        nav: Nav::Projects,
-        crumbs: vec![("DevHub".into(), Some("/".into())), ("Projets".into(), Some("/projects".into())), ("Nouveau".into(), None)],
-        actions: html! {},
-    }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Nouveau projet",
+            nav: Nav::Projects,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Projets".into(), Some("/projects".into())),
+                ("Nouveau".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
-
 
 /// Import of a docker-compose.yml: the file, then what it will create (one project, a
 /// container per service), then the creation. `?stack=<projet>`: the services go into that
 /// existing project instead.
-pub async fn import_page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn import_page(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    let into = q.get("stack").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let into = q
+        .get("stack")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     if let Some(s) = &into {
         if db::get_stack(&st.db.lock().unwrap(), s).is_none() {
-            return Err(axum::response::Redirect::to(&crate::with_param("/projects", "err", &format!("projet introuvable : {s}"))).into_response());
+            return Err(axum::response::Redirect::to(&crate::with_param(
+                "/projects",
+                "err",
+                &format!("projet introuvable : {s}"),
+            ))
+            .into_response());
         }
     }
-    let f = ImportForm { stack: into.clone().unwrap_or_default(), into: into.unwrap_or_default(), ..Default::default() };
+    let f = ImportForm {
+        stack: into.clone().unwrap_or_default(),
+        into: into.unwrap_or_default(),
+        ..Default::default()
+    };
     Ok(import_render(&ctx, &f, &Default::default(), None, None))
 }
 
@@ -737,12 +845,22 @@ pub struct ImportForm {
     rest: std::collections::HashMap<String, String>,
 }
 
-pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(f): axum::Form<ImportForm>) -> Result<Response, Response> {
+pub async fn import_post(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::Form(f): axum::Form<ImportForm>,
+) -> Result<Response, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    let files: std::collections::BTreeMap<String, String> = f.rest.iter().filter_map(|(k, v)| Some((k.strip_prefix("envfile:")?.to_string(), v.clone()))).collect();
+    let files: std::collections::BTreeMap<String, String> = f
+        .rest
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("envfile:")?.to_string(), v.clone())))
+        .collect();
     let parsed = if f.into.is_empty() {
         let c = st.db.lock().unwrap();
-        crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files, |id| db::name_in_use(&c, id).is_some())
+        crate::compose::parse(&f.yaml, &f.stack, &f.repo, &files, |id| {
+            db::name_in_use(&c, id).is_some()
+        })
     } else {
         crate::compose::parse_into(&f.yaml, &f.into, &f.repo, &files)
     };
@@ -760,17 +878,42 @@ pub async fn import_post(State(st): State<AppState>, jar: CookieJar, axum::Form(
     match crate::compose::import(&st, &plan, &ctx.profile.actor()).await {
         Ok(made) => {
             let msg = if plan.into {
-                format!("{} conteneurs ajoutés à {} ({})", made.len(), plan.stack, made.join(", "))
+                format!(
+                    "{} conteneurs ajoutés à {} ({})",
+                    made.len(),
+                    plan.stack,
+                    made.join(", ")
+                )
             } else {
-                format!("Projet {} créé : {} conteneurs ({})", if plan.title.is_empty() { &plan.stack } else { &plan.title }, made.len(), made.join(", "))
+                format!(
+                    "Projet {} créé : {} conteneurs ({})",
+                    if plan.title.is_empty() {
+                        &plan.stack
+                    } else {
+                        &plan.title
+                    },
+                    made.len(),
+                    made.join(", ")
+                )
             };
-            Ok(axum::response::Redirect::to(&crate::with_param(&format!("/stacks/{}", plan.stack), "ok", &msg)).into_response())
+            Ok(axum::response::Redirect::to(&crate::with_param(
+                &format!("/stacks/{}", plan.stack),
+                "ok",
+                &msg,
+            ))
+            .into_response())
         }
         Err(e) => Ok(import_render(&ctx, &f, &files, Some(&plan), Some(e)).into_response()),
     }
 }
 
-fn import_render(ctx: &Ctx, f: &ImportForm, files: &std::collections::BTreeMap<String, String>, plan: Option<&crate::compose::Plan>, err: Option<String>) -> Markup {
+fn import_render(
+    ctx: &Ctx,
+    f: &ImportForm,
+    files: &std::collections::BTreeMap<String, String>,
+    plan: Option<&crate::compose::Plan>,
+    err: Option<String>,
+) -> Markup {
     let (stack, yaml) = (&f.stack, &f.yaml);
     let into = Some(f.into.as_str()).filter(|i| !i.is_empty());
     let body = html! {
@@ -876,5 +1019,18 @@ f.addEventListener('change',async()=>{const file=f.files[0];if(!file)return;cons
 const s=f.form.querySelector('input[name=stack]');if(s&&!s.value){const m=file.name.match(/^(.*?)(docker-)?compose/i);if(m&&m[1])s.value=m[1].replace(/[^a-z0-9-]/gi,'-').replace(/-+$/,'').toLowerCase();}});})();
 "#)) }
     };
-    render(ctx, Shell { title: "Importer un docker-compose.yml", nav: Nav::Projects, crumbs: vec![("Projets".into(), Some("/projects".into())), ("Nouveau projet".into(), Some("/projects/new".into())), ("Importer".into(), None)], actions: html! {} }, body)
+    render(
+        ctx,
+        Shell {
+            title: "Importer un docker-compose.yml",
+            nav: Nav::Projects,
+            crumbs: vec![
+                ("Projets".into(), Some("/projects".into())),
+                ("Nouveau projet".into(), Some("/projects/new".into())),
+                ("Importer".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    )
 }

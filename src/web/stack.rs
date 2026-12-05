@@ -126,22 +126,128 @@ impl Role {
         if p.template == "redis" || is(&["redis", "valkey", "keydb", "memcached", "dragonfly"]) {
             return Role::Cache;
         }
-        if p.is_database() || is(&["postgres", "postgis", "mysql", "mariadb", "mongo", "timescaledb", "clickhouse", "couchdb", "influxdb"]) {
+        if p.is_database()
+            || is(&[
+                "postgres",
+                "postgis",
+                "mysql",
+                "mariadb",
+                "mongo",
+                "timescaledb",
+                "clickhouse",
+                "couchdb",
+                "influxdb",
+            ])
+        {
             return Role::Database;
         }
         let by_image: &[(&[&str], Role)] = &[
-            (&["minio", "seaweedfs", "garage", "localstack"], Role::Storage),
-            (&["rabbitmq", "kafka", "cp-kafka", "redpanda", "nats", "mosquitto", "emqx", "activemq"], Role::Queue),
-            (&["elasticsearch", "opensearch", "meilisearch", "typesense", "solr", "manticore"], Role::Search),
-            (&["mailpit", "mailhog", "mailcatcher", "postfix", "maildev", "stalwart"], Role::Mail),
-            (&["ollama", "open-webui", "localai", "vllm", "text-generation-inference"], Role::Ai),
-            (&["grafana", "prometheus", "loki", "uptime-kuma", "netdata", "jaeger", "alertmanager", "cadvisor", "node-exporter"], Role::Monitoring),
-            (&["keycloak", "authentik", "authelia", "oauth2-proxy", "zitadel", "logto"], Role::Auth),
-            (&["adminer", "pgadmin", "pgadmin4", "phpmyadmin", "mongo-express", "redis-commander", "redisinsight", "portainer", "dozzle"], Role::Admin),
-            (&["traefik", "caddy", "haproxy", "envoy", "nginx-proxy", "nginx-proxy-manager", "varnish"], Role::Proxy),
+            (
+                &["minio", "seaweedfs", "garage", "localstack"],
+                Role::Storage,
+            ),
+            (
+                &[
+                    "rabbitmq",
+                    "kafka",
+                    "cp-kafka",
+                    "redpanda",
+                    "nats",
+                    "mosquitto",
+                    "emqx",
+                    "activemq",
+                ],
+                Role::Queue,
+            ),
+            (
+                &[
+                    "elasticsearch",
+                    "opensearch",
+                    "meilisearch",
+                    "typesense",
+                    "solr",
+                    "manticore",
+                ],
+                Role::Search,
+            ),
+            (
+                &[
+                    "mailpit",
+                    "mailhog",
+                    "mailcatcher",
+                    "postfix",
+                    "maildev",
+                    "stalwart",
+                ],
+                Role::Mail,
+            ),
+            (
+                &[
+                    "ollama",
+                    "open-webui",
+                    "localai",
+                    "vllm",
+                    "text-generation-inference",
+                ],
+                Role::Ai,
+            ),
+            (
+                &[
+                    "grafana",
+                    "prometheus",
+                    "loki",
+                    "uptime-kuma",
+                    "netdata",
+                    "jaeger",
+                    "alertmanager",
+                    "cadvisor",
+                    "node-exporter",
+                ],
+                Role::Monitoring,
+            ),
+            (
+                &[
+                    "keycloak",
+                    "authentik",
+                    "authelia",
+                    "oauth2-proxy",
+                    "zitadel",
+                    "logto",
+                ],
+                Role::Auth,
+            ),
+            (
+                &[
+                    "adminer",
+                    "pgadmin",
+                    "pgadmin4",
+                    "phpmyadmin",
+                    "mongo-express",
+                    "redis-commander",
+                    "redisinsight",
+                    "portainer",
+                    "dozzle",
+                ],
+                Role::Admin,
+            ),
+            (
+                &[
+                    "traefik",
+                    "caddy",
+                    "haproxy",
+                    "envoy",
+                    "nginx-proxy",
+                    "nginx-proxy-manager",
+                    "varnish",
+                ],
+                Role::Proxy,
+            ),
         ];
         for (names, role) in by_image {
-            if names.iter().any(|n| base == *n || base.starts_with(&format!("{n}-"))) {
+            if names
+                .iter()
+                .any(|n| base == *n || base.starts_with(&format!("{n}-")))
+            {
                 return *role;
             }
         }
@@ -155,7 +261,14 @@ impl Role {
             return Role::Service;
         }
         let s = p.short_name();
-        if ["api", "back", "server", "srv"].iter().any(|w| s.contains(w)) { Role::Api } else { Role::Web }
+        if ["api", "back", "server", "srv"]
+            .iter()
+            .any(|w| s.contains(w))
+        {
+            Role::Api
+        } else {
+            Role::Web
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -205,7 +318,10 @@ impl Role {
 
 /// The port other containers use to reach it on the project's network.
 pub fn net_port(p: &Project) -> Option<u16> {
-    p.connection().map(|c| c.2).or_else(|| p.first_http().map(|m| m.container)).or_else(|| p.ports.first().map(|m| m.container))
+    p.connection()
+        .map(|c| c.2)
+        .or_else(|| p.first_http().map(|m| m.container))
+        .or_else(|| p.ports.first().map(|m| m.container))
 }
 
 /// One container reaching another inside the project.
@@ -252,12 +368,20 @@ pub fn wiring(members: &[Project]) -> Vec<Wire> {
             let mut found = false;
             for (k, v) in &m.env {
                 if url.as_deref() == Some(v.as_str()) || hosts.iter().any(|h| mentions(v, h)) {
-                    out.push(Wire { from: m.name.clone(), to: t.name.clone(), var: Some(k.clone()) });
+                    out.push(Wire {
+                        from: m.name.clone(),
+                        to: t.name.clone(),
+                        var: Some(k.clone()),
+                    });
                     found = true;
                 }
             }
             if !found && m.links.contains(&t.name) {
-                out.push(Wire { from: m.name.clone(), to: t.name.clone(), var: None });
+                out.push(Wire {
+                    from: m.name.clone(),
+                    to: t.name.clone(),
+                    var: None,
+                });
             }
         }
     }
@@ -284,13 +408,25 @@ impl LogLine {
 }
 
 fn is_ts(s: &str) -> bool {
-    s.len() >= 20 && s.as_bytes()[0].is_ascii_digit() && s.as_bytes().get(10) == Some(&b'T') && crate::timefmt::parse_rfc3339(s).is_some()
+    s.len() >= 20
+        && s.as_bytes()[0].is_ascii_digit()
+        && s.as_bytes().get(10) == Some(&b'T')
+        && crate::timefmt::parse_rfc3339(s).is_some()
 }
 
 /// Sort key of a timestamp: seconds, then nanoseconds (Docker may cut trailing zeros).
 fn ts_key(ts: &str) -> (i64, u32) {
     let secs = crate::timefmt::parse_rfc3339(ts).unwrap_or(0);
-    let frac: String = ts.get(19..).and_then(|r| r.strip_prefix('.')).map(|r| r.chars().take_while(|c| c.is_ascii_digit()).take(9).collect()).unwrap_or_default();
+    let frac: String = ts
+        .get(19..)
+        .and_then(|r| r.strip_prefix('.'))
+        .map(|r| {
+            r.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .take(9)
+                .collect()
+        })
+        .unwrap_or_default();
     let nanos = format!("{frac:0<9}").parse().unwrap_or(0);
     (secs, nanos)
 }
@@ -298,7 +434,19 @@ fn ts_key(ts: &str) -> (i64, u32) {
 /// Same words as app.js marks as errors.
 fn is_err(text: &str) -> bool {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .any(|w| matches!(w, "ERR" | "ERROR" | "Error" | "error" | "FATAL" | "panic" | "Exception" | "ECONNREFUSED"))
+        .any(|w| {
+            matches!(
+                w,
+                "ERR"
+                    | "ERROR"
+                    | "Error"
+                    | "error"
+                    | "FATAL"
+                    | "panic"
+                    | "Exception"
+                    | "ECONNREFUSED"
+            )
+        })
 }
 
 /// Logs of several containers (short name, `docker logs --timestamps` text) as one stream
@@ -308,7 +456,11 @@ pub fn merge_logs(parts: &[(String, String)], keep: usize) -> Vec<LogLine> {
     let mut all: Vec<((i64, u32), usize, LogLine)> = Vec::new();
     for (who, raw) in parts {
         let mut last = (0, 0);
-        for l in raw.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty()) {
+        for l in raw
+            .lines()
+            .map(|l| l.trim_end_matches('\r'))
+            .filter(|l| !l.trim().is_empty())
+        {
             let (ts, text) = match l.split_once(' ') {
                 Some((t, rest)) if is_ts(t) => (t, rest),
                 None if is_ts(l) => (l, ""),
@@ -318,7 +470,16 @@ pub fn merge_logs(parts: &[(String, String)], keep: usize) -> Vec<LogLine> {
                 last = ts_key(ts);
             }
             let seq = all.len();
-            all.push((last, seq, LogLine { ts: ts.to_string(), who: who.clone(), text: text.to_string(), err: is_err(text) }));
+            all.push((
+                last,
+                seq,
+                LogLine {
+                    ts: ts.to_string(),
+                    who: who.clone(),
+                    text: text.to_string(),
+                    err: is_err(text),
+                },
+            ));
         }
     }
     all.sort_by_key(|(k, seq, _)| (*k, *seq));
@@ -330,14 +491,25 @@ pub fn merge_logs(parts: &[(String, String)], keep: usize) -> Vec<LogLine> {
 async fn fetch_logs(st: &AppState, rows: &[Row], tail: usize) -> Vec<(String, String)> {
     let d = &st.docker;
     let texts = futures_util::future::join_all(rows.iter().map(|r| async move {
-        if r.s.state == "absent" { String::new() } else { docker::logs(d, &r.p.name, tail).await }
+        if r.s.state == "absent" {
+            String::new()
+        } else {
+            docker::logs(d, &r.p.name, tail).await
+        }
     }))
     .await;
-    rows.iter().map(|r| r.p.short_name().to_string()).zip(texts).collect()
+    rows.iter()
+        .map(|r| r.p.short_name().to_string())
+        .zip(texts)
+        .collect()
 }
 
 fn log_pre(lines: &[LogLine], id: &str, class: &str) -> Markup {
-    let width = lines.iter().map(|l| l.who.chars().count()).max().unwrap_or(0);
+    let width = lines
+        .iter()
+        .map(|l| l.who.chars().count())
+        .max()
+        .unwrap_or(0);
     html! {
         pre class={"logs " (class)} id=(id) data-ready="1" {
             @for l in lines {
@@ -382,7 +554,10 @@ impl Item {
     /// (containers running, containers).
     pub fn online(&self) -> (usize, usize) {
         let rows = self.rows();
-        (rows.iter().filter(|r| r.s.state == "running").count(), rows.len())
+        (
+            rows.iter().filter(|r| r.s.state == "running").count(),
+            rows.len(),
+        )
     }
     pub fn cpu(&self) -> f64 {
         self.rows().iter().map(|r| r.s.cpu_pct).sum()
@@ -392,10 +567,19 @@ impl Item {
     }
     /// Search: the project's name or description, or one of its containers' name or image.
     pub fn matches(&self, term: &str) -> bool {
-        let hit = |r: &Row| r.p.name.contains(term) || r.p.title.to_lowercase().contains(term) || r.p.image.to_lowercase().contains(term);
+        let hit = |r: &Row| {
+            r.p.name.contains(term)
+                || r.p.title.to_lowercase().contains(term)
+                || r.p.image.to_lowercase().contains(term)
+        };
         match self {
             Item::Solo(r) => hit(r),
-            Item::Stack(s, rows) => s.name.contains(term) || s.title.to_lowercase().contains(term) || s.description.to_lowercase().contains(term) || rows.iter().any(hit),
+            Item::Stack(s, rows) => {
+                s.name.contains(term)
+                    || s.title.to_lowercase().contains(term)
+                    || s.description.to_lowercase().contains(term)
+                    || rows.iter().any(hit)
+            }
         }
     }
     /// Its entry container (a project of one container: itself).
@@ -424,7 +608,12 @@ pub fn group(rows: Vec<Row>, stacks: &[db::Stack]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let mut grouped: HashMap<String, Vec<Row>> = HashMap::new();
     for r in rows {
-        match r.p.stack.as_deref().filter(|s| stacks.iter().any(|x| x.name == *s)) {
+        match r
+            .p
+            .stack
+            .as_deref()
+            .filter(|s| stacks.iter().any(|x| x.name == *s))
+        {
             Some(s) => grouped.entry(s.to_string()).or_default().push(r),
             None => items.push(Item::Solo(r)),
         }
@@ -440,7 +629,11 @@ pub fn group(rows: Vec<Row>, stacks: &[db::Stack]) -> Vec<Item> {
 /// Order of a project's containers: the entry first, whatever it is (an admin page can be the
 /// project's address), then by role and name.
 fn member_key(p: &Project, entry: Option<&str>) -> (bool, u8, String) {
-    (entry != Some(p.name.as_str()), Role::of(p, entry).rank(), p.short_name().to_string())
+    (
+        entry != Some(p.name.as_str()),
+        Role::of(p, entry).rank(),
+        p.short_name().to_string(),
+    )
 }
 
 fn sort_members(s: &db::Stack, rows: &mut [Row]) {
@@ -451,7 +644,12 @@ fn sort_members(s: &db::Stack, rows: &mut [Row]) {
 
 /// The containers of a project that this profile sees, in the order of its pages, and its entry.
 pub fn members_of(ctx: &Ctx, s: &db::Stack) -> (Vec<Project>, Option<String>) {
-    let mut members: Vec<Project> = ctx.projects.iter().filter(|p| p.stack.as_deref() == Some(s.name.as_str())).cloned().collect();
+    let mut members: Vec<Project> = ctx
+        .projects
+        .iter()
+        .filter(|p| p.stack.as_deref() == Some(s.name.as_str()))
+        .cloned()
+        .collect();
     let entry = db::stack_entry(s, &members).map(|e| e.name);
     members.sort_by_key(|p| member_key(p, entry.as_deref()));
     (members, entry)
@@ -459,7 +657,11 @@ pub fn members_of(ctx: &Ctx, s: &db::Stack) -> (Vec<Project>, Option<String>) {
 
 /// Where a container sits in its project, for the switcher: « 2 sur 5 » / « 2 of 5 ».
 fn position(i: usize, total: usize) -> String {
-    if crate::i18n::en() { format!("{i} of {total}") } else { format!("{i} sur {total}") }
+    if crate::i18n::en() {
+        format!("{i} of {total}")
+    } else {
+        format!("{i} sur {total}")
+    }
 }
 
 /// Title of a container's page, in a project of several: « projet / conteneur ▾ ». The project's
@@ -597,12 +799,18 @@ fn crow(ctx: &Ctx, r: &Row, entry: Option<&str>) -> Markup {
 pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str) -> Markup {
     let n = &s.name;
     let base = format!("/stacks/{n}");
-    let (on, total) = (rows.iter().filter(|r| r.s.state == "running").count(), rows.len());
+    let (on, total) = (
+        rows.iter().filter(|r| r.s.state == "running").count(),
+        rows.len(),
+    );
     let url = url_of(ctx, s, rows);
     let members: Vec<Project> = rows.iter().map(|r| r.p.clone()).collect();
     let entry = db::stack_entry(s, &members);
     let entry_name = entry.as_ref().map(|e| e.name.clone());
-    let entry_running = entry.as_ref().is_some_and(|e| rows.iter().any(|r| r.p.name == e.name && r.s.state == "running"));
+    let entry_running = entry.as_ref().is_some_and(|e| {
+        rows.iter()
+            .any(|r| r.p.name == e.name && r.s.state == "running")
+    });
     let manages = ctx.profile.manages(n);
     let (mem_max, cpus) = stacks::allotted(&ctx.st, &members);
     let used: u64 = rows.iter().map(|r| mb(r.s.mem_used)).sum();
@@ -611,11 +819,23 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str) -> Markup {
     let cpu_max = cpus * 100.0;
     let (domains, routes) = {
         let c = ctx.st.db.lock().unwrap();
-        (rows.iter().map(|r| db::domains_of(&c, &r.p.name).len()).sum::<usize>(), db::routes_of(&c, n).len())
+        (
+            rows.iter()
+                .map(|r| db::domains_of(&c, &r.p.name).len())
+                .sum::<usize>(),
+            db::routes_of(&c, n).len(),
+        )
     };
-    let exposed = rows.iter().filter(|r| r.p.first_http().is_some() && r.p.auto_domain).count();
+    let exposed = rows
+        .iter()
+        .filter(|r| r.p.first_http().is_some() && r.p.auto_domain)
+        .count();
     let addresses = exposed + routes;
-    let started = rows.iter().filter(|r| r.s.state == "running").filter_map(|r| r.d.started_at).min();
+    let started = rows
+        .iter()
+        .filter(|r| r.s.state == "running")
+        .filter_map(|r| r.d.started_at)
+        .min();
     const SHOWN: usize = 3;
     html! {
         article.card.pcard.lift.ptint.scard style={"--pc:" (ctx.color(n))} data-ctx=(super::ctxmenu::key_stack(n)) {
@@ -696,7 +916,10 @@ pub fn list_card(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str) -> Markup {
 pub fn table_rows(ctx: &Ctx, s: &db::Stack, rows: &[Row], back: &str, select: bool) -> Markup {
     let n = &s.name;
     let base = format!("/stacks/{n}");
-    let (on, total) = (rows.iter().filter(|r| r.s.state == "running").count(), rows.len());
+    let (on, total) = (
+        rows.iter().filter(|r| r.s.state == "running").count(),
+        rows.len(),
+    );
     let url = url_of(ctx, s, rows);
     let members: Vec<Project> = rows.iter().map(|r| r.p.clone()).collect();
     let entry = db::stack_entry(s, &members).map(|e| e.name);
@@ -782,15 +1005,26 @@ impl View {
         self.entry.as_ref().map(|e| e.name.as_str())
     }
     fn online(&self) -> (usize, usize) {
-        (self.rows.iter().filter(|r| r.s.state == "running").count(), self.rows.len())
+        (
+            self.rows.iter().filter(|r| r.s.state == "running").count(),
+            self.rows.len(),
+        )
     }
     fn short_of(&self, container: &str) -> String {
-        self.rows.iter().find(|r| r.p.name == container).map(|r| r.p.short_name().to_string()).unwrap_or_else(|| container.to_string())
+        self.rows
+            .iter()
+            .find(|r| r.p.name == container)
+            .map(|r| r.p.short_name().to_string())
+            .unwrap_or_else(|| container.to_string())
     }
 }
 
 fn row_of(ctx: &Ctx, p: Project, d: docker::Detail) -> Row {
-    let mut s = if d.state == "running" { ctx.status(&p.name) } else { Status::default() };
+    let mut s = if d.state == "running" {
+        ctx.status(&p.name)
+    } else {
+        Status::default()
+    };
     s.state = d.state.clone();
     if s.mem_limit == 0 {
         s.mem_limit = p.memory_mb.unwrap_or(ctx.default_mb()) as u64 * 1_048_576;
@@ -799,14 +1033,41 @@ fn row_of(ctx: &Ctx, p: Project, d: docker::Detail) -> Row {
 }
 
 async fn load(ctx: &Ctx, name: &str) -> Result<View, Response> {
-    let stack = ctx.stacks.iter().find(|s| s.name == name).cloned().ok_or_else(|| Oops::project(name).in_app(ctx))?;
-    let members: Vec<Project> = ctx.projects.iter().filter(|p| p.stack.as_deref() == Some(name)).cloned().collect();
-    let details = futures_util::future::join_all(members.iter().map(|p| docker::detail(&ctx.st.docker, &p.name))).await;
-    let mut rows: Vec<Row> = members.into_iter().zip(details).map(|(p, d)| row_of(ctx, p, d)).collect();
+    let stack = ctx
+        .stacks
+        .iter()
+        .find(|s| s.name == name)
+        .cloned()
+        .ok_or_else(|| Oops::project(name).in_app(ctx))?;
+    let members: Vec<Project> = ctx
+        .projects
+        .iter()
+        .filter(|p| p.stack.as_deref() == Some(name))
+        .cloned()
+        .collect();
+    let details = futures_util::future::join_all(
+        members
+            .iter()
+            .map(|p| docker::detail(&ctx.st.docker, &p.name)),
+    )
+    .await;
+    let mut rows: Vec<Row> = members
+        .into_iter()
+        .zip(details)
+        .map(|(p, d)| row_of(ctx, p, d))
+        .collect();
     sort_members(&stack, &mut rows);
-    let entry = db::stack_entry(&stack, &rows.iter().map(|r| r.p.clone()).collect::<Vec<_>>());
+    let entry = db::stack_entry(
+        &stack,
+        &rows.iter().map(|r| r.p.clone()).collect::<Vec<_>>(),
+    );
     let url = proxy::stack_url(&ctx.st, name, entry.as_ref());
-    Ok(View { stack, rows, entry, url })
+    Ok(View {
+        stack,
+        rows,
+        entry,
+        url,
+    })
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -856,9 +1117,26 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
     let here = format!("{base}{}", tab.path());
     let (on, total) = v.online();
     let manage = ctx.profile.manages(n);
-    let started = v.rows.iter().filter(|r| r.s.state == "running").filter_map(|r| r.d.started_at).min();
-    let entry_running = v.entry.as_ref().is_some_and(|e| v.rows.iter().any(|r| r.p.name == e.name && r.s.state == "running"));
-    let tabs = [Tab::Overview, Tab::Network, Tab::Files, Tab::Volumes, Tab::Terminal, Tab::Logs, Tab::Settings];
+    let started = v
+        .rows
+        .iter()
+        .filter(|r| r.s.state == "running")
+        .filter_map(|r| r.d.started_at)
+        .min();
+    let entry_running = v.entry.as_ref().is_some_and(|e| {
+        v.rows
+            .iter()
+            .any(|r| r.p.name == e.name && r.s.state == "running")
+    });
+    let tabs = [
+        Tab::Overview,
+        Tab::Network,
+        Tab::Files,
+        Tab::Volumes,
+        Tab::Terminal,
+        Tab::Logs,
+        Tab::Settings,
+    ];
     let head = html! {
         div.phero-wrap {
             (project_switcher(ctx, &v.stack, tab.path()))
@@ -924,13 +1202,26 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
             }
         }
     };
-    let mut crumbs = vec![("DevHub".to_string(), Some("/".to_string())), ("Projets".into(), Some("/projects".into())), (v.stack.label().to_string(), Some(base.clone()))];
+    let mut crumbs = vec![
+        ("DevHub".to_string(), Some("/".to_string())),
+        ("Projets".into(), Some("/projects".into())),
+        (v.stack.label().to_string(), Some(base.clone())),
+    ];
     if tab != Tab::Overview {
         crumbs.push((tab.label().into(), None));
     }
-    render(ctx, Shell { title: v.stack.label(), nav: Nav::Project(n), crumbs, actions: html! {} }, html! {
-        div.ptint.spage style={"--pc:" (ctx.color(n))} data-project={"stacks/" (n)} { (head) div #pbody class=[(!manage).then_some("ro")] { (body) } }
-    })
+    render(
+        ctx,
+        Shell {
+            title: v.stack.label(),
+            nav: Nav::Project(n),
+            crumbs,
+            actions: html! {},
+        },
+        html! {
+            div.ptint.spage style={"--pc:" (ctx.color(n))} data-project={"stacks/" (n)} { (head) div #pbody class=[(!manage).then_some("ro")] { (body) } }
+        },
+    )
 }
 
 /// What a container's card says about its address: the project's, its subdomain, its
@@ -938,7 +1229,12 @@ fn frame(ctx: &Ctx, v: &View, tab: Tab, body: Markup) -> Markup {
 fn address(ctx: &Ctx, v: &View, routes: &[db::Route], r: &Row) -> Markup {
     let is_entry = v.entry_name() == Some(r.p.name.as_str());
     let paths: Vec<&db::Route> = routes.iter().filter(|x| x.project == r.p.name).collect();
-    let own = if is_entry { v.url.clone() } else { r.p.first_http().and_then(|_| proxy::auto_url(&ctx.st, &r.p, None)) };
+    let own = if is_entry {
+        v.url.clone()
+    } else {
+        r.p.first_http()
+            .and_then(|_| proxy::auto_url(&ctx.st, &r.p, None))
+    };
     html! {
         @if let Some(u) = &own {
             a href=(u) target="_blank" rel="noopener" { (host_of(u)) }
@@ -963,14 +1259,34 @@ fn ccard(ctx: &Ctx, v: &View, wires: &[Wire], routes: &[db::Route], r: &Row) -> 
     let role = Role::of(&r.p, v.entry_name());
     let running = r.s.state == "running";
     let manages = ctx.profile.manages(n);
-    let joins: Vec<String> = dedup(wires.iter().filter(|w| w.from == *n).map(|w| v.short_of(&w.to)));
-    let used_by: Vec<String> = dedup(wires.iter().filter(|w| w.to == *n).map(|w| v.short_of(&w.from)));
-    let vars: Vec<String> = dedup(wires.iter().filter(|w| w.to == *n).filter_map(|w| w.var.clone()));
+    let joins: Vec<String> = dedup(
+        wires
+            .iter()
+            .filter(|w| w.from == *n)
+            .map(|w| v.short_of(&w.to)),
+    );
+    let used_by: Vec<String> = dedup(
+        wires
+            .iter()
+            .filter(|w| w.to == *n)
+            .map(|w| v.short_of(&w.from)),
+    );
+    let vars: Vec<String> = dedup(
+        wires
+            .iter()
+            .filter(|w| w.to == *n)
+            .filter_map(|w| w.var.clone()),
+    );
     let mem_max = mb(r.s.mem_limit);
     let mem_used = mb(r.s.mem_used);
     let cpu_max = r.p.cpus.unwrap_or(ctx.default_cpus()) * 100.0;
     let state = crate::ops::shown_state(&ctx.st, n, &r.s.state);
-    let own = if v.entry_name() == Some(n.as_str()) { v.url.clone() } else { r.p.first_http().and_then(|_| proxy::auto_url(&ctx.st, &r.p, None)) };
+    let own = if v.entry_name() == Some(n.as_str()) {
+        v.url.clone()
+    } else {
+        r.p.first_http()
+            .and_then(|_| proxy::auto_url(&ctx.st, &r.p, None))
+    };
     html! {
         article.ccard id={"c-" (r.p.short_name())} data-ctx=(super::ctxmenu::key_container(n)) {
             (super::ctxmenu::container(ctx, r, role, own.as_deref(), &here))
@@ -1089,7 +1405,12 @@ fn resources_card(ctx: &Ctx, v: &View, manage: bool, back: &str) -> Markup {
     let cpu_scale = v.stack.cpus.unwrap_or(ctx.host.ncpu as f64);
     let limit = |p: &Project| p.memory_mb.unwrap_or_else(|| ctx.default_mb());
     let used: u64 = v.rows.iter().map(|r| mb(r.s.mem_used)).sum();
-    let fmt_cpu = |c: f64| format!("{c:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+    let fmt_cpu = |c: f64| {
+        format!("{c:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    };
     html! {
         section.card.sres {
             div.card-h { h3 { "Ressources" } span.sub { "limite par conteneur, plafond du projet" } }
@@ -1122,7 +1443,12 @@ fn resources_card(ctx: &Ctx, v: &View, manage: bool, back: &str) -> Markup {
 }
 
 /// GET /stacks/{name}: Aperçu.
-pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn overview(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let v = load(&ctx, &name).await?;
     let n = &v.stack.name;
@@ -1135,7 +1461,11 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let logs = merge_logs(&fetch_logs(&st, &v.rows, 30).await, 30);
     let shorts: Vec<&str> = v.rows.iter().map(|r| r.p.short_name()).take(3).collect();
     let followed = super::containers::followed_section(&ctx, n).await;
-    let taken: Vec<&str> = v.rows.iter().filter_map(|r| r.p.taken_from.as_deref()).collect();
+    let taken: Vec<&str> = v
+        .rows
+        .iter()
+        .filter_map(|r| r.p.taken_from.as_deref())
+        .collect();
     let body = html! {
         (flash(&q))
         @if let Some(c) = taken.first() {
@@ -1183,13 +1513,29 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
 }
 
 /// GET /stacks/{name}/logs: every container's logs, one stream (`?c=` keeps one).
-pub async fn logs(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn logs(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     const TAIL: usize = 300;
     let ctx = ctx(&st, &jar)?;
     let v = load(&ctx, &name).await?;
     let base = format!("/stacks/{}/logs", v.stack.name);
-    let only = q.get("c").filter(|c| v.rows.iter().any(|r| r.p.short_name() == c.as_str()));
-    let rows: Vec<Row> = v.rows.iter().filter(|r| only.is_none_or(|c| r.p.short_name() == c)).map(|r| Row { p: r.p.clone(), s: r.s.clone(), d: r.d.clone() }).collect();
+    let only = q
+        .get("c")
+        .filter(|c| v.rows.iter().any(|r| r.p.short_name() == c.as_str()));
+    let rows: Vec<Row> = v
+        .rows
+        .iter()
+        .filter(|r| only.is_none_or(|c| r.p.short_name() == c))
+        .map(|r| Row {
+            p: r.p.clone(),
+            s: r.s.clone(),
+            d: r.d.clone(),
+        })
+        .collect();
     let lines = merge_logs(&fetch_logs(&st, &rows, TAIL).await, TAIL * 2);
     let errors = lines.iter().filter(|l| l.err).count();
     let body = html! {
@@ -1217,7 +1563,12 @@ pub async fn logs(State(st): State<AppState>, jar: CookieJar, Path(name): Path<S
 }
 
 /// GET /stacks/{name}/network: who talks to whom, the addresses, the private network.
-pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn network(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let v = load(&ctx, &name).await?;
     let n = &v.stack.name;
@@ -1227,25 +1578,61 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
     let wires = wiring(&members);
     let (routes, domains) = {
         let c = st.db.lock().unwrap();
-        let d: Vec<(String, u16, String)> = members.iter().flat_map(|m| db::domains_of(&c, &m.name).into_iter().map(|(h, p)| (h, p, m.name.clone()))).collect();
+        let d: Vec<(String, u16, String)> = members
+            .iter()
+            .flat_map(|m| {
+                db::domains_of(&c, &m.name)
+                    .into_iter()
+                    .map(|(h, p)| (h, p, m.name.clone()))
+            })
+            .collect();
         (db::routes_of(&c, n), d)
     };
-    let scheme = if st.cfg.origin.starts_with("https") { "https" } else { "http" };
+    let scheme = if st.cfg.origin.starts_with("https") {
+        "https"
+    } else {
+        "http"
+    };
     let ip = st.cfg.ip_mode;
     let by_name = |c: &str| v.rows.iter().find(|r| r.p.name == c);
-    let access = |c: &str| html! {
-        @if by_name(c).is_some_and(|r| r.p.public) { span.pill.public { "Public" } } @else { span.pill.private { "Privé" } }
+    let access = |c: &str| {
+        html! {
+            @if by_name(c).is_some_and(|r| r.p.public) { span.pill.public { "Public" } } @else { span.pill.private { "Privé" } }
+        }
     };
-    let web: Vec<&Row> = v.rows.iter().filter(|r| r.p.first_http().is_some()).collect();
-    let exposed: Vec<&Row> = web.iter().copied().filter(|r| r.p.auto_domain && v.entry_name() != Some(r.p.name.as_str())).collect();
+    let web: Vec<&Row> = v
+        .rows
+        .iter()
+        .filter(|r| r.p.first_http().is_some())
+        .collect();
+    let exposed: Vec<&Row> = web
+        .iter()
+        .copied()
+        .filter(|r| r.p.auto_domain && v.entry_name() != Some(r.p.name.as_str()))
+        .collect();
     // Containers of other projects this one's containers reach (links outside the project).
-    let outside: Vec<(String, String)> = v.rows.iter().flat_map(|r| r.p.links.iter().filter(|l| !members.iter().any(|m| &m.name == *l)).map(|l| (r.p.short_name().to_string(), l.clone()))).collect();
+    let outside: Vec<(String, String)> = v
+        .rows
+        .iter()
+        .flat_map(|r| {
+            r.p.links
+                .iter()
+                .filter(|l| !members.iter().any(|m| &m.name == *l))
+                .map(|l| (r.p.short_name().to_string(), l.clone()))
+        })
+        .collect();
     let given: Vec<(&Row, Vec<String>, Vec<String>)> = v
         .rows
         .iter()
         .filter_map(|r| {
             let ws: Vec<&Wire> = wires.iter().filter(|w| w.to == r.p.name).collect();
-            (!ws.is_empty()).then(|| (r, dedup(ws.iter().filter_map(|w| w.var.clone())), dedup(ws.iter().map(|w| v.short_of(&w.from)))))
+            (!ws.is_empty()).then(|| {
+                (
+                    r,
+                    dedup(ws.iter().filter_map(|w| w.var.clone())),
+                    dedup(ws.iter().map(|w| v.short_of(&w.from))),
+                )
+            })
         })
         .collect();
     let body = html! {
@@ -1411,12 +1798,21 @@ async fn picker(st: AppState, jar: CookieJar, name: String, tab: Tab) -> Result<
     Ok(frame(&ctx, &v, tab, body))
 }
 
-pub async fn files(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
+pub async fn files(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Markup, Response> {
     picker(st, jar, name, Tab::Files).await
 }
 /// GET /stacks/{name}/volumes: where the data of its containers is kept, as a picture to
 /// change by dragging (volmap), then each container's own Volumes tab.
-pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn volumes(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     let ctx = ctx(&st, &jar)?;
     let v = load(&ctx, &name).await?;
     let n = v.stack.name.clone();
@@ -1443,13 +1839,22 @@ pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
     };
     Ok(frame(&ctx, &v, Tab::Volumes, body))
 }
-pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
+pub async fn terminal(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+) -> Result<Markup, Response> {
     picker(st, jar, name, Tab::Terminal).await
 }
 
 /// GET /stacks/{name}/settings: like a container's, a menu « Sur cette page » beside the
 /// cards, with what is set for the whole project (its containers' own settings stay theirs).
-pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+pub async fn settings(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Markup, Response> {
     crate::auth::require_project(&st, &jar, &name, crate::auth::Need::Manage)?;
     let ctx = ctx(&st, &jar)?;
     let v = load(&ctx, &name).await?;
@@ -1457,7 +1862,11 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let base = format!("/stacks/{n}");
     let here = format!("{base}/settings");
     let members = v.members();
-    let web: Vec<&Row> = v.rows.iter().filter(|r| r.p.first_http().is_some()).collect();
+    let web: Vec<&Row> = v
+        .rows
+        .iter()
+        .filter(|r| r.p.first_http().is_some())
+        .collect();
     let public_n = web.iter().filter(|r| r.p.public).count();
     let all_public = !web.is_empty() && public_n == web.len();
     let auto_n = members.iter().filter(|p| p.autostart).count();
@@ -1470,7 +1879,12 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
     let def_cpu = ctx.default_cpus();
     let (mem, cpus) = stacks::allotted(&ctx.st, &members);
     let used: u64 = v.rows.iter().map(|r| mb(r.s.mem_used)).sum();
-    let fmt_cpu = |c: f64| format!("{c:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+    let fmt_cpu = |c: f64| {
+        format!("{c:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    };
     let gen = format!("{here}#general");
     let body = html! {
         (flash(&q))
@@ -1718,7 +2132,9 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
 /// A name for a project made of these containers: their common prefix ("shop-web",
 /// "shop-db" → "shop"), if any.
 pub fn suggested_name(names: &[String]) -> String {
-    let Some(first) = names.first() else { return String::new() };
+    let Some(first) = names.first() else {
+        return String::new();
+    };
     let parts: Vec<&str> = first.split('-').collect();
     for k in (1..parts.len()).rev() {
         let cand = parts[..k].join("-");
@@ -1730,20 +2146,43 @@ pub fn suggested_name(names: &[String]) -> String {
 }
 
 /// GET /stacks/new?names=a&names=b: the « Regrouper » form (administrators).
-pub async fn new_form(State(st): State<AppState>, jar: CookieJar, axum::extract::RawQuery(raw): axum::extract::RawQuery) -> Result<Markup, Response> {
+pub async fn new_form(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
+) -> Result<Markup, Response> {
     let ctx = ctx_admin(&st, &jar)?;
-    let pairs: Vec<(String, String)> = url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()).into_owned().collect();
+    let pairs: Vec<(String, String)> =
+        url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
     let q: HashMap<String, String> = pairs.iter().cloned().collect();
-    let free: Vec<&Project> = ctx.projects.iter().filter(|p| ctx.stack_of(p).is_none()).collect();
-    let chosen: Vec<String> = pairs.iter().filter(|(k, _)| k == "names").map(|(_, v)| v.clone()).filter(|n| free.iter().any(|p| &p.name == n)).collect();
-    let name = q.get("name").cloned().unwrap_or_else(|| suggested_name(&chosen));
+    let free: Vec<&Project> = ctx
+        .projects
+        .iter()
+        .filter(|p| ctx.stack_of(p).is_none())
+        .collect();
+    let chosen: Vec<String> = pairs
+        .iter()
+        .filter(|(k, _)| k == "names")
+        .map(|(_, v)| v.clone())
+        .filter(|n| free.iter().any(|p| &p.name == n))
+        .collect();
+    let name = q
+        .get("name")
+        .cloned()
+        .unwrap_or_else(|| suggested_name(&chosen));
     let back = {
         let mut s = url::form_urlencoded::Serializer::new(String::new());
         for n in &chosen {
             s.append_pair("names", n);
         }
         let qs = s.finish();
-        if qs.is_empty() { "/stacks/new".to_string() } else { format!("/stacks/new?{qs}") }
+        if qs.is_empty() {
+            "/stacks/new".to_string()
+        } else {
+            format!("/stacks/new?{qs}")
+        }
     };
     let body = html! {
         div.page-head {
@@ -1787,7 +2226,20 @@ pub async fn new_form(State(st): State<AppState>, jar: CookieJar, axum::extract:
             }
         }
     };
-    Ok(render(&ctx, Shell { title: "Regrouper des conteneurs", nav: Nav::Projects, crumbs: vec![("DevHub".into(), Some("/".into())), ("Projets".into(), Some("/projects".into())), ("Regrouper".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Regrouper des conteneurs",
+            nav: Nav::Projects,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Projets".into(), Some("/projects".into())),
+                ("Regrouper".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 #[cfg(test)]
@@ -1829,11 +2281,27 @@ mod tests {
         }
     }
     fn http(mut p: Project, port: u16) -> Project {
-        p.ports.push(db::PortMap { container: port, host: 20000 + port % 1000, tcp: false, udp: false, ..Default::default() });
+        p.ports.push(db::PortMap {
+            container: port,
+            host: 20000 + port % 1000,
+            tcp: false,
+            udp: false,
+            ..Default::default()
+        });
         p
     }
     fn row(p: Project, state: &str) -> Row {
-        Row { s: Status { state: state.into(), ..Default::default() }, d: docker::Detail { state: state.into(), ..Default::default() }, p }
+        Row {
+            s: Status {
+                state: state.into(),
+                ..Default::default()
+            },
+            d: docker::Detail {
+                state: state.into(),
+                ..Default::default()
+            },
+            p,
+        }
     }
 
     #[test]
@@ -1847,7 +2315,13 @@ mod tests {
         let cache = proj("shop-cache", "redis", "redis:7");
         let valkey = proj("shop-kv", "custom", "valkey/valkey:8");
         let mut game = proj("shop-mc", "custom", "itzg/minecraft-server");
-        game.ports.push(db::PortMap { container: 25565, host: 25565, tcp: true, udp: false, ..Default::default() });
+        game.ports.push(db::PortMap {
+            container: 25565,
+            host: 25565,
+            tcp: true,
+            udp: false,
+            ..Default::default()
+        });
         let e = Some("shop-web");
         assert_eq!(Role::of(&web, e), Role::Entry);
         assert_eq!(Role::of(&web, None), Role::Web);
@@ -1864,16 +2338,54 @@ mod tests {
         // Recognised by their image: their own role and icon, even as the project's entry.
         let admin_ui = http(proj("shop-adminer", "custom", "adminer:latest"), 8080);
         assert_eq!(Role::of(&admin_ui, Some("shop-adminer")), Role::Admin);
-        assert_eq!(Role::of(&http(proj("shop-edge", "custom", "traefik:v3"), 80), e), Role::Proxy);
-        assert_eq!(Role::of(&proj("shop-s3", "custom", "minio/minio"), e), Role::Storage);
-        assert_eq!(Role::of(&proj("shop-mq", "custom", "rabbitmq:3-management"), e), Role::Queue);
-        assert_eq!(Role::of(&proj("shop-kc", "custom", "quay.io/keycloak/keycloak:26"), e), Role::Auth);
-        assert_eq!(Role::of(&proj("shop-graf", "custom", "grafana/grafana"), e), Role::Monitoring);
+        assert_eq!(
+            Role::of(&http(proj("shop-edge", "custom", "traefik:v3"), 80), e),
+            Role::Proxy
+        );
+        assert_eq!(
+            Role::of(&proj("shop-s3", "custom", "minio/minio"), e),
+            Role::Storage
+        );
+        assert_eq!(
+            Role::of(&proj("shop-mq", "custom", "rabbitmq:3-management"), e),
+            Role::Queue
+        );
+        assert_eq!(
+            Role::of(
+                &proj("shop-kc", "custom", "quay.io/keycloak/keycloak:26"),
+                e
+            ),
+            Role::Auth
+        );
+        assert_eq!(
+            Role::of(&proj("shop-graf", "custom", "grafana/grafana"), e),
+            Role::Monitoring
+        );
         assert_eq!(Role::Admin.icon(), "sliders");
         // Only a name close to it: no guess.
-        assert_eq!(Role::of(&proj("shop-x", "custom", "caddyshack"), e), Role::Worker);
+        assert_eq!(
+            Role::of(&proj("shop-x", "custom", "caddyshack"), e),
+            Role::Worker
+        );
         // Every role's icon can be chosen again by hand.
-        for r in [Role::Entry, Role::Web, Role::Api, Role::Service, Role::Worker, Role::Proxy, Role::Admin, Role::Auth, Role::Monitoring, Role::Search, Role::Ai, Role::Mail, Role::Queue, Role::Storage, Role::Cache, Role::Database] {
+        for r in [
+            Role::Entry,
+            Role::Web,
+            Role::Api,
+            Role::Service,
+            Role::Worker,
+            Role::Proxy,
+            Role::Admin,
+            Role::Auth,
+            Role::Monitoring,
+            Role::Search,
+            Role::Ai,
+            Role::Mail,
+            Role::Queue,
+            Role::Storage,
+            Role::Cache,
+            Role::Database,
+        ] {
             assert!(CONTAINER_ICONS.iter().any(|(k, _)| *k == r.icon()), "{r:?}");
         }
         assert_eq!(image_short("ghcr.io/acme/api:1.2"), "api:1.2");
@@ -1888,16 +2400,24 @@ mod tests {
         let cache = proj("shop-cache", "redis", "redis:7");
         let mut api = http(proj("shop-api", "custom", "rust:1"), 8080);
         api.env.insert("DATABASE_URL".into(), url.clone());
-        api.env.insert("REDIS_URL".into(), "redis://cache:6379/0".into());
+        api.env
+            .insert("REDIS_URL".into(), "redis://cache:6379/0".into());
         api.env.insert("DB_HOST".into(), "shop-db:5432".into());
         let mut web = http(proj("shop-web", "custom", "node:22"), 3000);
         web.env.insert("API_URL".into(), "http://api:8080".into());
-        web.env.insert("NOT_API".into(), "http://api-gateway:8080".into());
+        web.env
+            .insert("NOT_API".into(), "http://api-gateway:8080".into());
         web.env.insert("MODE".into(), "web".into());
         let mut worker = proj("shop-worker", "custom", "rust:1");
         worker.links.push("shop-cache".into());
         let ws = wiring(&[db_, cache, api, web, worker]);
-        let has = |f: &str, t: &str, v: Option<&str>| ws.contains(&Wire { from: f.into(), to: t.into(), var: v.map(String::from) });
+        let has = |f: &str, t: &str, v: Option<&str>| {
+            ws.contains(&Wire {
+                from: f.into(),
+                to: t.into(),
+                var: v.map(String::from),
+            })
+        };
         assert!(has("shop-api", "shop-db", Some("DATABASE_URL")));
         assert!(has("shop-api", "shop-db", Some("DB_HOST")));
         assert!(has("shop-api", "shop-cache", Some("REDIS_URL")));
@@ -1914,13 +2434,31 @@ mod tests {
         // Docker may cut trailing zeros; a line without timestamp follows the one before.
         let api = "2026-12-04T13:42:07.05Z boot\r\n  at main.rs:1\n2026-12-04T13:42:08Z POST /v1/cart 422 error: panier vide\n".to_string();
         let lines = merge_logs(&[("web".into(), web), ("api".into(), api)], 100);
-        let got: Vec<(&str, &str)> = lines.iter().map(|l| (l.who.as_str(), l.text.as_str())).collect();
-        assert_eq!(got, vec![("api", "boot"), ("api", "  at main.rs:1"), ("web", "GET / 200"), ("api", "POST /v1/cart 422 error: panier vide"), ("web", "GET /panier 200")]);
+        let got: Vec<(&str, &str)> = lines
+            .iter()
+            .map(|l| (l.who.as_str(), l.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("api", "boot"),
+                ("api", "  at main.rs:1"),
+                ("web", "GET / 200"),
+                ("api", "POST /v1/cart 422 error: panier vide"),
+                ("web", "GET /panier 200")
+            ]
+        );
         assert_eq!(lines[0].time(), "13:42:07");
         assert!(lines[3].err && !lines[2].err);
         assert_eq!(lines[1].ts, "");
         // Only the last ones are kept.
-        let last = merge_logs(&[("web".into(), "2026-12-04T13:42:07Z a\n2026-12-04T13:42:08Z b\n".into())], 1);
+        let last = merge_logs(
+            &[(
+                "web".into(),
+                "2026-12-04T13:42:07Z a\n2026-12-04T13:42:08Z b\n".into(),
+            )],
+            1,
+        );
         assert_eq!(last.len(), 1);
         assert_eq!(last[0].text, "b");
         assert!(!is_err("errors=0 terror"));
@@ -1928,8 +2466,14 @@ mod tests {
 
     #[test]
     fn list_groups_containers_by_project() {
-        let shop = db::Stack { name: "shop".into(), ..Default::default() };
-        let empty = db::Stack { name: "vide".into(), ..Default::default() };
+        let shop = db::Stack {
+            name: "shop".into(),
+            ..Default::default()
+        };
+        let empty = db::Stack {
+            name: "vide".into(),
+            ..Default::default()
+        };
         let mut alone = proj("blog", "custom", "ghost:5");
         alone.stack = None;
         // A container of a project this profile doesn't see stays alone.
@@ -1945,11 +2489,15 @@ mod tests {
         let items = group(rows, &[shop, empty]);
         let names: Vec<&str> = items.iter().map(|i| i.name()).collect();
         assert_eq!(names, ["blog", "other-api", "shop", "vide"]);
-        let Item::Stack(_, members) = &items[2] else { panic!("shop is a project") };
+        let Item::Stack(_, members) = &items[2] else {
+            panic!("shop is a project")
+        };
         let order: Vec<&str> = members.iter().map(|r| r.p.short_name()).collect();
         assert_eq!(order, ["web", "worker", "db"]);
         assert_eq!(items[2].online(), (2, 3));
-        assert!(items[2].matches("shop") && items[2].matches("postgres") && !items[2].matches("ghost"));
+        assert!(
+            items[2].matches("shop") && items[2].matches("postgres") && !items[2].matches("ghost")
+        );
         assert_eq!(items[2].entry().unwrap().p.name, "shop-web");
         assert_eq!(items[3].online(), (0, 0));
     }
@@ -1958,7 +2506,10 @@ mod tests {
     fn regroup_name_is_the_common_prefix() {
         let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(suggested_name(&v(&["shop-web", "shop-db"])), "shop");
-        assert_eq!(suggested_name(&v(&["my-shop-web", "my-shop-db"])), "my-shop");
+        assert_eq!(
+            suggested_name(&v(&["my-shop-web", "my-shop-db"])),
+            "my-shop"
+        );
         assert_eq!(suggested_name(&v(&["blog", "wiki"])), "");
         assert_eq!(suggested_name(&v(&[])), "");
     }

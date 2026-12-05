@@ -39,6 +39,8 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/pion/ice/v4"
+	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -59,7 +61,7 @@ func main() {
 	publicIP := flag.String("public-ip", "", "public IPv4 of the server, announced to the players")
 	keyFile := flag.String("key", "bedrock-gate.pem", "key of the server's identity, kept so players trust it once")
 	flag.Parse()
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if net.ParseIP(*publicIP).To4() == nil {
 		fmt.Fprintln(os.Stderr, "-public-ip: the server's public IPv4 is needed")
 		os.Exit(2)
@@ -120,6 +122,12 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, udpConn))
 	se.SetNAT1To1IPs([]string{publicIP}, webrtc.ICECandidateTypeHost)
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // the public address is announced
+	// ICE says where a join stops (checking, connected, failed): one line per change.
+	lf := logging.NewDefaultLoggerFactory()
+	lf.DefaultLogLevel = logging.LogLevelWarn
+	lf.ScopeLevels["ice"] = logging.LogLevelInfo
+	se.LoggerFactory = lf
 	if net.ParseIP(publicIP).IsLoopback() {
 		se.SetIncludeLoopbackCandidate(true) // tests, on one machine
 	}
@@ -138,6 +146,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		IdleTimeout:       30 * time.Second,
 	}
 	go func() { _ = server.Serve(tcp) }()
+	signalLog = log
 
 	l, err := nethernet.ListenConfig{
 		Log: log,
@@ -162,15 +171,22 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		if a, ok := conn.RemoteAddr().(*nethernet.Addr); ok {
 			id = a.NetworkID
 		}
-		go turnAway(conn, msgs.take(id))
+		log.Info("joueur connecté", "networkID", id, "addr", conn.RemoteAddr())
+		go turnAway(log.With("networkID", id), conn, msgs.take(id))
 	}
 }
+
+// signalLog notes each offer (set by run).
+var signalLog *slog.Logger
 
 // withMessage notes the message DevHub added to a player's offer (the first header of that
 // name: DevHub's, written before the player's own).
 func withMessage(next http.Handler, msgs *messages) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/join/") {
+			if signalLog != nil {
+				signalLog.Info("offre reçue", "networkID", strings.TrimPrefix(r.URL.Path, "/v1/join/"), "message", r.Header.Get("X-DevHub-Message") != "")
+			}
 			if raw := r.Header.Get("X-DevHub-Message"); raw != "" {
 				if b, err := base64.StdEncoding.DecodeString(raw); err == nil && len(b) <= maxMessage {
 					msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), string(b))
@@ -182,7 +198,7 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 }
 
 // turnAway speaks just enough of the game to show the message on its disconnect screen.
-func turnAway(conn *nethernet.Conn, message string) {
+func turnAway(log *slog.Logger, conn *nethernet.Conn, message string) {
 	defer conn.Close()
 	read := func() ([]byte, error) {
 		done := make(chan struct{})
@@ -198,21 +214,29 @@ func turnAway(conn *nethernet.Conn, message string) {
 	}
 	first, err := read()
 	if err != nil {
+		log.Warn("premier paquet non reçu", "err", err)
 		return
 	}
 	if !isRequestNetworkSettings(first) {
 		// Not the start of a join: say it anyway, as it would come after the settings.
+		log.Warn("premier paquet inattendu", "octets", len(first))
 		_, _ = conn.Write(append([]byte{0xff}, batch(disconnect(message))...))
 		time.Sleep(time.Second)
 		return
 	}
 	if _, err := conn.Write(batch(networkSettings())); err != nil {
+		log.Warn("NetworkSettings non envoyé", "err", err)
 		return
 	}
 	if _, err := read(); err != nil { // the Login: not looked at
+		log.Warn("Login non reçu", "err", err)
 		return
 	}
-	_, _ = conn.Write(append([]byte{0xff}, batch(disconnect(message))...))
+	if _, err := conn.Write(append([]byte{0xff}, batch(disconnect(message))...)); err != nil {
+		log.Warn("message non envoyé", "err", err)
+		return
+	}
+	log.Info("joueur renvoyé avec le message")
 	time.Sleep(time.Second) // let it reach the player before closing
 }
 

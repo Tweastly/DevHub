@@ -19,7 +19,11 @@ pub struct Host {
 
 impl Host {
     pub fn disk_pct(&self) -> f64 {
-        if self.disk_total == 0 { 0.0 } else { self.disk_used as f64 / self.disk_total as f64 * 100.0 }
+        if self.disk_total == 0 {
+            0.0
+        } else {
+            self.disk_used as f64 / self.disk_total as f64 * 100.0
+        }
     }
 }
 
@@ -32,7 +36,13 @@ pub struct Sampler {
 
 fn cpu_times() -> Option<(u64, u64)> {
     let s = std::fs::read_to_string("/proc/stat").ok()?;
-    let v: Vec<u64> = s.lines().next()?.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+    let v: Vec<u64> = s
+        .lines()
+        .next()?
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|x| x.parse().ok())
+        .collect();
     let idle = v.get(3)? + v.get(4).copied().unwrap_or(0);
     Some((v.iter().sum(), idle))
 }
@@ -52,7 +62,9 @@ fn meminfo() -> (i64, i64) {
 }
 
 fn disk(path: &str) -> (u64, u64) {
-    let Ok(c) = std::ffi::CString::new(path) else { return (0, 0) };
+    let Ok(c) = std::ffi::CString::new(path) else {
+        return (0, 0);
+    };
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
         return (0, 0);

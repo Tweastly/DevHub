@@ -53,118 +53,178 @@ const AUTH_CSS: &str = r#"
 /// `password`: sign-in by password (no domain name, or chosen). `passkeys`: a domain name,
 /// where passkeys work too (then a backup under the password).
 /// `confirm`: signed in, but for long, before an action that wants a recent sign-in.
-pub fn login(needs_setup: bool, password: bool, passkeys: bool, next: Option<&str>, footer: &str, confirm: bool) -> Markup {
+pub fn login(
+    needs_setup: bool,
+    password: bool,
+    passkeys: bool,
+    next: Option<&str>,
+    footer: &str,
+    confirm: bool,
+) -> Markup {
     // Always rendered on the dashboard's own host: relative assets are fine.
-    let next_js = serde_json::to_string(&next.unwrap_or("/")).unwrap().replace("</", "<\\/");
-    shell("Connexion · DevHub", "", footer, false, html! {
-        @if needs_setup {
-            h1 { "Bienvenue sur DevHub" }
-            p.sub { "Colle le code d'installation affiché dans les journaux du serveur, puis crée ton passkey." }
-            label.field { span.lbl { "Code d'installation" } input #setup.mono-input autocomplete="off" placeholder="XXXX-XXXX"; }
-            label.field { span.lbl { "Nom de l'appareil" } input #pkname value="Mon appareil"; }
-            button.btn.primary onclick="register(pkname.value, setup.value).then(()=>location.href=NEXT)" { (icon("key")) "Créer mon passkey" }
-        } @else if confirm {
-            h1 { "Confirme que c'est toi" }
-            p.sub { "Cette action demande une connexion récente. " @if password { "Entre ton mot de passe pour continuer." } @else { "Utilise ton passkey pour continuer." } }
-            @if password {
+    let next_js = serde_json::to_string(&next.unwrap_or("/"))
+        .unwrap()
+        .replace("</", "<\\/");
+    shell(
+        "Connexion · DevHub",
+        "",
+        footer,
+        false,
+        html! {
+            @if needs_setup {
+                h1 { "Bienvenue sur DevHub" }
+                p.sub { "Colle le code d'installation affiché dans les journaux du serveur, puis crée ton passkey." }
+                label.field { span.lbl { "Code d'installation" } input #setup.mono-input autocomplete="off" placeholder="XXXX-XXXX"; }
+                label.field { span.lbl { "Nom de l'appareil" } input #pkname value="Mon appareil"; }
+                button.btn.primary onclick="register(pkname.value, setup.value).then(()=>location.href=NEXT)" { (icon("key")) "Créer mon passkey" }
+            } @else if confirm {
+                h1 { "Confirme que c'est toi" }
+                p.sub { "Cette action demande une connexion récente. " @if password { "Entre ton mot de passe pour continuer." } @else { "Utilise ton passkey pour continuer." } }
+                @if password {
+                    form #pwform {
+                        label.field { span.lbl { "Mot de passe" } input #pw type="password" autocomplete="current-password" required autofocus; }
+                        button.btn.primary { (icon("key")) "Confirmer" }
+                    }
+                    @if passkeys { button.btn type="button" style="margin-top:10px" onclick="login()" { (icon("key")) "Confirmer avec un passkey" } }
+                } @else {
+                    button.btn.primary onclick="login()" autofocus { (icon("key")) "Confirmer avec un passkey" }
+                }
+                a.link style="display:inline-block;margin-top:14px" href=(next.unwrap_or("/")) { "Annuler" }
+            } @else if password {
+                h1 { "Se connecter à DevHub" }
+                p.sub { "Entre ton mot de passe pour continuer." }
                 form #pwform {
                     label.field { span.lbl { "Mot de passe" } input #pw type="password" autocomplete="current-password" required autofocus; }
-                    button.btn.primary { (icon("key")) "Confirmer" }
+                    button.btn.primary { (icon("key")) "Se connecter" }
                 }
-                @if passkeys { button.btn type="button" style="margin-top:10px" onclick="login()" { (icon("key")) "Confirmer avec un passkey" } }
+                @if passkeys { button.btn type="button" style="margin-top:10px" onclick="login()" { (icon("key")) "Se connecter avec un passkey" } }
             } @else {
-                button.btn.primary onclick="login()" autofocus { (icon("key")) "Confirmer avec un passkey" }
+                h1 { "Se connecter à DevHub" }
+                p.sub {
+                    @if let Some(n) = next.filter(|n| *n != "/") {
+                        "pour accéder à " code { (n.split("://").nth(1).unwrap_or(n).split('/').next().unwrap_or("")) }
+                    } @else { "Utilise ton passkey pour continuer." }
+                }
+                button.btn.primary onclick="login()" autofocus { (icon("key")) "Se connecter avec un passkey" }
             }
-            a.link style="display:inline-block;margin-top:14px" href=(next.unwrap_or("/")) { "Annuler" }
-        } @else if password {
-            h1 { "Se connecter à DevHub" }
-            p.sub { "Entre ton mot de passe pour continuer." }
-            form #pwform {
-                label.field { span.lbl { "Mot de passe" } input #pw type="password" autocomplete="current-password" required autofocus; }
-                button.btn.primary { (icon("key")) "Se connecter" }
-            }
-            @if passkeys { button.btn type="button" style="margin-top:10px" onclick="login()" { (icon("key")) "Se connecter avec un passkey" } }
-        } @else {
-            h1 { "Se connecter à DevHub" }
-            p.sub {
-                @if let Some(n) = next.filter(|n| *n != "/") {
-                    "pour accéder à " code { (n.split("://").nth(1).unwrap_or(n).split('/').next().unwrap_or("")) }
-                } @else { "Utilise ton passkey pour continuer." }
-            }
-            button.btn.primary onclick="login()" autofocus { (icon("key")) "Se connecter avec un passkey" }
-        }
-        p #msg.err-text {}
-        script { (PreEscaped(format!("const NEXT={next_js};"))) @if password && !needs_setup { (PreEscaped(PASSWORD_JS)) } @if passkeys || needs_setup { (PreEscaped(WEBAUTHN_JS)) } }
-    })
+            p #msg.err-text {}
+            script { (PreEscaped(format!("const NEXT={next_js};"))) @if password && !needs_setup { (PreEscaped(PASSWORD_JS)) } @if passkeys || needs_setup { (PreEscaped(WEBAUTHN_JS)) } }
+        },
+    )
 }
 
 /// `password`: sign-in goes through a password (no domain name, or chosen).
-pub fn private_project(project: &str, login_url: &str, origin: &str, footer: &str, password: bool) -> Markup {
-    shell(&format!("{project} · accès privé"), origin, footer, true, html! {
-        h1 { "Projet privé" }
-        p.sub { b style="color:var(--text)" { (project) } " est réservé aux profils autorisés. Connecte-toi pour continuer." }
-        a.btn.primary href=(login_url) {
-            @if password { (icon("lock")) "Se connecter avec le mot de passe" } @else { (icon("key")) "Se connecter avec un passkey" }
-        }
-    })
+pub fn private_project(
+    project: &str,
+    login_url: &str,
+    origin: &str,
+    footer: &str,
+    password: bool,
+) -> Markup {
+    shell(
+        &format!("{project} · accès privé"),
+        origin,
+        footer,
+        true,
+        html! {
+            h1 { "Projet privé" }
+            p.sub { b style="color:var(--text)" { (project) } " est réservé aux profils autorisés. Connecte-toi pour continuer." }
+            a.btn.primary href=(login_url) {
+                @if password { (icon("lock")) "Se connecter avec le mot de passe" } @else { (icon("key")) "Se connecter avec un passkey" }
+            }
+        },
+    )
 }
-
 
 /// OAuth consent: an AI assistant (Claude, ChatGPT…) sent the person here to approve the MCP connection.
 /// `dest`: the host the approval is sent to (the client's redirect address), `known`: one of
 /// the assistants' own (Claude, ChatGPT, an app on this computer).
-pub fn oauth_consent(client: &str, dest: &str, known: bool, p: &db::Profile, enabled: bool, fields: &[(&str, String)], footer: &str) -> Markup {
-    shell(&format!("Autoriser {client} · DevHub"), "", footer, false, html! {
-        @if !enabled {
-            h1 { "L'accès des assistants IA est coupé" }
-            p.sub { "Un administrateur doit l'activer dans DevHub, page " b style="color:var(--text)" { "Assistants IA" } ", avant de connecter " (client) "." }
-            form method="post" action="/oauth/authorize" {
-                @for (k, v) in fields { input type="hidden" name=(k) value=(v); }
-                button.btn name="decision" value="deny" { "Retour" }
-            }
-        } @else {
-            h1 { "Autoriser " (client) " ?" }
-            p.sub {
-                (client) " pourra agir dans DevHub avec les droits de ton profil "
-                b style="color:var(--text)" { (p.name) } @if p.name != p.role() { " (" (p.role()) ")" }
-                @if !p.admin && !p.all_projects { ", sur " (p.projects.len()) " projet" @if p.projects.len() > 1 { "s" } }
-                ". Chaque action est notée dans le journal, et tu peux révoquer l'accès à tout moment."
-            }
-            // The name is the client's own choice: where the access goes is what can be trusted.
-            p.sub.oauth-dest {
-                "L'accès sera envoyé à " b.mono style="color:var(--text)" { (dest) } "."
-                @if !known {
-                    br;
-                    span style="color:var(--warn)" { "Cette adresse n'est pas celle d'un assistant connu. Autorise seulement si tu viens de connecter cet outil toi-même." }
+pub fn oauth_consent(
+    client: &str,
+    dest: &str,
+    known: bool,
+    p: &db::Profile,
+    enabled: bool,
+    fields: &[(&str, String)],
+    footer: &str,
+) -> Markup {
+    shell(
+        &format!("Autoriser {client} · DevHub"),
+        "",
+        footer,
+        false,
+        html! {
+            @if !enabled {
+                h1 { "L'accès des assistants IA est coupé" }
+                p.sub { "Un administrateur doit l'activer dans DevHub, page " b style="color:var(--text)" { "Assistants IA" } ", avant de connecter " (client) "." }
+                form method="post" action="/oauth/authorize" {
+                    @for (k, v) in fields { input type="hidden" name=(k) value=(v); }
+                    button.btn name="decision" value="deny" { "Retour" }
+                }
+            } @else {
+                h1 { "Autoriser " (client) " ?" }
+                p.sub {
+                    (client) " pourra agir dans DevHub avec les droits de ton profil "
+                    b style="color:var(--text)" { (p.name) } @if p.name != p.role() { " (" (p.role()) ")" }
+                    @if !p.admin && !p.all_projects { ", sur " (p.projects.len()) " projet" @if p.projects.len() > 1 { "s" } }
+                    ". Chaque action est notée dans le journal, et tu peux révoquer l'accès à tout moment."
+                }
+                // The name is the client's own choice: where the access goes is what can be trusted.
+                p.sub.oauth-dest {
+                    "L'accès sera envoyé à " b.mono style="color:var(--text)" { (dest) } "."
+                    @if !known {
+                        br;
+                        span style="color:var(--warn)" { "Cette adresse n'est pas celle d'un assistant connu. Autorise seulement si tu viens de connecter cet outil toi-même." }
+                    }
+                }
+                form method="post" action="/oauth/authorize" {
+                    @for (k, v) in fields { input type="hidden" name=(k) value=(v); }
+                    button.btn.primary name="decision" value="allow" autofocus[known] { "Autoriser" }
+                    button.btn name="decision" value="deny" { "Refuser" }
                 }
             }
-            form method="post" action="/oauth/authorize" {
-                @for (k, v) in fields { input type="hidden" name=(k) value=(v); }
-                button.btn.primary name="decision" value="allow" autofocus[known] { "Autoriser" }
-                button.btn name="decision" value="deny" { "Refuser" }
-            }
-        }
-    })
+        },
+    )
 }
 
 pub fn oauth_error(message: &str, footer: &str) -> Markup {
-    shell("Connexion impossible · DevHub", "", footer, false, html! {
-        h1 { "Connexion impossible" }
-        p.sub { (message) }
-        a.btn href="/" { "Ouvrir DevHub" }
-    })
+    shell(
+        "Connexion impossible · DevHub",
+        "",
+        footer,
+        false,
+        html! {
+            h1 { "Connexion impossible" }
+            p.sub { (message) }
+            a.btn href="/" { "Ouvrir DevHub" }
+        },
+    )
 }
 
 /// Proxy errors. `message` is trusted HTML built by the proxy.
-pub fn error_page(code: u16, title: &str, message: &str, detail: Option<&str>, action: Option<(&str, &str)>, origin: &str, footer: &str) -> Markup {
-    shell(&format!("{title} · {code}"), origin, footer, false, html! {
-        p.code { (code) }
-        h1 { (title) }
-        p.sub { (PreEscaped(message)) }
-        @if let Some(d) = detail { pre.detail { (d) } }
-        button.btn.primary onclick="location.reload()" { (icon("refresh")) "Réessayer" }
-        @if let Some((label, href)) = action { a.btn href=(href) { (label) } }
-    })
+pub fn error_page(
+    code: u16,
+    title: &str,
+    message: &str,
+    detail: Option<&str>,
+    action: Option<(&str, &str)>,
+    origin: &str,
+    footer: &str,
+) -> Markup {
+    shell(
+        &format!("{title} · {code}"),
+        origin,
+        footer,
+        false,
+        html! {
+            p.code { (code) }
+            h1 { (title) }
+            p.sub { (PreEscaped(message)) }
+            @if let Some(d) = detail { pre.detail { (d) } }
+            button.btn.primary onclick="location.reload()" { (icon("refresh")) "Réessayer" }
+            @if let Some((label, href)) = action { a.btn href=(href) { (label) } }
+        },
+    )
 }
 
 const PASSWORD_JS: &str = r#"

@@ -13,15 +13,37 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
     let (last, today, connections) = {
         let c = st.db.lock().unwrap();
         let day = db::now() / 86400 * 86400;
-        let today = db::audit_query(&c, &db::AuditFilter { actor: Some("ia".into()), since: Some(day), ..Default::default() }, 1, 0).1;
-        (db::setting(&c, LAST_USED).and_then(|v| v.parse::<i64>().ok()), today, db::oauth_connections(&c))
+        let today = db::audit_query(
+            &c,
+            &db::AuditFilter {
+                actor: Some("ia".into()),
+                since: Some(day),
+                ..Default::default()
+            },
+            1,
+            0,
+        )
+        .1;
+        (
+            db::setting(&c, LAST_USED).and_then(|v| v.parse::<i64>().ok()),
+            today,
+            db::oauth_connections(&c),
+        )
     };
     let url = crate::oauth::mcp_url(&st);
-    let short = |t: &str| format!("…/mcp/{}…{}", &t[..6.min(t.len())], &t[t.len().saturating_sub(4)..]);
-    let step = |n: u8, title: &str, body: Markup| html! {
-        section.cstep {
-            span.step-n { (n) }
-            div.cstep-b { h2.label { (title) } (body) }
+    let short = |t: &str| {
+        format!(
+            "…/mcp/{}…{}",
+            &t[..6.min(t.len())],
+            &t[t.len().saturating_sub(4)..]
+        )
+    };
+    let step = |n: u8, title: &str, body: Markup| {
+        html! {
+            section.cstep {
+                span.step-n { (n) }
+                div.cstep-b { h2.label { (title) } (body) }
+            }
         }
     };
 
@@ -127,7 +149,19 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
             div.card-f.help { "Elles marchent seulement quand l'accès des assistants est activé, et n'agissent pas dans un projet qui a accès à Docker du serveur. Pour régénérer l'URL d'un projet, va dans son onglet Aperçu." }
         }
     };
-    Ok(render(&ctx, Shell { title: "Assistants IA", nav: Nav::Claude, crumbs: vec![("DevHub".into(), Some("/".into())), ("Assistants IA".into(), None)], actions: html! {} }, body))
+    Ok(render(
+        &ctx,
+        Shell {
+            title: "Assistants IA",
+            nav: Nav::Claude,
+            crumbs: vec![
+                ("DevHub".into(), Some("/".into())),
+                ("Assistants IA".into(), None),
+            ],
+            actions: html! {},
+        },
+        body,
+    ))
 }
 
 /// First sentence of a tool's description: the rest is for Claude.
