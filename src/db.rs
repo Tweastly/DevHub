@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PortMap {
     pub container: u16,
     pub host: u16,
@@ -13,6 +13,11 @@ pub struct PortMap {
     /// Raw UDP published on all interfaces (Minecraft Bedrock / PocketMine, voice…).
     #[serde(default)]
     pub udp: bool,
+    /// TCP/UDP only: « Connexion demandée ». Docker doesn't publish it, DevHub listens on the
+    /// host port itself and lets through the addresses opened from the access page
+    /// (`portguard`, `port_access`), answering the others in their app's protocol.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guarded: bool,
 }
 
 impl PortMap {
@@ -268,6 +273,13 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     // Docker name, and what the ones it took over (« Reprendre ») kept of their old life.
     let _ = c.execute("ALTER TABLE projects ADD COLUMN networks TEXT NOT NULL DEFAULT '[]'", []);
     let _ = c.execute("ALTER TABLE projects ADD COLUMN taken_from TEXT", []);
+    // Addresses let through the private TCP/UDP ports of a project (`portguard`): `ip` is an
+    // IPv4 address or an IPv6 /64, `project` the project (or container alone) they open.
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS port_access(
+            id INTEGER PRIMARY KEY, ip TEXT NOT NULL, project TEXT NOT NULL, profile_id INTEGER NOT NULL,
+            actor TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
+    )?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS followed(container TEXT PRIMARY KEY, project TEXT NOT NULL, created_at INTEGER NOT NULL)")?;
     // Containers created outside DevHub that an administrator hid from the projects list.
     c.execute_batch("CREATE TABLE IF NOT EXISTS hidden_containers(container TEXT PRIMARY KEY)")?;
@@ -670,6 +682,9 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     tx.execute("UPDATE stacks SET entry=?2 WHERE entry=?1", params![old, new])?;
     tx.execute("UPDATE stack_routes SET project=?2 WHERE project=?1", params![old, new])?;
     tx.execute("UPDATE followed SET project=?2 WHERE project=?1", params![old, new])?;
+    // The openings of its private ports follow it (a container of a project leaves its
+    // project's, even under the same name).
+    tx.execute("UPDATE port_access SET project=?2 WHERE project=?1 AND NOT EXISTS (SELECT 1 FROM projects WHERE name=?2 AND stack IS NOT NULL)", params![old, new])?;
     tx.commit()?;
     rename_in_profiles(c, old, Some(new));
     Ok(())
@@ -1779,4 +1794,86 @@ mod session_tests {
             let _ = std::fs::remove_file(format!("{path}{ext}"));
         }
     }
+}
+
+/// An address let through the private TCP/UDP ports of a project (see `portguard`).
+#[derive(Clone, Debug)]
+pub struct PortAccess {
+    pub id: i64,
+    pub ip: String,
+    pub project: String,
+    pub profile_id: i64,
+    pub actor: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+/// Opens `project`'s private ports to `ip` until `expires_at`; the same address opened again
+/// keeps one line, with the later end.
+pub fn port_access_grant(c: &Connection, ip: &str, project: &str, who: &Profile, expires_at: i64) -> anyhow::Result<()> {
+    let n = c.execute(
+        "UPDATE port_access SET expires_at = MAX(expires_at, ?3), profile_id = ?4, actor = ?5 WHERE ip = ?1 AND project = ?2",
+        params![ip, project, expires_at, who.id, who.actor()],
+    )?;
+    if n == 0 {
+        c.execute(
+            "INSERT INTO port_access(ip, project, profile_id, actor, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![ip, project, who.id, who.actor(), now(), expires_at],
+        )?;
+    }
+    Ok(())
+}
+
+/// `ip` may open a new connection to `project`'s private ports.
+pub fn port_access_ok(c: &Connection, ip: &str, project: &str) -> bool {
+    c.query_row("SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2 AND expires_at > ?3", params![ip, project, now()], |_| Ok(()))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+/// A connection under way stays as long as its line does (expired or not): only taking the
+/// access back cuts it.
+pub fn port_access_kept(c: &Connection, ip: &str, project: &str) -> bool {
+    c.query_row("SELECT 1 FROM port_access WHERE ip = ?1 AND project = ?2", params![ip, project], |_| Ok(()))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+pub fn port_access_list(c: &Connection, project: &str) -> Vec<PortAccess> {
+    let Ok(mut s) = c.prepare("SELECT id, ip, project, profile_id, actor, created_at, expires_at FROM port_access WHERE project = ?1 AND expires_at > ?2 ORDER BY expires_at DESC") else { return vec![] };
+    s.query_map(params![project, now()], |r| {
+        Ok(PortAccess { id: r.get(0)?, ip: r.get(1)?, project: r.get(2)?, profile_id: r.get(3)?, actor: r.get(4)?, created_at: r.get(5)?, expires_at: r.get(6)? })
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
+}
+
+pub fn port_access_get(c: &Connection, id: i64) -> Option<PortAccess> {
+    c.query_row("SELECT id, ip, project, profile_id, actor, created_at, expires_at FROM port_access WHERE id = ?1", [id], |r| {
+        Ok(PortAccess { id: r.get(0)?, ip: r.get(1)?, project: r.get(2)?, profile_id: r.get(3)?, actor: r.get(4)?, created_at: r.get(5)?, expires_at: r.get(6)? })
+    })
+    .optional()
+    .ok()
+    .flatten()
+}
+
+pub fn port_access_revoke(c: &Connection, id: i64) {
+    let _ = c.execute("DELETE FROM port_access WHERE id = ?1", [id]);
+}
+
+/// Lines ended long enough ago that no game started before their end is still running.
+pub fn port_access_prune(c: &Connection) {
+    let _ = c.execute("DELETE FROM port_access WHERE expires_at < ?1", [now() - 12 * 3600]);
+}
+
+/// A project renamed or deleted: its openings follow it, or go.
+pub fn port_access_retarget(c: &Connection, old: &str, new: Option<&str>) {
+    let _ = match new {
+        Some(n) => c.execute("UPDATE port_access SET project = ?2 WHERE project = ?1", params![old, n]),
+        None => c.execute("DELETE FROM port_access WHERE project = ?1", [old]),
+    };
 }

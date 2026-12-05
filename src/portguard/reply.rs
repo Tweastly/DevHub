@@ -1,0 +1,413 @@
+//! What a refused connection gets: « connecte-toi sur … » written in its app's own protocol
+//! when DevHub recognises it (Minecraft Java and Bedrock, HTTP, PostgreSQL, MySQL/MariaDB,
+//! Redis), plain text otherwise (telnet, netcat, SSH best effort). Only the first bytes the
+//! client sends are read, with short time limits; nothing reaches the container.
+
+use super::qr::Qr;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+
+/// Where the refused person goes, and how to write it.
+pub struct Refusal {
+    /// The access page for this address ("https://dev.example.com/a/K7F3QZ2M").
+    pub link: String,
+    /// The same, in capitals: a smaller QR code (alphanumeric mode).
+    pub qr: String,
+    /// Nothing sent first by the client is most likely a MySQL / MariaDB client (the server
+    /// speaks first there).
+    pub mysql: bool,
+}
+
+impl Refusal {
+    fn short(&self) -> &str {
+        self.link.split_once("://").map(|x| x.1).unwrap_or(&self.link)
+    }
+    fn sentence(&self) -> String {
+        format!("Serveur privé : connecte-toi à DevHub pour entrer, sur {}", self.link)
+    }
+}
+
+/// The app the first bytes look like.
+#[derive(Debug, PartialEq)]
+pub enum Proto {
+    MinecraftStatus { protocol: i32 },
+    MinecraftLogin,
+    MinecraftLegacy,
+    Http,
+    Postgres,
+    PostgresSsl,
+    Redis,
+    Ssh,
+    Tls,
+    Other,
+}
+
+pub fn sniff(b: &[u8]) -> Proto {
+    const METHODS: [&[u8]; 9] = [b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT ", b"PRI * "];
+    if b.starts_with(b"SSH-") {
+        return Proto::Ssh;
+    }
+    if METHODS.iter().any(|m| b.starts_with(m)) {
+        return Proto::Http;
+    }
+    if b.len() >= 8 && b[..4] == [0, 0, 0, 8] && (b[4..8] == [0x04, 0xd2, 0x16, 0x2f] || b[4..8] == [0x04, 0xd2, 0x16, 0x30]) {
+        return Proto::PostgresSsl;
+    }
+    if b.len() >= 8 && b[4..8] == [0, 3, 0, 0] {
+        return Proto::Postgres;
+    }
+    if b.first() == Some(&b'*') {
+        return Proto::Redis;
+    }
+    if b.first() == Some(&0x16) {
+        return Proto::Tls;
+    }
+    if b.first() == Some(&0xFE) {
+        return Proto::MinecraftLegacy;
+    }
+    if let Some((protocol, next)) = handshake(b) {
+        return if next == 1 { Proto::MinecraftStatus { protocol } } else { Proto::MinecraftLogin };
+    }
+    Proto::Other
+}
+
+/// Minecraft Java's handshake: length, id 0, protocol version, server address, port, next
+/// state (1 status, 2 login, 3 transfer).
+fn handshake(b: &[u8]) -> Option<(i32, i32)> {
+    let mut r = Reader { b, at: 0 };
+    let len = r.varint()?;
+    if !(6..=300).contains(&len) || r.varint()? != 0 {
+        return None;
+    }
+    let protocol = r.varint()?;
+    let addr_len = r.varint()?;
+    if !(0..=255).contains(&addr_len) {
+        return None;
+    }
+    r.at += addr_len as usize + 2;
+    let next = r.varint()?;
+    (1..=3).contains(&next).then_some((protocol, next))
+}
+
+struct Reader<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn varint(&mut self) -> Option<i32> {
+        let mut v: u32 = 0;
+        for i in 0..5 {
+            let byte = *self.b.get(self.at)?;
+            self.at += 1;
+            v |= ((byte & 0x7f) as u32) << (7 * i);
+            if byte & 0x80 == 0 {
+                return Some(v as i32);
+            }
+        }
+        None
+    }
+}
+
+fn varint(out: &mut Vec<u8>, v: i32) {
+    let mut v = v as u32;
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+/// A Minecraft packet: length, id, data.
+fn packet(id: i32, data: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    varint(&mut body, id);
+    body.extend_from_slice(data);
+    let mut out = Vec::new();
+    varint(&mut out, body.len() as i32);
+    out.extend(body);
+    out
+}
+
+/// The status ping (id 1, a long) among the packets received, to echo back as is.
+fn ping_packet(b: &[u8]) -> Option<Vec<u8>> {
+    let mut r = Reader { b, at: 0 };
+    while r.at < b.len() {
+        let start = r.at;
+        let len = r.varint()? as usize;
+        let body = r.at;
+        if body + len > b.len() {
+            return None;
+        }
+        if len == 9 && b[body] == 1 {
+            return Some(b[start..body + len].to_vec());
+        }
+        r.at = body + len;
+    }
+    None
+}
+
+fn mc_string(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    varint(&mut out, s.len() as i32);
+    out.extend_from_slice(s.as_bytes());
+    out
+}
+
+/// The server list entry: the message in place of the description, the QR code as its icon.
+pub fn minecraft_status(r: &Refusal, protocol: i32) -> String {
+    let icon = Qr::new(&r.qr, 2).filter(|q| q.width <= 32).or_else(|| Qr::new(&r.qr, 1));
+    let mut v = serde_json::json!({
+        "version": { "name": "DevHub", "protocol": protocol },
+        "players": { "max": 0, "online": 0 },
+        "description": { "text": "", "extra": [
+            { "text": "Serveur privé", "color": "gold", "bold": true },
+            { "text": " · connecte-toi à DevHub\n", "color": "gray" },
+            { "text": r.short(), "color": "aqua" },
+        ]},
+    });
+    if let Some(q) = icon {
+        let png = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, q.png64());
+        v["favicon"] = format!("data:image/png;base64,{png}").into();
+    }
+    v.to_string()
+}
+
+/// The disconnect screen: the link, then the QR code in coloured squares (one per module,
+/// white on black) for a phone to scan.
+pub fn minecraft_disconnect(r: &Refusal) -> String {
+    let mut extra = vec![
+        serde_json::json!({ "text": "Serveur privé\n\n", "color": "gold", "bold": true }),
+        serde_json::json!({ "text": "Connecte-toi à DevHub pour entrer :\n", "color": "white" }),
+        serde_json::json!({ "text": format!("{}\n\n", r.link), "color": "aqua" }),
+    ];
+    if let Some(q) = Qr::new(&r.qr, 2) {
+        extra.push(serde_json::json!({ "text": "ou scanne ce QR code avec ton téléphone :\n", "color": "gray" }));
+        for y in 0..q.width {
+            let mut x = 0;
+            while x < q.width {
+                let dark = q.dark(x, y);
+                let run = (x..q.width).take_while(|&i| q.dark(i, y) == dark).count();
+                extra.push(serde_json::json!({ "text": "█".repeat(run), "color": if dark { "black" } else { "white" } }));
+                x += run;
+            }
+            extra.push(serde_json::json!({ "text": "\n" }));
+        }
+    }
+    serde_json::json!({ "text": "", "extra": extra }).to_string()
+}
+
+/// Bedrock's server list answers a RakNet "unconnected ping" (id 1 or 2): the message goes
+/// in the server's name. Joining isn't answered (it would take the whole RakNet handshake).
+pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
+    const MAGIC: [u8; 16] = [0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78];
+    if ping.len() < 33 || !matches!(ping[0], 0x01 | 0x02) || ping[9..25] != MAGIC {
+        return None;
+    }
+    let guid: u64 = 0x4465_7648_7562_0001; // "DevHub"
+    // Its own fields are separated by ";": none in the message.
+    let line = format!("MCPE;§6Serveur privé§r - connecte-toi : {};800;1.21;0;0;{guid};{};Survival;1;{port};{port};", r.short().replace(';', ""), "DevHub");
+    let mut out = vec![0x1c];
+    out.extend_from_slice(&ping[1..9]);
+    out.extend(guid.to_be_bytes());
+    out.extend(MAGIC);
+    out.extend((line.len() as u16).to_be_bytes());
+    out.extend(line.as_bytes());
+    Some(out)
+}
+
+/// Answers a refused TCP connection, then closes it.
+pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 2048];
+    let wait = if r.mysql { Duration::from_millis(600) } else { Duration::from_millis(2500) };
+    let n = match timeout(wait, s.read(&mut buf)).await {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => 0,
+    };
+    let first = &buf[..n];
+    let out: Vec<u8> = if n == 0 {
+        if r.mysql { mysql_error(&r.sentence()) } else { text(r).into_bytes() }
+    } else {
+        match sniff(first) {
+            Proto::MinecraftLogin => packet(0, &mc_string(&minecraft_disconnect(r))),
+            Proto::MinecraftStatus { protocol } => {
+                s.write_all(&packet(0, &mc_string(&minecraft_status(r, protocol)))).await?;
+                // The client measures the ping next (id 1, 8 bytes): echoed.
+                let mut seen: Vec<u8> = first.to_vec();
+                for _ in 0..4 {
+                    if let Some(ping) = ping_packet(&seen) {
+                        s.write_all(&ping).await?;
+                        break;
+                    }
+                    match timeout(Duration::from_secs(3), s.read(&mut buf)).await {
+                        Ok(Ok(n)) if n > 0 => seen.extend_from_slice(&buf[..n]),
+                        _ => break,
+                    }
+                }
+                Vec::new()
+            }
+            Proto::MinecraftLegacy => legacy_kick(r),
+            Proto::Http => {
+                let body = format!("<!doctype html><meta charset=utf-8><title>Serveur privé</title><p>Serveur privé. <a href=\"{0}\">Connecte-toi à DevHub</a> pour entrer.</p>", r.link);
+                format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", r.link, body.len()).into_bytes()
+            }
+            Proto::PostgresSsl => {
+                // "No SSL": the client then sends its startup message, answered with the error.
+                s.write_all(b"N").await?;
+                let _ = timeout(Duration::from_secs(3), s.read(&mut buf)).await;
+                postgres_error(&r.sentence())
+            }
+            Proto::Postgres => postgres_error(&r.sentence()),
+            Proto::Redis => format!("-ERR {}\r\n", r.sentence()).into_bytes(),
+            Proto::Tls => Vec::new(),
+            Proto::Ssh | Proto::Other => text(r).into_bytes(),
+        }
+    };
+    if !out.is_empty() {
+        s.write_all(&out).await?;
+    }
+    finish(s).await;
+    Ok(())
+}
+
+/// Closes after reading what the client still sends: closing with unread data would reset
+/// the connection, and the client could lose the answer.
+async fn finish(mut s: TcpStream) {
+    let _ = s.flush().await;
+    let _ = s.shutdown().await;
+    let mut sink = [0u8; 1024];
+    let _ = timeout(Duration::from_secs(2), async {
+        while let Ok(n) = s.read(&mut sink).await {
+            if n == 0 {
+                break;
+            }
+        }
+    })
+    .await;
+}
+
+fn text(r: &Refusal) -> String {
+    let mut out = format!("\r\n{}\r\n\r\n", r.sentence());
+    if let Some(q) = Qr::new(&r.qr, 2) {
+        out.push_str("Ou scanne ce QR code avec ton téléphone :\r\n\r\n");
+        out.push_str(&q.terminal());
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// PostgreSQL ErrorResponse: severity, code 28000 (invalid authorization), message.
+fn postgres_error(msg: &str) -> Vec<u8> {
+    let mut fields = Vec::new();
+    for (k, v) in [(b'S', "FATAL"), (b'V', "FATAL"), (b'C', "28000"), (b'M', msg)] {
+        fields.push(k);
+        fields.extend_from_slice(v.as_bytes());
+        fields.push(0);
+    }
+    fields.push(0);
+    let mut out = vec![b'E'];
+    out.extend(((fields.len() + 4) as u32).to_be_bytes());
+    out.extend(fields);
+    out
+}
+
+/// MySQL's first packet as an error, as the server writes "host not allowed" (1130).
+fn mysql_error(msg: &str) -> Vec<u8> {
+    let mut payload = vec![0xff];
+    payload.extend(1130u16.to_le_bytes());
+    payload.extend_from_slice(msg.as_bytes());
+    let len = payload.len() as u32;
+    let mut out = len.to_le_bytes()[..3].to_vec();
+    out.push(0); // sequence
+    out.extend(payload);
+    out
+}
+
+/// The server list ping of old clients (0xFE): a kick packet in UTF-16.
+fn legacy_kick(r: &Refusal) -> Vec<u8> {
+    let s = format!("§1\0127\0DevHub\0Serveur privé - {}\00\00", r.short());
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let mut out = vec![0xff];
+    out.extend((units.len() as u16).to_be_bytes());
+    for u in units {
+        out.extend(u.to_be_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal() -> Refusal {
+        Refusal { link: "https://dev.example.com/a/K7F3QZ2M".into(), qr: "HTTPS://DEV.EXAMPLE.COM/A/K7F3QZ2M".into(), mysql: false }
+    }
+
+    #[test]
+    fn recognises_the_apps() {
+        // Minecraft 1.21 handshake for play.example.com:25565, next state 2 (login).
+        let mut hs = Vec::new();
+        varint(&mut hs, 767);
+        hs.extend(mc_string("play.example.com"));
+        hs.extend(25565u16.to_be_bytes());
+        varint(&mut hs, 2);
+        let login = packet(0, &hs);
+        assert_eq!(sniff(&login), Proto::MinecraftLogin);
+        *hs.last_mut().unwrap() = 1;
+        assert_eq!(sniff(&packet(0, &hs)), Proto::MinecraftStatus { protocol: 767 });
+        let mut seen = packet(0, &hs);
+        seen.extend(packet(0, &[]));
+        let ping = packet(1, &99u64.to_be_bytes());
+        seen.extend(&ping);
+        assert_eq!(ping_packet(&seen), Some(ping));
+        assert_eq!(sniff(b"GET / HTTP/1.1\r\n"), Proto::Http);
+        assert_eq!(sniff(b"SSH-2.0-OpenSSH_9.6\r\n"), Proto::Ssh);
+        assert_eq!(sniff(&[0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f]), Proto::PostgresSsl);
+        assert_eq!(sniff(&[0, 0, 0, 40, 0, 3, 0, 0, b'u']), Proto::Postgres);
+        assert_eq!(sniff(b"*1\r\n$4\r\nPING\r\n"), Proto::Redis);
+        assert_eq!(sniff(&[0xfe, 0x01]), Proto::MinecraftLegacy);
+        assert_eq!(sniff(b"hello"), Proto::Other);
+    }
+
+    #[test]
+    fn minecraft_answers_carry_the_link_and_the_code() {
+        let r = refusal();
+        let s: serde_json::Value = serde_json::from_str(&minecraft_status(&r, 767)).unwrap();
+        assert_eq!(s["version"]["protocol"], 767);
+        assert!(s["favicon"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert!(s["description"].to_string().contains("dev.example.com/a/K7F3QZ2M"));
+        let d = minecraft_disconnect(&r);
+        assert!(d.contains("https://dev.example.com/a/K7F3QZ2M") && d.contains('█'));
+        assert!(serde_json::from_str::<serde_json::Value>(&d).is_ok());
+    }
+
+    #[test]
+    fn bedrock_pong_echoes_the_ping_time() {
+        let mut ping = vec![0x01];
+        ping.extend(42u64.to_be_bytes());
+        ping.extend([0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78]);
+        ping.extend(7u64.to_be_bytes());
+        let pong = raknet_pong(&ping, &refusal(), 19132).unwrap();
+        assert_eq!(pong[0], 0x1c);
+        assert_eq!(&pong[1..9], &42u64.to_be_bytes());
+        assert!(String::from_utf8_lossy(&pong[35..]).starts_with("MCPE;"));
+        assert!(raknet_pong(&[0x05, 0, 0], &refusal(), 19132).is_none());
+    }
+
+    #[test]
+    fn database_errors_are_well_framed() {
+        let pg = postgres_error("non");
+        assert_eq!(pg[0], b'E');
+        assert_eq!(u32::from_be_bytes(pg[1..5].try_into().unwrap()) as usize, pg.len() - 1);
+        let my = mysql_error("non");
+        assert_eq!(u32::from_le_bytes([my[0], my[1], my[2], 0]) as usize, my.len() - 4);
+        assert_eq!(my[4], 0xff);
+    }
+}

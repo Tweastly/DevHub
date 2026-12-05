@@ -31,6 +31,7 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 webauthn-rs = "0.5"
 serde_yaml = "0.9"
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 
 [profile.release]
 # Rebuilds only recompile what changed: GitHub keeps the previous target directory

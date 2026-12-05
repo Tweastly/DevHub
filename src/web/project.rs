@@ -755,7 +755,26 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                             div.nrow role="row" {
                                 b.mono role="cell" { (m.container) }
                                 span role="cell" {
-                                    @if m.is_public() { (m.proto().to_uppercase()) " public" }
+                                    @if m.is_public() {
+                                        // Open to all, or « connexion demandée » (portguard): a switch for who manages it.
+                                        span class={"r2-acc" (if m.guarded { "" } else { " on" })} {
+                                            span.w title=[m.guarded.then_some("Connexion demandée : seules les adresses ouvertes depuis la page d'accès entrent")] { @if m.guarded { (icon_c("lock", "sm")) (m.proto().to_uppercase()) " privé" } @else { (m.proto().to_uppercase()) " public" } }
+                                            @if m.guarded { a.link.sm href={"/access?project=" (crate::portguard::access_unit(&x.p))} { "Accès" } }
+                                            @if manages && (m.guarded || crate::portguard::supported(&st)) {
+                                                form.inline method="post" action={(base) "/port-guard"}
+                                                    data-confirm=[(!m.guarded).then(|| format!("Demander une connexion pour le port {} ?", m.host))]
+                                                    data-confirm-body=[(!m.guarded).then_some("Seules les adresses ouvertes depuis la page d'accès de DevHub pourront entrer. Les autres voient un message avec le lien (Minecraft, HTTP, bases de données…). Le conteneur est recréé.")]
+                                                    data-tone="neutral" data-confirm-ok=[(!m.guarded).then_some("Demander une connexion")]
+                                                    data-ask=[m.guarded.then(|| format!("Ouvrir le port {} à tous ?", m.host))]
+                                                    data-ask-body=[m.guarded.then_some("Tout le monde pourra s'y connecter, sans passer par DevHub. Le conteneur est recréé.")]
+                                                    data-ask-ok=[m.guarded.then_some("Ouvrir à tous")] data-ask-tone="warn" {
+                                                    (back_field(&here)) input type="hidden" name="spec" value=(m.spec());
+                                                    input type="hidden" name="on" value=(if m.guarded { "0" } else { "1" });
+                                                    button.switch type="submit" role="switch" aria-checked=(!m.guarded) title=(if m.guarded { "Ouvrir à tous" } else { "Demander une connexion" }) aria-label=(if m.guarded { "Ouvrir à tous" } else { "Demander une connexion" }) { span {} }
+                                                }
+                                            }
+                                        }
+                                    }
                                     @else { "Site web" @if Some(m.container) == first_http { span.dim { " · principal" } } }
                                 }
                                 span.mono.addr-c role="cell" {
@@ -781,7 +800,7 @@ pub async fn network(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
                 @if manages {
                     details.nadd open[err.is_some() && q.contains_key("port")] {
                         summary { (icon_c("plus", "sm")) "Ajouter un port" }
-                        form.row method="post" action={(base) "/port-add"} data-confirm="Ajouter ce port ?" data-confirm-body="Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub. Le conteneur est recréé, les fichiers sont gardés." data-tone="warn" data-confirm-ok="Ajouter le port" {
+                        form.row method="post" action={(base) "/port-add"} data-confirm="Ajouter ce port ?" data-confirm-body="Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub (tu pourras ensuite demander une connexion). Le conteneur est recréé, les fichiers sont gardés." data-tone="warn" data-confirm-ok="Ajouter le port" {
                             (back_field(&here))
                             div.seg.radio role="radiogroup" aria-label="Type de port" {
                                 @for (v, l) in [("web", "Site web"), ("tcp", "TCP"), ("udp", "UDP")] {

@@ -225,7 +225,11 @@ pub async fn ungroup(st: &AppState, name: &str, actor: &str) -> R<()> {
 
 /// Removes the project's record and its network (its containers are gone or left it).
 pub async fn forget(st: &AppState, name: &str) {
-    let _ = db::delete_stack(&st.db.lock().unwrap(), name);
+    {
+        let c = st.db.lock().unwrap();
+        let _ = db::delete_stack(&c, name);
+        db::port_access_retarget(&c, name, None);
+    }
     docker::remove_stack_network(&st.docker, name).await;
 }
 
@@ -693,7 +697,7 @@ mod tests {
         let st = crate::compose::tests::state(":memory:");
         let mut web = proj("shop-web", None, "custom");
         web.pinned = true;
-        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false, ..Default::default() }];
         let api = proj("shop-api", None, "custom");
         for p in [&web, &api] {
             db::save_project(&st.db.lock().unwrap(), p).unwrap();
@@ -748,7 +752,7 @@ mod tests {
     #[test]
     fn the_access_switch_counts_web_containers_only() {
         let mut web = proj("s-web", None, "custom");
-        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false, ..Default::default() }];
         let worker = proj("s-worker", None, "custom");
         let members = [web, worker];
         let w = super::web_members(&members);
@@ -759,10 +763,10 @@ mod tests {
     #[test]
     fn the_entry_is_a_web_container() {
         let mut api = proj("s-api", None, "custom");
-        api.ports = vec![db::PortMap { container: 8080, host: 20001, tcp: false, udp: false }];
+        api.ports = vec![db::PortMap { container: 8080, host: 20001, tcp: false, udp: false, ..Default::default() }];
         let mut web = proj("s-web", None, "custom");
         web.stack = Some("s".into());
-        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false, ..Default::default() }];
         let dbp = proj("s-db", None, "postgres");
         let s = db::Stack { name: "s".into(), ..Default::default() };
         let members = vec![api.clone(), dbp, web];
@@ -1036,7 +1040,7 @@ mod add_tests {
             template: template.into(),
             image: "alpine".into(),
             git_url: None,
-            ports: port.map(|p| PortMap { container: p, host: 20000, tcp: false, udp: false }).into_iter().collect(),
+            ports: port.map(|p| PortMap { container: p, host: 20000, tcp: false, udp: false, ..Default::default() }).into_iter().collect(),
             env: Default::default(),
             mcp_token: format!("t-{name}"),
             created_at: 0,

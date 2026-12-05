@@ -1477,6 +1477,7 @@ Un jeton d'API Cloudflare avec la permission 	A Cloudflare API token with the pe
 Un par projet	One per project
 Un passkey ne peut pas être hameçonné : il ne fonctionne que sur 	A passkey can't be phished: it only works on 
 Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub. Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without signing in to DevHub. The container is recreated, files are kept.
+Un port TCP ou UDP est ouvert à tout Internet, sans connexion à DevHub (tu pourras ensuite demander une connexion). Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without signing in to DevHub (you can then ask to sign in). The container is recreated, files are kept.
 Un port TCP ou UDP est ouvert à tout Internet, sans passkey. Le conteneur est recréé, les fichiers sont gardés.	A TCP or UDP port is opened to the whole Internet, without a passkey. The container is recreated, files are kept.
 Un projet rassemble plusieurs conteneurs (front, API, cache, base…) sur un réseau privé : ils s'y joignent par leur nom. Rien n'est recréé : les conteneurs, volumes et adresses restent les mêmes.	A project gathers several containers (front, API, cache, database…) on a private network: they reach each other there by name. Nothing is recreated: the containers, volumes and addresses stay the same.
 Un port de l'IP du serveur,	A port of the server's IP,
@@ -2310,3 +2311,48 @@ Autres projets	Other projects
 Orphelins	Orphans
 Détacher	Detach
 Monter	Mount
+Ce lien a expiré	This link has expired
+Un lien d'accès dure 30 minutes. Relance la connexion dans ton jeu ou ton application : un nouveau lien s'affichera.	An access link lasts 30 minutes. Connect again from your game or app: a new link will show.
+Pas d'accès à ce projet	No access to this project
+Ton profil DevHub ne voit pas ce projet. Demande à la personne qui gère ce serveur de te le donner, puis rouvre ce lien.	Your DevHub profile can't see this project. Ask whoever runs this server to give it to you, then open this link again.
+ports privés : il faut une adresse ouverte pour s'y connecter	private ports: only opened addresses can connect
+Ce projet n'a pas de port privé en ce moment : ses ports sont ouverts à tous, ou fermés.	This project has no private port right now: its ports are open to all, or closed.
+Adresse à ouvrir	Address to open
+ouverte, encore 	open, for another 
+DevHub ne voit pas l'adresse de ce navigateur. Ouvre le lien que ton application affiche quand elle est refusée.	DevHub can't see this browser's address. Open the link your app shows when it is refused.
+Ce n'est pas l'adresse de ce navigateur (	This isn't this browser's address (
+C'est normal si tu as scanné le QR code avec ton téléphone. Ouvre seulement si c'est bien toi qui viens d'essayer de te connecter.	That's expected if you scanned the QR code with your phone. Only open it if you are the one who just tried to connect.
+Ouvrir pour	Open for
+7 jours	7 days
+Une partie en cours n'est pas coupée quand la durée se termine. Toutes les personnes qui partagent cette adresse (même box, même réseau) pourront se connecter.	A game under way isn't cut when the time is up. Everyone sharing this address (same router, same network) will be able to connect.
+Adresses ouvertes	Opened addresses
+toutes, pour ce projet	all of them, for this project
+celles que tu as ouvertes	the ones you opened
+ouverte par le propriétaire	opened by the owner
+ouverte par 	opened by 
+Retirer l'accès de 	Take back access from 
+Ses connexions en cours sont coupées dans les 30 secondes.	Its connections under way are cut within 30 seconds.
+Refusées récemment	Recently refused
+adresses qui ont essayé de se connecter	addresses that tried to connect
+Accès aux ports	Port access
+Ouvre les ports privés d'un projet à une adresse IP, le temps de jouer ou de travailler.	Open a project's private ports to an IP address, for as long as you play or work.
+C'est ouvert pour 	It's open for 
+. Relance la connexion dans ton jeu ou ton application.	. Connect again from your game or app.
+adresse de ce navigateur inconnue	this browser's address is unknown
+durée invalide	invalid duration
+tu ne peux pas retirer cet accès	you can't take back this access
+Accès retiré.	Access taken back.
+Connexion demandée : seules les adresses ouvertes depuis la page d'accès entrent	Sign-in required: only addresses opened from the access page get in
+Demander une connexion pour le port 	Ask to sign in for port 
+Seules les adresses ouvertes depuis la page d'accès de DevHub pourront entrer. Les autres voient un message avec le lien (Minecraft, HTTP, bases de données…). Le conteneur est recréé.	Only the addresses opened from DevHub's access page will get in. The others see a message with the link (Minecraft, HTTP, databases…). The container is recreated.
+Demander une connexion	Ask to sign in
+Ouvrir le port 	Open port 
+Tout le monde pourra s'y connecter, sans passer par DevHub. Le conteneur est recréé.	Anyone will be able to connect, without DevHub. The container is recreated.
+Ouvrir à tous	Open to all
+allumé : ouvert à tous · éteint : seulement les adresses ouvertes depuis DevHub	on: open to all · off: only addresses opened from DevHub
+Port privé : il faut une adresse ouverte depuis la page d'accès. Conteneur recréé.	Private port: an address must be opened from the access page. Container recreated.
+Port ouvert à tous, conteneur recréé.	Port open to all, container recreated.
+cette installation de DevHub ne peut pas garder un port elle-même (DevHub doit être sur le réseau du serveur)	this DevHub install can't guard a port itself (DevHub must be on the server's network)
+port introuvable : 	port not found: 
+ à tous ?	 to all?
+encore 	for another 

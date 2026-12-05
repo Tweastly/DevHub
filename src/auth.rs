@@ -235,7 +235,7 @@ pub fn masked_ip(h: &HeaderMap) -> String {
 }
 
 /// The client's address as Caddy saw it (first X-Forwarded-For entry).
-fn client_ip(h: &HeaderMap) -> String {
+pub fn client_ip(h: &HeaderMap) -> String {
     h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).map(str::trim).unwrap_or("").to_string()
 }
 

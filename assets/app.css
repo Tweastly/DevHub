@@ -922,7 +922,7 @@ img.avatar { object-fit: cover; padding: 0; background: var(--card-2); }
 .net .chip.pub { background: var(--accent-soft); color: var(--accent-ink); font-family: var(--sans); }
 .net .chip.warn { color: var(--warn); }
 .net .chip .dot { width: 6px; height: 6px; }
-.net .nrow { display: grid; grid-template-columns: 90px 150px minmax(0, 1fr) 130px 36px; gap: 16px; align-items: center; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; }
+.net .nrow { display: grid; grid-template-columns: 90px 210px minmax(0, 1fr) 130px 36px; gap: 16px; align-items: center; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; }
 .net .nrow.nhead { border-top: 0; padding-top: 12px; padding-bottom: 8px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
 .net .nrow b.mono { font-size: 14px; font-weight: 500; }
 .net .nrow .addr-c { font-size: 12.5px; color: var(--text-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2417,3 +2417,15 @@ a.rs-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .vm-tall .vm-ctn { position: relative; }
 .vmap-wrap .vm-ctn.can[data-put]::after { content: attr(data-put); position: absolute; top: 14px; right: 10px; padding: 3px 9px; border-radius: 99px; background: var(--accent); color: var(--on-accent, #fff); font: 600 11px var(--sans); pointer-events: none; }
 .vmap-wrap .dnd-bin { margin-top: 10px; }
+
+/* Access page of private TCP/UDP ports (web/access.rs) */
+.acc-card { max-width: 760px; }
+.acc-ports { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.acc-port { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.acc-port .muted { font-size: 13px; }
+.acc-ip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--card-2); margin-bottom: 16px; }
+.acc-ip b { font-size: 16px; }
+.acc-go { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 6px; }
+.acc-go .muted { margin-right: 4px; }
+.r2-acc .link.sm { font-size: 12px; }
+.net .nrow .r2-acc { gap: 8px; }

@@ -2,6 +2,7 @@
 //! and helpers. Each page lives in its own submodule. Styles and behaviour are in
 //! assets/app.css and assets/app.js, served with long-lived caching.
 
+pub mod access;
 pub mod audit;
 pub mod auth;
 pub mod address;
