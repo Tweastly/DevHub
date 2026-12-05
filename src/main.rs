@@ -20,6 +20,7 @@ mod mcp_admin;
 mod oauth;
 mod ops;
 mod password;
+mod portguard;
 mod proxy;
 mod stacks;
 mod takeover;
@@ -104,6 +105,7 @@ impl AppState {
             // Without DevHub in Docker, the proxy reaches projects through these host ports.
             publish_web: !self.cfg.ip_mode || self.cfg.self_container.is_none(),
             host_network: self.cfg.host_network,
+            guard: portguard::supported(self),
         }
     }
     /// How this DevHub reaches its projects' ports.
@@ -282,6 +284,8 @@ async fn main() -> anyhow::Result<()> {
     // Installed with docker compose by an older version: into Docker volumes, once.
     tokio::spawn(updater::migrate_once(st.clone()));
     spawn_stats_collector(st.clone());
+    // Private TCP/UDP ports: DevHub listens on them itself (see portguard.rs).
+    portguard::spawn(st.clone());
     web::images::spawn_refresh(st.clone());
     // Inside another DevHub's project, the server's images are that DevHub's business.
     if !docker::nested() {
@@ -423,6 +427,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/projects/{name}/add-container", get(web::stack_add::page_from))
         .route("/live/stats", get(live::stats))
         .route("/live/events", get(live::events))
+        .route("/a/{code}", get(web::access::short))
+        .route("/A/{code}", get(web::access::short))
+        .route("/access", get(web::access::mine).post(web::access::open_mine))
+        .route("/access/{code}", get(web::access::by_code).post(web::access::open_code))
+        .route("/access/revoke/{id}", post(web::access::revoke))
         .route("/_caddy/ask", get(proxy::caddy_ask))
         .route("/_health", get(updater::health))
         .route("/mcp/{token}", post(mcp::handle).get(mcp::get_not_allowed))
@@ -806,6 +815,7 @@ async fn project_action(
                 Err(e) => return Ok(Redirect::to(&with_param(&with_param(&back, "err", &e), "port", field("port")))),
             }
         }
+        "port-guard" => ops::Change::PortGuard { spec: field("spec").to_string(), on: field("on") == "1" },
         "env" => ops::Change::Env(ops::parse_env(field("env"))),
         "volumes" => ops::Change::Volumes(field("volumes").to_string()),
         // From the Fichiers tab: one more kept folder.
@@ -868,6 +878,8 @@ async fn project_action(
                 "volumes" => "Dossiers gardés enregistrés, conteneur redémarré.".into(),
                 "keep" => format!("{} est maintenant gardé.", field("path").trim().trim_end_matches('/')),
                 "ports" | "port-add" | "port-remove" => "Ports enregistrés, conteneur recréé.".into(),
+                "port-guard" if field("on") == "1" => "Port privé : il faut une adresse ouverte depuis la page d'accès. Conteneur recréé.".into(),
+                "port-guard" => "Port ouvert à tous, conteneur recréé.".into(),
                 "domain-add" => "Sous-domaine ajouté.".into(),
                 "domain-remove" => "Sous-domaine retiré.".into(),
                 "launch" => "Mode de lancement changé, conteneur recréé.".into(),

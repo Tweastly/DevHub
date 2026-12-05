@@ -517,7 +517,7 @@ mod tests {
             let mut front = row("shop-front");
             front.stack = Some("shop".into());
             front.mounts = vec![m("shop.uploads", "/usr/share/nginx/html/uploads")];
-            front.ports = vec![db::PortMap { container: 80, host: 20001, tcp: false, udp: false }];
+            front.ports = vec![db::PortMap { container: 80, host: 20001, tcp: false, udp: false, ..Default::default() }];
             let mut api = row("shop-api");
             api.stack = Some("shop".into());
             api.mounts = vec![m("shop.uploads", "/app/uploads"), m("shop.cache", "/app/cache")];

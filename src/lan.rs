@@ -35,7 +35,7 @@ pub fn may_delete(p: &db::Profile, members: &[String]) -> bool {
 /// The ports of a configuration, from the form ("3000, 25565/tcp"), in the ports field syntax.
 pub fn port_specs(text: &str) -> R<Vec<String>> {
     let v = ops::parse_ports(text)?;
-    Ok(v.iter().map(|s| db::PortMap { container: s.container, host: 0, tcp: s.tcp, udp: s.udp }.spec()).collect())
+    Ok(v.iter().map(|s| db::PortMap { container: s.container, host: 0, tcp: s.tcp, udp: s.udp, ..Default::default() }.spec()).collect())
 }
 
 /// A shared network's name: lowercase letters, digits and dashes, starting with a letter,
@@ -238,7 +238,7 @@ mod tests {
         let same = db::NetPreset { public: Some(true), networks: vec!["front".into()], ..Default::default() };
         assert!(plan(&same, &p, &projects).is_empty());
         // Ports: only those missing are added.
-        p.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        p.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false, ..Default::default() }];
         let ports = db::NetPreset { ports: port_specs("3000, 25565/TCP").unwrap(), ..Default::default() };
         assert_eq!(ports.ports, vec!["3000".to_string(), "25565/tcp".to_string()]);
         assert_eq!(plan(&ports, &p, &projects), vec![Step::Ports(vec!["25565/tcp".into()])]);

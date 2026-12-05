@@ -1,0 +1,243 @@
+//! Access page of private TCP/UDP ports (`portguard`): opens a project's « connexion
+//! demandée » ports to one address for 1 h, 24 h or 7 days. Reached from the link (or QR
+//! code) a refused app shows, which names the address it came from (`/a/<code>`), or from
+//! DevHub for this browser's own address (`/access?project=…`). The profile must see the
+//! project; taking an opening back is for who opened it or who manages the project.
+
+use super::*;
+use crate::portguard;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::Redirect;
+use axum::Form;
+
+/// The project's private ports: (container, port as written, address to give).
+fn guarded(st: &AppState, projects: &[Project], unit: &str) -> Vec<(String, String, String)> {
+    projects
+        .iter()
+        .filter(|p| portguard::access_unit(p) == unit)
+        .flat_map(|p| p.ports.iter().filter(|m| m.is_public() && m.guarded).map(move |m| (p.short_label().to_string(), format!("{} {}", m.proto().to_uppercase(), m.host), crate::proxy::public_address(st, m))))
+        .collect()
+}
+
+const DURATIONS: [(&str, i64, &str); 3] = [("1h", 3600, "1 h"), ("24h", 86400, "24 h"), ("7j", 7 * 86400, "7 jours")];
+
+/// `/a/<code>` (or in capitals, as the QR code writes it): the access page of that link.
+pub async fn short(Path(code): Path<String>) -> Redirect {
+    let code: String = code.chars().filter(char::is_ascii_alphanumeric).take(16).collect::<String>().to_ascii_uppercase();
+    Redirect::to(&format!("/access/{code}"))
+}
+
+/// Signed out, back here once signed in.
+fn sign_in(st: &AppState, path: &str) -> Response {
+    let next = format!("{}{path}", st.cfg.origin.trim_end_matches('/'));
+    Redirect::to(&format!("/login?{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("next", &next).finish())).into_response()
+}
+
+fn context(st: &AppState, jar: &CookieJar, path: &str) -> Result<Ctx, Response> {
+    if crate::auth::current_profile(st, jar).is_none() {
+        return Err(sign_in(st, path));
+    }
+    ctx(st, jar)
+}
+
+/// The page of a link given to a refused address.
+pub async fn by_code(State(st): State<AppState>, jar: CookieJar, Path(code): Path<String>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+    let ctx = context(&st, &jar, &format!("/access/{code}"))?;
+    let Some(c) = portguard::lookup(&code) else {
+        return Ok(page(&ctx, None, html! {
+            div.card { div.card-b {
+                h3 { "Ce lien a expiré" }
+                p.muted { "Un lien d'accès dure 30 minutes. Relance la connexion dans ton jeu ou ton application : un nouveau lien s'affichera." }
+            } }
+        }));
+    };
+    let here = crate::auth::client_ip(&headers);
+    Ok(body(&st, &ctx, &c.unit, &c.ip, &c.shown, Some(&code), &here, &q))
+}
+
+/// This browser's own address.
+pub async fn mine(State(st): State<AppState>, jar: CookieJar, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+    let unit = q.get("project").cloned().unwrap_or_default();
+    let ctx = context(&st, &jar, &format!("/access?project={unit}"))?;
+    let here = crate::auth::client_ip(&headers);
+    let key = here.parse().map(portguard::ip_key).unwrap_or_default();
+    Ok(body(&st, &ctx, &unit, &key, &here, None, &here, &q))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn body(st: &AppState, ctx: &Ctx, unit: &str, ip: &str, shown: &str, code: Option<&str>, here: &str, q: &HashMap<String, String>) -> Markup {
+    if unit.is_empty() || !ctx.profile.sees(unit) {
+        return page(ctx, None, html! {
+            div.card { div.card-b {
+                h3 { "Pas d'accès à ce projet" }
+                p.muted { "Ton profil DevHub ne voit pas ce projet. Demande à la personne qui gère ce serveur de te le donner, puis rouvre ce lien." }
+            } }
+        });
+    }
+    let ports = guarded(st, &ctx.projects, unit);
+    let same = here.parse().map(portguard::ip_key).ok().as_deref() == Some(ip);
+    let manages = ctx.profile.manages(unit);
+    let (open, opened_here) = {
+        let c = st.db.lock().unwrap();
+        let all = db::port_access_list(&c, unit);
+        let here_line = all.iter().find(|a| a.ip == ip).map(|a| a.expires_at);
+        (all.into_iter().filter(|a| manages || a.profile_id == ctx.profile.id).collect::<Vec<_>>(), here_line)
+    };
+    let action = match code { Some(c) => format!("/access/{c}"), None => "/access".into() };
+    let back = match code { Some(c) => format!("/access/{c}"), None => format!("/access?project={unit}") };
+    // Addresses refused since let in are no longer shown.
+    let refused: Vec<(i64, String)> = if manages { portguard::refused(unit) } else { Vec::new() }
+        .into_iter()
+        .filter(|(_, r)| !r.parse().is_ok_and(|ip| open.iter().any(|a| a.ip == portguard::ip_key(ip))))
+        .collect();
+    page(ctx, Some(unit), html! {
+        (flash(q))
+        div.card.acc-card {
+            div.card-h {
+                (ctx.avatar(unit, "sm", None))
+                h3 { (ctx.label(unit)) }
+                span.sub { "ports privés : il faut une adresse ouverte pour s'y connecter" }
+            }
+            div.card-b {
+                @if ports.is_empty() {
+                    p.muted { "Ce projet n'a pas de port privé en ce moment : ses ports sont ouverts à tous, ou fermés." }
+                } @else {
+                    div.acc-ports {
+                        @for (c, spec, addr) in &ports {
+                            div.acc-port { span.tag { (spec) } b.mono { (addr) } span.muted { (c) } }
+                        }
+                    }
+                    div.acc-ip {
+                        span.muted { "Adresse à ouvrir" }
+                        b.mono { (shown) }
+                        @if let Some(until) = opened_here {
+                            span.pill.public { (icon_c("check", "sm")) "ouverte, encore " (crate::timefmt::duration(until - db::now())) }
+                        }
+                    }
+                    @if ip.is_empty() {
+                        (alert("warn", html! { "DevHub ne voit pas l'adresse de ce navigateur. Ouvre le lien que ton application affiche quand elle est refusée." }))
+                    } @else {
+                        @if code.is_some() && !same {
+                            (alert("info", html! {
+                                "Ce n'est pas l'adresse de ce navigateur (" span.mono { (if here.is_empty() { "inconnue" } else { here }) } "). "
+                                "C'est normal si tu as scanné le QR code avec ton téléphone. Ouvre seulement si c'est bien toi qui viens d'essayer de te connecter."
+                            }))
+                        }
+                        form.acc-go method="post" action=(action) {
+                            input type="hidden" name="project" value=(unit);
+                            span.muted { "Ouvrir pour" }
+                            @for (v, _, label) in DURATIONS {
+                                button class={"btn" (if v == "24h" { " primary" } else { "" })} name="for" value=(v) { (label) }
+                            }
+                        }
+                        p.help { "Une partie en cours n'est pas coupée quand la durée se termine. Toutes les personnes qui partagent cette adresse (même box, même réseau) pourront se connecter." }
+                    }
+                }
+            }
+        }
+        @if !open.is_empty() {
+            div.card style="margin-top:20px" {
+                div.card-h { h3 { "Adresses ouvertes" } span.sub { @if manages { "toutes, pour ce projet" } @else { "celles que tu as ouvertes" } } }
+                @for a in &open {
+                    div.list-row {
+                        span.avatar { (icon("globe")) }
+                        div.t {
+                            b.mono { (a.ip) }
+                            div.dim style="font-size:12px" { "ouverte par " (if a.actor == "owner" { "le propriétaire" } else { a.actor.as_str() }) " · " (crate::timefmt::relative(a.created_at)) }
+                        }
+                        span.when { "encore " (crate::timefmt::duration(a.expires_at - db::now())) }
+                        form.inline method="post" action={"/access/revoke/" (a.id)} data-confirm={"Retirer l'accès de " (a.ip) " ?"} data-confirm-body="Ses connexions en cours sont coupées dans les 30 secondes." data-tone="warn" data-confirm-ok="Retirer" {
+                            input type="hidden" name="back" value=(back);
+                            button.btn.sm { "Retirer" }
+                        }
+                    }
+                }
+            }
+        }
+        @if !refused.is_empty() {
+            div.card style="margin-top:20px" {
+                div.card-h { h3 { "Refusées récemment" } span.sub { "adresses qui ont essayé de se connecter" } }
+                @for (at, ip) in &refused {
+                    div.list-row {
+                        span.avatar { (icon("lock")) }
+                        div.t { b.mono { (ip) } }
+                        span.when { (crate::timefmt::relative(*at)) }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn page(ctx: &Ctx, unit: Option<&str>, body: Markup) -> Markup {
+    let mut crumbs = vec![("DevHub".into(), Some("/".into()))];
+    if let Some(u) = unit {
+        let link = if ctx.stacks.iter().any(|s| s.name == u) { format!("/stacks/{u}") } else { format!("/projects/{u}") };
+        crumbs.push((ctx.label(u).to_string(), Some(link)));
+    }
+    crumbs.push(("Accès aux ports".into(), None));
+    render(ctx, Shell { title: "Accès aux ports", nav: Nav::Network, crumbs, actions: html! {} }, html! {
+        div.page-head { div { h1 { "Accès aux ports" } p.lead { "Ouvre les ports privés d'un projet à une adresse IP, le temps de jouer ou de travailler." } } }
+        (body)
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub struct Open {
+    #[serde(default)]
+    project: String,
+    #[serde(default, rename = "for")]
+    duration: String,
+}
+
+/// Opens from a link: the address the link was given to.
+pub async fn open_code(State(st): State<AppState>, jar: CookieJar, Path(code): Path<String>, Form(f): Form<Open>) -> Result<Redirect, Response> {
+    let back = format!("/access/{code}");
+    let Some(c) = portguard::lookup(&code) else { return Ok(Redirect::to(&back)) };
+    grant(&st, &jar, &c.unit, &c.ip, &f.duration, &back)
+}
+
+/// Opens this browser's own address.
+pub async fn open_mine(State(st): State<AppState>, jar: CookieJar, headers: HeaderMap, Form(f): Form<Open>) -> Result<Redirect, Response> {
+    let back = format!("/access?project={}", f.project);
+    let Ok(ip) = crate::auth::client_ip(&headers).parse() else {
+        return Ok(Redirect::to(&crate::with_param(&back, "err", "adresse de ce navigateur inconnue")));
+    };
+    grant(&st, &jar, &f.project, &portguard::ip_key(ip), &f.duration, &back)
+}
+
+fn grant(st: &AppState, jar: &CookieJar, unit: &str, ip: &str, duration: &str, back: &str) -> Result<Redirect, Response> {
+    let Some(who) = crate::auth::current_profile(st, jar) else { return Err(sign_in(st, back)) };
+    if !who.sees(unit) {
+        return Ok(Redirect::to(&crate::with_param(back, "err", "projet introuvable")));
+    }
+    let Some((_, secs, label)) = DURATIONS.iter().find(|d| d.0 == duration) else {
+        return Ok(Redirect::to(&crate::with_param(back, "err", "durée invalide")));
+    };
+    let c = st.db.lock().unwrap();
+    if let Err(e) = db::port_access_grant(&c, ip, unit, &who, db::now() + secs) {
+        return Ok(Redirect::to(&crate::with_param(back, "err", &format!("{e:#}"))));
+    }
+    db::audit(&c, &who.actor(), "port-access", &format!("{unit} ← {ip} ({label})"));
+    Ok(Redirect::to(&crate::with_param(back, "ok", &format!("C'est ouvert pour {label}. Relance la connexion dans ton jeu ou ton application."))))
+}
+
+#[derive(serde::Deserialize)]
+pub struct Revoke {
+    #[serde(default)]
+    back: String,
+}
+
+pub async fn revoke(State(st): State<AppState>, jar: CookieJar, Path(id): Path<i64>, Form(f): Form<Revoke>) -> Result<Redirect, Response> {
+    let back = Some(f.back).filter(|b| b.starts_with("/access") && !b.contains('\\')).unwrap_or_else(|| "/network".into());
+    let Some(who) = crate::auth::current_profile(&st, &jar) else { return Err(sign_in(&st, &back)) };
+    let c = st.db.lock().unwrap();
+    let Some(a) = db::port_access_get(&c, id) else { return Ok(Redirect::to(&back)) };
+    if !(who.manages(&a.project) || (a.profile_id == who.id && who.sees(&a.project))) {
+        return Ok(Redirect::to(&crate::with_param(&back, "err", "tu ne peux pas retirer cet accès")));
+    }
+    db::port_access_revoke(&c, id);
+    db::audit(&c, &who.actor(), "port-access-revoke", &format!("{} ← {}", a.project, a.ip));
+    Ok(Redirect::to(&crate::with_param(&back, "ok", "Accès retiré.")))
+}

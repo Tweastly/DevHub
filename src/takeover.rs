@@ -418,7 +418,7 @@ pub async fn start(st: &AppState, items: Vec<(docker::Other, String, HashMap<Str
                     PortChoice::Web => (db::allocate_port(&c, st.cfg.port_range, &taken_ports).map_err(|e| format!("{e:#}"))?, false, false),
                 };
                 taken_ports.push(host);
-                ports.push(db::PortMap { container: p.container, host, tcp, udp });
+                ports.push(db::PortMap { container: p.container, host, tcp, udp, ..Default::default() });
             }
         }
         let (mounts, copies) = volumes(&name, &plan);

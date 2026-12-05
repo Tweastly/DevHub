@@ -112,6 +112,9 @@ pub enum Change {
     RotateToken,
     SetPublic(bool),
     Ports(Vec<PortSpec>),
+    /// A TCP/UDP port (its `spec`, "25565/tcp") open to all, or only to the addresses opened
+    /// from the access page (`portguard`); recreates the container.
+    PortGuard { spec: String, on: bool },
     Env(BTreeMap<String, String>),
     /// Extra volumes, as typed in the form (see `parse_volumes`).
     Volumes(String),
@@ -153,6 +156,7 @@ impl Change {
             Change::RotateToken => "rotate-token",
             Change::SetPublic(_) => "set-public",
             Change::Ports(_) => "ports",
+            Change::PortGuard { .. } => "port-guard",
             Change::Env(_) => "env",
             Change::Volumes(_) => "volumes",
             Change::Rename(_) => "rename",
@@ -347,7 +351,7 @@ fn map_ports(st: &AppState, existing: &[db::PortMap], wanted: &[PortSpec]) -> an
         } else {
             db::allocate_port(&c, st.cfg.port_range, &taken)?
         };
-        out.push(db::PortMap { container: w.container, host, tcp: w.tcp, udp: w.udp });
+        out.push(db::PortMap { container: w.container, host, tcp: w.tcp, udp: w.udp, ..Default::default() });
     }
     Ok(out)
 }
@@ -751,7 +755,23 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
         Change::Ports(wanted) => {
             p.ports = map_ports(st, &p.ports, &wanted).map_err(internal)?;
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
+            // DevHub lets a private port go before Docker takes it, and takes one once Docker
+            // has let it go.
+            crate::portguard::release(st).await;
             docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            crate::portguard::reconcile(st).await;
+        }
+        Change::PortGuard { spec, on } => {
+            if on && !crate::portguard::supported(st) {
+                return Err("cette installation de DevHub ne peut pas garder un port elle-même (DevHub doit être sur le réseau du serveur)".into());
+            }
+            let m = p.ports.iter_mut().find(|m| m.is_public() && m.spec() == spec).ok_or_else(|| format!("port introuvable : {spec}"))?;
+            m.guarded = on;
+            detail = format!("{name} {spec} → {}", if on { "connexion demandée" } else { "ouvert à tous" });
+            db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
+            crate::portguard::release(st).await;
+            docker::create(d, &p, &st.limits()).await.map_err(internal)?;
+            crate::portguard::reconcile(st).await;
         }
         Change::Env(env) => {
             detail = format!("{name} ({} vars)", env.len());
@@ -1032,6 +1052,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                 db::delete_project(&c, name).map_err(internal)?;
                 db::rename_in_profiles(&c, name, None);
                 db::forget_color(&c, name);
+                if p.stack.is_none() {
+                    db::port_access_retarget(&c, name, None);
+                }
                 st.builds.lock().unwrap().remove(name);
                 // Its project of several containers goes with its last container.
                 p.stack.clone().filter(|s| db::stack_members(&c, s).is_empty())
@@ -1039,6 +1062,8 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             if let Some(s) = emptied {
                 crate::stacks::forget(st, &s).await;
             }
+            // Its private ports go back to whoever asks for them next.
+            crate::portguard::release(st).await;
         }
     }
     db::audit(&st.db.lock().unwrap(), actor, &format!("project.{label}"), &detail);

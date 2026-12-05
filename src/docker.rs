@@ -82,6 +82,9 @@ pub struct Limits {
     pub publish_web: bool,
     /// DevHub on the server's network: it can't join project networks (see `Reach`).
     pub host_network: bool,
+    /// DevHub listens on the host ports of private TCP/UDP ports itself (`portguard`):
+    /// Docker doesn't publish them.
+    pub guard: bool,
 }
 
 /// How DevHub reaches a project's ports.
@@ -335,6 +338,11 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         exposed.insert(key.clone(), HashMap::new());
         // Public TCP/UDP ports (players) listen on every interface; HTTP ones stay behind the proxy.
         if !m.is_public() && !lim.publish_web {
+            continue;
+        }
+        // A private TCP/UDP port: DevHub listens on its host port and lets through the
+        // addresses opened (portguard), reaching the container by its address.
+        if m.is_public() && m.guarded && lim.guard {
             continue;
         }
         let ip = if m.is_public() { "0.0.0.0".to_string() } else { lim.bind_ip.clone() };

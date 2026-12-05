@@ -100,7 +100,8 @@ pub(crate) struct Open {
     /// "TCP", "UDP" or "HTTPS" (a site without a domain, served by DevHub on a port of the IP).
     pub proto: &'static str,
     pub address: String,
-    /// Anyone may connect (TCP and UDP always), or only signed-in DevHub profiles.
+    /// Anyone may connect, or only signed-in DevHub profiles (a site) / the addresses opened
+    /// from the access page (a private TCP/UDP port, `portguard`).
     pub public: bool,
 }
 
@@ -110,7 +111,7 @@ pub(crate) fn open_ports(st: &AppState, projects: &[Project]) -> Vec<Open> {
     let mut out = Vec::new();
     for p in projects {
         for m in p.public_ports() {
-            out.push(Open { owner: owner(p), project: p.name.clone(), spec: m.spec(), port: m.host, app: m.container, proto: if m.udp { "UDP" } else { "TCP" }, address: proxy::public_address(st, m), public: true });
+            out.push(Open { owner: owner(p), project: p.name.clone(), spec: m.spec(), port: m.host, app: m.container, proto: if m.udp { "UDP" } else { "TCP" }, address: proxy::public_address(st, m), public: !m.guarded });
         }
         if st.cfg.ip_mode && p.auto_domain {
             for m in p.http_ports() {
@@ -1100,6 +1101,29 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
     // Public / Privé: a switch for a profile that manages the container (the project's tab
     // does the same), the word alone for the others. The access is the container's, for all
     // its addresses.
+    // A TCP/UDP port: open to all, or « connexion demandée » (only the addresses opened from
+    // the access page, `portguard`), switched by who manages its container.
+    let guard_ok = crate::portguard::supported(&st);
+    let port_toggle = |o: &Open| html! {
+        span class={"r2-acc" (if o.public { " on" } else { "" })} {
+            span.w { @if o.public { (icon_c("plug", "sm")) "Ouvert à tous" } @else { (icon_c("lock", "sm")) "Connexion demandée" } }
+            @if !o.public { a.link.sm href={"/access?project=" (o.owner.project)} { "Accès" } }
+            @if ctx.profile.manages(&o.project) && (guard_ok || !o.public) {
+                form.inline method="post" id=(form_id("guard", &o.project, &o.spec)) action={"/projects/" (o.project) "/port-guard"}
+                    data-confirm=[o.public.then(|| if en { format!("Ask to sign in for port {}?", o.port) } else { format!("Demander une connexion pour le port {} ?", o.port) })]
+                    data-confirm-body=[o.public.then_some(if en { "Only the addresses opened from DevHub's access page will get in. The others see a message with the link (Minecraft, HTTP, databases…). The container is recreated." } else { "Seules les adresses ouvertes depuis la page d'accès de DevHub pourront entrer. Les autres voient un message avec le lien (Minecraft, HTTP, bases de données…). Le conteneur est recréé." })]
+                    data-tone="neutral" data-confirm-ok=[o.public.then_some(if en { "Ask to sign in" } else { "Demander une connexion" })]
+                    data-ask=[(!o.public).then(|| if en { format!("Open port {} to all?", o.port) } else { format!("Ouvrir le port {} à tous ?", o.port) })]
+                    data-ask-body=[(!o.public).then_some(if en { "Anyone will be able to connect, without DevHub. The container is recreated." } else { "Tout le monde pourra s'y connecter, sans passer par DevHub. Le conteneur est recréé." })]
+                    data-ask-ok=[(!o.public).then_some(if en { "Open to all" } else { "Ouvrir à tous" })] data-ask-tone="warn" {
+                    (back)
+                    input type="hidden" name="spec" value=(o.spec);
+                    input type="hidden" name="on" value=(if o.public { "1" } else { "0" });
+                    button.switch type="submit" role="switch" aria-checked=(o.public) title=(if o.public { "Demander une connexion" } else { "Ouvrir à tous" }) aria-label=(if o.public { "Demander une connexion" } else { "Ouvrir à tous" }) { span {} }
+                }
+            }
+        }
+    };
     let toggle = |project: &str, public: bool| html! {
         span class={"r2-acc" (if public { " on" } else { "" })} {
             span.w { @if public { (icon_c("globe", "sm")) "Public" } @else { (icon_c("lock", "sm")) "Privé" } }
@@ -1267,7 +1291,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                     }
 
                                     section.sec #internet {
-                                        div.t { h3 { "Depuis Internet" } span.sub { @if !units.is_empty() { "allumé : ouvert à tous · éteint : il faut être connecté à DevHub" } @else if !direct.is_empty() { "des ports ouverts à tous, sans connexion à DevHub" } } }
+                                        div.t { h3 { "Depuis Internet" } span.sub { @if !units.is_empty() { "allumé : ouvert à tous · éteint : il faut être connecté à DevHub" } @else if direct.iter().any(|o| !o.public) { "allumé : ouvert à tous · éteint : seulement les adresses ouvertes depuis DevHub" } @else if !direct.is_empty() { "des ports ouverts à tous, sans connexion à DevHub" } } }
                                         @if units.is_empty() && direct.is_empty() {
                                             p.r2-none { "Rien n'est joignable depuis Internet : ni adresse web, ni port ouvert." }
                                         }
@@ -1308,7 +1332,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                                                 @if let Some(c) = &o.owner.container { span.tag { (c) } }
                                                 span.to { (o.address) " → " (o.app) }
                                                 span.end {
-                                                    @if o.public { span.pill.public { (icon_c("plug", "sm")) "Ouvert à tous" } }
+                                                    (port_toggle(o))
                                                     @if ctx.profile.manages(&o.project) {
                                                         form.inline method="post" id=(form_id("port", &o.project, &o.spec)) action={"/projects/" (o.project) "/port-remove"} data-confirm={"Fermer le port " (o.port) " ?"} data-confirm-body={"Il est retiré des ports de " (o.project) " : son adresse ne répondra plus. Le conteneur est recréé, les fichiers sont gardés."} data-tone="warn" data-confirm-ok="Fermer le port" {
                                                             (back) input type="hidden" name="spec" value=(o.spec);
@@ -2028,7 +2052,7 @@ mod tests {
     use crate::db::PortMap;
 
     fn web(port: u16, host: u16) -> PortMap {
-        PortMap { container: port, host, tcp: false, udp: false }
+        PortMap { container: port, host, tcp: false, udp: false, ..Default::default() }
     }
 
     fn stack(name: &str) -> db::Stack {
@@ -2081,7 +2105,7 @@ mod tests {
     fn ports_open_on_the_server() {
         let st = state(":memory:");
         let mut mc = row("mc");
-        mc.ports = vec![PortMap { container: 25565, host: 25565, tcp: true, udp: false }, PortMap { container: 19132, host: 19132, tcp: false, udp: true }];
+        mc.ports = vec![PortMap { container: 25565, host: 25565, tcp: true, udp: false, ..Default::default() }, PortMap { container: 19132, host: 19132, tcp: false, udp: true, ..Default::default() }];
         let mut site = row("site");
         site.ports = vec![web(3000, 20000)];
         site.auto_domain = true;
@@ -2436,7 +2460,7 @@ mod tests {
             site.links = vec!["pg".into()];
             db::save_project(&c, &site).unwrap();
             let mut blog = row("blog");
-            blog.ports = vec![web(8080, 20001), PortMap { container: 25565, host: 25565, tcp: true, udp: false }];
+            blog.ports = vec![web(8080, 20001), PortMap { container: 25565, host: 25565, tcp: true, udp: false, ..Default::default() }];
             blog.auto_domain = true;
             blog.links = vec!["cache".into()];
             db::save_project(&c, &blog).unwrap();
@@ -2496,7 +2520,7 @@ mod tests {
             let mut tool = row("tool");
             tool.networks = lan();
             let mut mc = row("mc");
-            mc.ports = vec![PortMap { container: 25565, host: 25565, tcp: true, udp: false }];
+            mc.ports = vec![PortMap { container: 25565, host: 25565, tcp: true, udp: false, ..Default::default() }];
             for p in [front, api, base, pg, tool, mc] {
                 db::save_project(&c, &p).unwrap();
             }
@@ -2581,7 +2605,7 @@ mod tests {
         let viewer = {
             let c = st.db.lock().unwrap();
             let mut site = row("site");
-            site.ports = vec![web(3000, 20000), PortMap { container: 25565, host: 25565, tcp: true, udp: false }];
+            site.ports = vec![web(3000, 20000), PortMap { container: 25565, host: 25565, tcp: true, udp: false, ..Default::default() }];
             site.auto_domain = true;
             site.links = vec!["pg".into()];
             site.networks = vec![db::ExtraNet { network: docker::lan_network("back"), aliases: vec!["site".into()] }];

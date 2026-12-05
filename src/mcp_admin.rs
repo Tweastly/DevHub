@@ -842,7 +842,7 @@ mod tests {
         let st = state(":memory:");
         let s = db::Stack { name: "boutique".into(), description: "La boutique".into(), memory_mb: Some(4096), ..Default::default() };
         let mut web = db::Project { stack: Some("boutique".into()), memory_mb: Some(512), cpus: Some(1.0), ..row("boutique-web") };
-        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false }];
+        web.ports = vec![db::PortMap { container: 3000, host: 20000, tcp: false, udp: false, ..Default::default() }];
         let api = db::Project { stack: Some("boutique".into()), alias: Some("api".into()), memory_mb: Some(256), cpus: Some(0.5), ..row("boutique-backend") };
         let base = db::Project { stack: Some("boutique".into()), template: "postgres".into(), image: "postgres:17".into(), memory_mb: Some(1024), cpus: Some(1.0), ..row("boutique-db") };
         let members = vec![web, api, base];

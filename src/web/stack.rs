@@ -1829,7 +1829,7 @@ mod tests {
         }
     }
     fn http(mut p: Project, port: u16) -> Project {
-        p.ports.push(db::PortMap { container: port, host: 20000 + port % 1000, tcp: false, udp: false });
+        p.ports.push(db::PortMap { container: port, host: 20000 + port % 1000, tcp: false, udp: false, ..Default::default() });
         p
     }
     fn row(p: Project, state: &str) -> Row {
@@ -1847,7 +1847,7 @@ mod tests {
         let cache = proj("shop-cache", "redis", "redis:7");
         let valkey = proj("shop-kv", "custom", "valkey/valkey:8");
         let mut game = proj("shop-mc", "custom", "itzg/minecraft-server");
-        game.ports.push(db::PortMap { container: 25565, host: 25565, tcp: true, udp: false });
+        game.ports.push(db::PortMap { container: 25565, host: 25565, tcp: true, udp: false, ..Default::default() });
         let e = Some("shop-web");
         assert_eq!(Role::of(&web, e), Role::Entry);
         assert_eq!(Role::of(&web, None), Role::Web);
