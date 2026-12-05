@@ -273,8 +273,9 @@ pub fn raknet_pong(ping: &[u8], r: &Refusal, port: u16) -> Option<Vec<u8>> {
 /// to say whether the versions match.
 pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
     let body = serde_json::json!({
-        // The list shows about 33 characters of it: the link alone, so that it isn't cut.
-        "name": format!("§b{}", r.short()),
+        // The list shows about 33 characters of it: a word in red (the game's font has no
+        // padlock), then the link in blue, short enough not to be cut.
+        "name": format!("§c§l{}§r §b{}", if r.lang == Lang::En { "PRIVATE" } else { "PRIVÉ" }, r.short()),
         "protocol": 2225,
         "version": "1.26.66",
         "level": r.say("Connecte-toi à DevHub", "Sign in to DevHub"),
@@ -286,8 +287,26 @@ pub fn nethernet_status(r: &Refusal) -> Vec<u8> {
     format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
 }
 
-/// Answers a refused TCP connection, then closes it.
-pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
+/// The disconnect screen of a refused Bedrock player (`gate`): Bedrock shows it whole.
+pub fn bedrock_disconnect(r: &Refusal) -> String {
+    format!(
+        "§6§l{}§r\n\n{}\n§b{}§r\n\n§7{}",
+        r.say("Serveur privé", "Private server"),
+        r.say("Pour entrer, connecte-toi à DevHub sur :", "To join, sign in to DevHub at:"),
+        r.short(),
+        r.say("Puis reviens et rejoins le serveur.", "Then come back and join the server.")
+    )
+}
+
+/// A refused TCP connection that isn't answered here: a Bedrock join, for the gate.
+pub struct Handoff {
+    pub stream: TcpStream,
+    pub first: Vec<u8>,
+}
+
+/// Answers a refused TCP connection, then closes it; a Bedrock join (`POST /v1/join/…`) is
+/// handed back instead, for `gate`.
+pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<Option<Handoff>> {
     let mut buf = vec![0u8; 2048];
     let wait = if r.mysql { Duration::from_millis(600) } else { Duration::from_millis(2500) };
     let n = match timeout(wait, s.read(&mut buf)).await {
@@ -296,6 +315,9 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
         Err(_) => 0,
     };
     let first = &buf[..n];
+    if first.starts_with(b"POST /v1/join/") {
+        return Ok(Some(Handoff { stream: s, first: first.to_vec() }));
+    }
     let out: Vec<u8> = if n == 0 {
         if r.mysql { mysql_error(&r.sentence()) } else { text(r).into_bytes() }
     } else {
@@ -339,7 +361,7 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<()> {
         s.write_all(&out).await?;
     }
     finish(s).await;
-    Ok(())
+    Ok(None)
 }
 
 /// Closes after reading what the client still sends: closing with unread data would reset
@@ -434,7 +456,9 @@ mod tests {
         let (head, body) = nethernet(Lang::En).split_once("\r\n\r\n").map(|(h, b)| (h.to_string(), b.to_string())).unwrap();
         assert!(head.contains(&format!("Content-Length: {}", body.len())));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["name"], "§bdev.example.com/a/K7F3QZ2M");
+        assert_eq!(v["name"], "§c§lPRIVATE§r §bdev.example.com/a/K7F3QZ2M");
+        let screen = bedrock_disconnect(&Refusal { lang: Lang::Fr, ..refusal() });
+        assert!(screen.contains("Serveur privé") && screen.contains("§bdev.example.com/a/K7F3QZ2M") && !screen.contains("Private"), "{screen}");
         assert_eq!(v["level"], "Sign in to DevHub");
         for out in all(Lang::Fr) {
             assert!(out.contains("Serveur privé") && !out.contains("Private server"), "{out}");
