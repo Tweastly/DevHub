@@ -59,7 +59,7 @@ Si tu connais Coolify, CapRover, Dokploy ou Portainer, DevHub est de la même fa
 
 ## 🖼️ Aperçu
 
-> **[▶ Essayer la démo](https://demo.dev.tweastly.com/)** : le vrai panel, en lecture seule, avec de faux projets. Navigue partout, sur ordinateur ou sur téléphone ; aucune action n'est envoyée.
+> **[▶ Essayer la démo](https://demo.dev.tweastly.com/)** : le vrai panel avec de faux projets. Navigue partout, crée un projet, arrête-le, supprime-le, déconnecte-toi, sur ordinateur ou sur téléphone : tout se joue dans ton navigateur, rien n'est envoyé.
 
 <table>
 <tr>
@@ -71,7 +71,7 @@ Si tu connais Coolify, CapRover, Dokploy ou Portainer, DevHub est de la même fa
 <td><img src="docs/images/terminal.png" alt="Console et shell interactif"><br><sub><b>Terminal</b> : la console de l'app et un vrai shell interactif dans le navigateur.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/reseau.png" alt="Page Réseau : la liste des projets et la fiche réseau d'un projet, avec le schéma de son chemin"><br><sub><b>Réseau</b> : un projet à la fois, avec le schéma de son chemin (qui entre, par où, à qui il parle) et un interrupteur Public / Privé.</sub></td>
+<td><img src="docs/images/reseau.png" alt="Page Réseau : la liste des projets et la fiche réseau d'un projet, avec le schéma de son chemin"><br><sub><b>Réseau</b> : un projet à la fois, avec le schéma de son chemin (qui entre, par où, à qui il parle), qui se règle en glissant des pièces dessus.</sub></td>
 <td><img src="docs/images/nouveau-projet.png" alt="Création d'un projet"><br><sub><b>Nouveau projet</b> : un modèle (Node, Rust, Python, Go, bases de données, Minecraft…) ou n'importe quelle image.</sub></td>
 </tr>
 <tr>
@@ -244,13 +244,13 @@ Par défaut, chaque projet reçoit son certificat à sa première visite, et un 
 - **Privé par défaut** : un projet ne s'ouvre qu'aux profils connectés qui y ont accès ; un clic le rend public. Le cookie de DevHub n'est jamais transmis aux projets.
 - **Domaines personnalisés** (`app.example.com`) avec HTTPS automatique, même pour un projet privé.
 - **Ports TCP / UDP** (jeux) publiés directement sur l'IP du serveur ; les ports web restent derrière Caddy.
-- **Page Réseau**, un projet à la fois : la liste des projets à gauche, la fiche réseau du projet choisi à droite (sur téléphone, la liste puis la fiche). En tête de la fiche, **le chemin jusqu'au projet**, dessiné avec ses vrais conteneurs et en mots simples : les visiteurs, DevHub (la porte d'entrée, qui vérifie qui entre) ou un port ouvert directement, le réseau privé du projet, puis les projets auxquels il parle. Dessous, ses adresses avec un interrupteur **Public / Privé** par conteneur, ses ports, ses liaisons et ses réseaux partagés ; chaque ajout (domaine, port, liaison, réseau) s'ouvre dans une fenêtre. Le schéma « Qui parle à qui » de tout le serveur, les **réseaux partagés** et les **configurations** (réglages réseau nommés, appliqués à un projet en une fois) ont chacun leur page, en lien en bas.
+- **Page Réseau**, un projet à la fois : la liste des projets à gauche, la fiche réseau du projet choisi à droite (sur téléphone, la liste puis la fiche). En tête de la fiche, **le chemin jusqu'au projet**, dessiné avec ses vrais conteneurs et en mots simples : les visiteurs, DevHub (la porte d'entrée, qui vérifie qui entre) ou un port ouvert directement, le réseau privé du projet, puis les projets auxquels il parle. Ce schéma se règle **à la main** : au-dessus, des pièces (« Ouvert à tous », « Connexion demandée », « Port », « Nom de domaine », les autres projets, les réseaux partagés) à glisser sur un conteneur, et tout élément du schéma (projet joint, réseau partagé, port ouvert, nom de domaine) à glisser vers « Retirer » ; chaque geste demande une confirmation avant de s'appliquer, et sur téléphone on touche la pièce puis le conteneur. Dessous, ses adresses avec un interrupteur **Public / Privé** par conteneur, ses ports, ses liaisons et ses réseaux partagés ; chaque ajout (domaine, port, liaison, réseau) s'ouvre dans une fenêtre. Le schéma « Qui parle à qui » de tout le serveur, les **réseaux partagés** et les **configurations** (réglages réseau nommés, appliqués à un projet en une fois) ont chacun leur page, en lien en bas.
 
 ### Serveur
 
 - **Vue d'ensemble** : projets en ligne, CPU et mémoire du serveur sur 24 h, 7 j ou 30 j, disque, activité.
 - **Images** : ton catalogue (« Mes images ») et les images Docker du serveur, avec qui les utilise, leur taille et un nettoyage.
-- **Volumes** : taille, où ils sont montés ; un volume orphelin se rattache à un projet ou se supprime.
+- **Volumes** : taille, où ils sont montés ; un schéma par projet où l'on monte, partage ou détache un volume en le glissant sur un conteneur ; un volume orphelin se rattache à un projet ou se supprime.
 - **Conteneurs créés hors DevHub** (administrateurs) : visibles, masquables, et soit **suivis** dans un projet sans être recréés, soit **repris** (recréés comme projet DevHub, données copiées).
 - **Journal** de chaque action, Claude compris, avec filtres et export CSV.
 - **Mises à jour en un clic** depuis le panel, ou automatiques à chaque commit poussé.

@@ -378,7 +378,7 @@ function build(statsByLang) {
     });
     // External addresses of the projects (they don't exist): "localhost" links say so.
     html = html.replace(/(<a\b[^>]*?\s)href="https?:\/\/(localhost|127\.0\.0\.1|[a-z0-9.-]*example\.com)[^"]*"/g, '$1href="#" data-demo-off');
-    const head = `<script>window.DEMO_SELF=${JSON.stringify(self)}</script><script src="demo-map.js"></script><script src="demo.js"></script><link rel="stylesheet" href="demo.css">`;
+    const head = `<script>window.DEMO_SELF=${JSON.stringify(self)}</script><script src="demo-map.js"></script><script src="demo.js"></script><script src="demo-ready.js" defer></script><link rel="stylesheet" href="demo.css">`;
     html = html.replace(/<head>/i, m => m + head);
     return scrub(html);
   };
@@ -398,6 +398,7 @@ function build(statsByLang) {
   fs.writeFileSync(path.join(OUT, 'demo-map.js'), `window.DEMO_MAP=${JSON.stringify(map)};window.DEMO_STATS=${JSON.stringify(stats)};\n`);
   fs.copyFileSync(path.join(HERE, 'demo.js'), path.join(OUT, 'demo.js'));
   fs.copyFileSync(path.join(HERE, 'demo.css'), path.join(OUT, 'demo.css'));
+  fs.copyFileSync(path.join(HERE, 'demo-ready.js'), path.join(OUT, 'demo-ready.js'));
   // The fonts app.css names (url(fonts/…)): app.css is saved under data/, so are they.
   const fonts = path.join(HERE, '..', 'assets', 'fonts');
   fs.mkdirSync(path.join(OUT, 'data', 'fonts'), { recursive: true });
@@ -466,6 +467,17 @@ function leakCheck() {
   const urls = [...pages.get('fr').keys()];
   await ctx.addCookies([{ name: 'lang', value: 'en', url: BASE }]);
   await crawl(ctx, 'en', urls);
+  // The sign-in page, as someone signed out sees it (the demo's « Déconnexion » leads there).
+  for (const lang of ['fr', 'en']) {
+    const out = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+    await out.route(u => !u.href.startsWith(BASE), r => r.abort());
+    if (lang === 'en') await out.addCookies([{ name: 'lang', value: 'en', url: BASE }]);
+    const p = await out.newPage();
+    const res = await p.goto(BASE + '/login', { waitUntil: 'domcontentloaded' });
+    if (res && res.ok()) pages.get(lang).set('/login', { type: 'text/html', body: await res.text(), file: lang === 'en' ? 'en~login.html' : 'login.html' });
+    else log('page de connexion :', res && res.status());
+    await out.close();
+  }
   await browser.close();
 
   build(stats);

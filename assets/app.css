@@ -2204,6 +2204,70 @@ a.rs-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
   .rs-tall { display: flex; }
 }
 
+/* The pieces put on the path by hand (network::Kit): a tray above the picture. */
+.rs-kit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 14px 0 6px; padding: 10px 12px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+.rs-kit .kt { flex-basis: 100%; font-size: 12.5px; color: var(--text-2); }
+.rs-kit .kt b { margin-right: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.rs-kit .kt-touch { display: none; }
+.rs-kit .kg { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.rs-kit .kg.many { max-height: 108px; overflow-y: auto; }
+.rs-kit .kg > .k { margin-right: 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.rs-piece { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 7px; border: 1px solid var(--border-2); border-radius: 8px; background: var(--card); font: 500 12.5px var(--sans); color: var(--text); white-space: nowrap; cursor: grab; touch-action: manipulation; }
+.rs-piece:hover { border-color: var(--accent); }
+.rs-piece:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rs-piece::before, .rs-name::before { content: ""; flex: none; width: 6px; height: 14px; opacity: .5; background: radial-gradient(circle, var(--text-2) 1px, transparent 1.3px) 0 0 / 3.5px 4.7px; }
+.rs-piece svg { flex: none; width: 13px; height: 13px; color: var(--text-body); }
+.rs-piece.pub svg { color: var(--accent-ink); }
+.rs-piece.lan svg { color: var(--ok); }
+.rs-piece .avatar { width: 18px; height: 18px; font-size: 8px; border-radius: 5px; }
+.rs-piece.new { border-style: dashed; color: var(--text-body); }
+.rs-piece.new::before { display: none; }
+/* Its own domain names, under the front door. */
+.rs-names { position: absolute; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.rs-names .k { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.rs-name { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; height: 26px; padding: 0 8px 0 7px; border: 1px solid var(--border-2); border-radius: 7px; background: var(--card); font-size: 12px; white-space: nowrap; }
+.rs-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 12px var(--mono); color: var(--accent-ink); }
+.rs-name em { flex: none; font-style: normal; font-size: 11px; color: var(--text-2); }
+.rs-tall .rs-names { position: static; align-items: flex-start; margin-top: 4px; }
+.rs-wide > .dnd-bin { max-width: 780px; margin: 10px auto 0; }
+.rs-tall > .dnd-bin { margin-top: 12px; }
+.rs-tall .can[data-put]::after { content: attr(data-put); flex: none; align-self: center; padding: 3px 9px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font: 600 11px var(--sans); }
+@media (hover: none), (pointer: coarse) {
+  .rs-kit .kt-mouse { display: none; }
+  .rs-kit b.kt-touch { display: inline; }
+  .rs-kit span.kt-touch { display: block; margin-top: 2px; }
+}
+@media (max-width: 700px) {
+  .rs-kit { gap: 8px; padding: 10px; }
+  .rs-kit .kg, .rs-kit .kg.many { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; width: 100%; padding-bottom: 2px; scrollbar-width: none; }
+  .rs-kit .kg > .k { flex: none; width: 74px; line-height: 1.25; }
+  .rs-piece { height: 36px; }
+}
+
+/* ---------- Set by hand ([data-dnd], app.js): pieces put on targets, things taken off ---------- */
+/* The same for any zone: what is held, where it may go, « Retirer », and the bar that says
+   what is held when it was pressed rather than dragged. */
+[data-dnd] [data-piece], [data-dnd] [data-rm], [data-dnd] [data-node] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+[data-dnd] [data-rm] { cursor: grab; }
+[data-dnd] .can { outline: 1.5px dashed var(--accent); outline-offset: -1.5px; background-color: color-mix(in srgb, var(--accent-soft) 45%, var(--card)); }
+[data-dnd] .cant { opacity: .4; }
+[data-dnd] .over { outline: 2px solid var(--accent); outline-offset: -2px; background-color: var(--accent-soft); }
+[data-dnd] .lift { opacity: .4; }
+[data-dnd] .held { border-color: var(--accent); background-color: var(--accent-soft); color: var(--accent-ink); }
+.dnd-ghost { box-shadow: 0 10px 24px rgba(0, 0, 0, .18); border-color: var(--accent) !important; opacity: .96; cursor: grabbing; }
+.dnd-bin { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 6px 12px; box-sizing: border-box; border: 1.5px dashed var(--err); border-radius: 12px; background: color-mix(in srgb, var(--err) 6%, var(--card)); color: var(--err); font: 500 13px var(--sans); text-align: center; }
+.dnd-bin[hidden], .dnd-bar[hidden] { display: none; }
+.dnd-bin svg { flex: none; width: 15px; height: 15px; }
+[data-dnd] .dnd-bin.over { outline: 0; border-style: solid; background-color: color-mix(in srgb, var(--err) 14%, var(--card)); }
+.dnd-bar { position: fixed; left: 50%; bottom: 24px; z-index: 40; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 9px 9px 9px 14px; border-radius: 12px; background: var(--text); color: var(--bg); font: 500 13px/1.35 var(--sans); box-shadow: 0 10px 30px rgba(0, 0, 0, .25); }
+.dnd-bar span { flex: 1; min-width: 0; }
+.dnd-bar button { flex: none; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--bg) 35%, transparent); background: none; color: inherit; font: 500 12.5px var(--sans); cursor: pointer; }
+.dnd-bar button.rm { border-color: transparent; background: var(--bg); color: var(--err); font-weight: 600; }
+.dnd-bar button[hidden] { display: none; }
+.cdlg-pick { display: grid; gap: 8px; }
+.cdlg-pick .btn { justify-content: flex-start; text-align: left; }
+@media (max-width: 900px) { .dnd-bar { bottom: calc(76px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); } }
+
 /* ---------- A form in a window, opened by a button ([data-dialog], app.js) ---------- */
 .fdlg { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border-2); border-radius: 14px; background: var(--card); color: var(--text); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); overflow: auto; }
 .fdlg.wide { width: min(640px, calc(100vw - 32px)); }
@@ -2284,3 +2348,69 @@ a.rs-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .envinh-h { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px 6px 24px; font-size: 12px; color: var(--faint); }
 .envinh .envrow .k, .envinh .envrow .v { opacity: .85; }
 .envrow .k .envover { display: block; margin-top: 2px; font: 12px var(--sans); text-transform: none; letter-spacing: 0; color: var(--faint); }
+
+/* ---------- « Où sont gardées les données » (volmap.rs) : les dossiers des conteneurs et
+   les volumes du serveur qui les gardent, à changer en glissant ([data-dnd], app.js).
+   Large : places fixes et câbles (svg) ; étroit (requête de conteneur) : de haut en bas. */
+.vmap-wrap { container-type: inline-size; display: flex; flex-direction: column; gap: 4px; }
+.vm-card > .card-b { background: var(--card-2); border-radius: 0 0 var(--r) var(--r); }
+.vm { position: relative; margin-inline: auto; }
+.vm-tall { display: none; flex-direction: column; align-items: stretch; width: 100%; max-width: 480px; margin-inline: auto; padding-top: 10px; box-sizing: border-box; }
+@container (max-width: 700px) { .vm-wide { display: none; } .vm-tall { display: flex; } }
+.vm-wires .c.main { stroke: var(--text-2); stroke-width: 2; }
+.vm-wires .c.data { stroke: var(--ok); }
+.vm-wires .c.shared { stroke: var(--accent); }
+.vm-ctn { position: absolute; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-2); border-radius: 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, .05); z-index: 2; padding: 0 0 10px; }
+.vm-ch { display: flex; align-items: center; gap: 10px; height: 52px; box-sizing: border-box; padding: 0 10px; color: inherit; text-decoration: none; }
+.vm-ch:hover b { color: var(--accent-ink); }
+.vm-ch .ic, .vm-disk .ic { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--hover); color: var(--text-body); }
+.vm-ch .ic svg, .vm-disk .ic svg { width: 17px; height: 17px; }
+.vm-ch .tx, .vm-disk .tx { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11.5px; line-height: 1.35; color: var(--text-2); }
+.vm-ch .tx > *, .vm-disk .tx > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vm-ch .tx b, .vm-disk .tx b { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.vm-ch .tx b .dot { margin-right: 6px; vertical-align: 1px; }
+.vm-f { display: flex; align-items: center; gap: 7px; height: 30px; box-sizing: border-box; margin: 0 8px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; color: var(--text-body); }
+.vm-f + .vm-f { border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; }
+.vm-f svg { flex: none; width: 13px; height: 13px; color: var(--ok); }
+.vm-f.own svg { color: var(--text-2); }
+.vm-f .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vm-f.own .p { color: var(--text-2); }
+.vm-disk { position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 10px; background: var(--card); border: 1px solid var(--border-2); border-radius: 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, .05); z-index: 2; }
+.vm-disk.shared { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-2)); }
+.vm-disk.shared .ic { background: var(--accent-soft); color: var(--accent-ink); }
+.vm-disk .sz { flex: none; font-size: 11.5px; color: var(--text-2); }
+.vm-tall .rs-zone { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px 10px 10px; }
+.vm-tall .vm-ctn, .vm-tall .vm-disk { position: static; }
+.vm-tall .vm-disk .tx > * { white-space: normal; }
+.vm-disks { display: flex; flex-direction: column; gap: 8px; }
+.rs-down em.vm { border-color: var(--ok); color: var(--ok); }
+.rs-legend i.main { border-top-width: 2px; }
+/* The pieces: what can be dragged onto a container. */
+.vm-kit { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--border-2); border-radius: 12px; }
+.vm-kith { display: flex; align-items: flex-start; gap: 12px; }
+.vm-kith > div { flex: 1; min-width: 0; }
+.vm-kith b { font-size: 13.5px; font-weight: 600; }
+.vm-kith p { margin: 2px 0 0; font-size: 12.5px; }
+.vm-row { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+.vm-lab { width: 110px; flex: none; font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-2); font-weight: 600; }
+.vm-piece { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; box-sizing: border-box; padding: 0 10px 0 6px; background: var(--card); border: 1px solid var(--border-2); border-radius: 8px; font-size: 12.5px; color: var(--text); cursor: grab; user-select: none; }
+.vm-piece svg { width: 13px; height: 13px; color: var(--text-2); }
+.vm-piece .from { font-size: 11px; color: var(--text-2); }
+.vm-piece.vm-new { border-style: dashed; }
+.vm-piece:hover { border-color: var(--accent); }
+.vmap-wrap .grip { flex: none; width: 6px; height: 12px; background-image: radial-gradient(circle, var(--faint) 1.1px, transparent 1.3px); background-size: 3px 4px; }
+.vmap-wrap [data-piece] { cursor: grab; }
+.vm-f[data-piece] { margin-left: 4px; padding-left: 6px; }
+.vm-f[data-piece]:hover, .vm-disk[data-piece]:hover { background: var(--hover); }
+@container (max-width: 700px) { .vm-lab { width: 100%; } .vm-kith { flex-direction: column; } }
+.vm-f .v { display: none; }
+.vm-tall .vm-f { flex-wrap: wrap; height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; row-gap: 1px; }
+.vm-tall .vm-f .v { display: block; flex-basis: 100%; padding-left: 20px; font-size: 11.5px; color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vm-tall .vm-f.own .v { color: var(--text-2); }
+.vm-tall .vm-f .v.sh { color: var(--accent-ink); }
+.vm-disk.own { box-shadow: none; background: color-mix(in srgb, var(--card) 60%, transparent); }
+.vm-disk.own .tx b { font-weight: 500; color: var(--text-body); }
+/* Under a finger: « Poser ici » on the containers that take what is held (data-put, app.js). */
+.vm-tall .vm-ctn { position: relative; }
+.vmap-wrap .vm-ctn.can[data-put]::after { content: attr(data-put); position: absolute; top: 14px; right: 10px; padding: 3px 9px; border-radius: 99px; background: var(--accent); color: var(--on-accent, #fff); font: 600 11px var(--sans); pointer-events: none; }
+.vmap-wrap .dnd-bin { margin-top: 10px; }

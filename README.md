@@ -59,7 +59,7 @@ If you know Coolify, CapRover, Dokploy or Portainer, DevHub lives in the same fa
 
 ## 🖼️ Screenshots
 
-> **[▶ Try the demo](https://demo.dev.tweastly.com/en~index.html)**: the real panel, read-only, with made-up projects. Click around on desktop or phone; no action is ever sent.
+> **[▶ Try the demo](https://demo.dev.tweastly.com/en~index.html)**: the real panel with made-up projects. Click around, create a project, stop it, delete it, sign out, on desktop or phone: it all plays out in your browser, nothing is sent.
 
 <table>
 <tr>
@@ -71,7 +71,7 @@ If you know Coolify, CapRover, Dokploy or Portainer, DevHub lives in the same fa
 <td><img src="docs/images/en/terminal.png" alt="Console and interactive shell"><br><sub><b>Terminal</b>: the app's console and a real interactive shell in the browser.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/en/reseau.png" alt="Network page: the project list and one project's network sheet, with the drawing of its path"><br><sub><b>Network</b>: one project at a time, with a drawing of its path (who gets in, through where, who it talks to) and a Public / Private switch.</sub></td>
+<td><img src="docs/images/en/reseau.png" alt="Network page: the project list and one project's network sheet, with the drawing of its path"><br><sub><b>Network</b>: one project at a time, with a drawing of its path (who gets in, through where, who it talks to), which you adjust by dragging pieces onto it.</sub></td>
 <td><img src="docs/images/en/nouveau-projet.png" alt="Creating a project"><br><sub><b>New project</b>: a template (Node, Rust, Python, Go, databases, Minecraft…) or any Docker image.</sub></td>
 </tr>
 <tr>
@@ -245,13 +245,13 @@ By default, each project gets its certificate on its first visit, and an unknown
 - **Private by default**: a project only opens to signed-in profiles that have access to it; one click makes it public. DevHub's cookie is never passed to projects.
 - **Custom domains** (`app.example.com`) with automatic HTTPS, even for a private project.
 - **TCP / UDP ports** (games) published directly on the server's IP; web ports stay behind Caddy.
-- **Network page**, one project at a time: the project list on the left, the chosen project's network sheet on the right (on a phone, the list then the sheet). At the top, **the path to the project**, drawn with its real containers and in plain words: visitors, DevHub (the front door, which checks who gets in) or a port opened directly, the project's private network, then the projects it talks to. Below, its addresses with a **Public / Private** switch per container, its ports, its links and its shared networks; each addition (domain, port, link, network) opens in a dialog. The server-wide "Who talks to whom" diagram, **shared networks** and **presets** each have their own page, linked at the bottom.
+- **Network page**, one project at a time: the project list on the left, the chosen project's network sheet on the right (on a phone, the list then the sheet). At the top, **the path to the project**, drawn with its real containers and in plain words: visitors, DevHub (the front door, which checks who gets in) or a port opened directly, the project's private network, then the projects it talks to. You adjust this drawing **by hand**: above it, pieces ("Open to all", "Sign-in required", "Port", "Domain name", the other projects, shared networks) to drag onto a container, and any element of the drawing (joined project, shared network, open port, domain name) to drag to "Remove"; each gesture asks for confirmation before it applies, and on a phone you tap the piece, then the container. Below, its addresses with a **Public / Private** switch per container, its ports, its links and its shared networks; each addition (domain, port, link, network) opens in a dialog. The server-wide "Who talks to whom" diagram, **shared networks** and **presets** each have their own page, linked at the bottom.
 
 ### Server
 
 - **Overview**: projects online, server CPU and memory over 24 h, 7 d or 30 d, disk, activity.
 - **Images**: your catalog ("My images") and the server's Docker images, with who uses them, their size and a cleanup.
-- **Volumes**: size and where they are mounted; an orphan volume can be attached to a project or deleted.
+- **Volumes**: size and where they are mounted; a drawing per project where you mount, share or detach a volume by dragging it onto a container; an orphan volume can be attached to a project or deleted.
 - **Containers created outside DevHub** (admins): visible, hideable, and either **followed** in a project without being recreated, or **taken over** (recreated as a DevHub project, data copied).
 - **Audit log** of every action, Claude's included, with filters and CSV export.
 - **One-click updates** from the panel, or automatic on every pushed commit.

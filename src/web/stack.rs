@@ -1414,8 +1414,34 @@ async fn picker(st: AppState, jar: CookieJar, name: String, tab: Tab) -> Result<
 pub async fn files(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
     picker(st, jar, name, Tab::Files).await
 }
-pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
-    picker(st, jar, name, Tab::Volumes).await
+/// GET /stacks/{name}/volumes: where the data of its containers is kept, as a picture to
+/// change by dragging (volmap), then each container's own Volumes tab.
+pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Markup, Response> {
+    let ctx = ctx(&st, &jar)?;
+    let v = load(&ctx, &name).await?;
+    let n = v.stack.name.clone();
+    let vols = super::volumes::list(&st).await;
+    let map = super::volmap::section(&ctx, &n, &vols, &format!("/stacks/{n}/volumes")).await;
+    let body = html! {
+        (flash(&q))
+        section.card.vm-card {
+            div.card-h { h3 { "Où sont gardées les données" } span.sub { "les dossiers de chaque conteneur, et les volumes du serveur qui les gardent" } }
+            div.card-b { (map) }
+        }
+        section.card {
+            div.card-h { h3 { "Dossiers gardés de chaque conteneur" } span.sub { "dossiers proposés par l'image, ajout à la main" } }
+            @for r in &v.rows {
+                @let role = Role::of(&r.p, v.entry_name());
+                a.list-row href={"/projects/" (r.p.name) "/volumes"} {
+                    span.cic { (icon(container_icon(&ctx, &r.p, role))) }
+                    span.t { b.mono { (r.p.short_name()) } " " span.role { (role.label()) } span.mono.dim style="display:block;font-size:12px" { (image_short(&r.p.image)) } }
+                    (state_pill(&ctx, &r.p.name, &r.s.state))
+                    (icon_c("arrow-right", "sm"))
+                }
+            }
+        }
+    };
+    Ok(frame(&ctx, &v, Tab::Volumes, body))
 }
 pub async fn terminal(State(st): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Result<Markup, Response> {
     picker(st, jar, name, Tab::Terminal).await
@@ -1677,7 +1703,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                             form method="post" action={(base) "/delete"} data-confirm={"Supprimer définitivement " (n) " ?"} data-confirm-body="Tous ses conteneurs, leurs réseaux, leurs adresses et leurs URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus." data-tone="danger" data-confirm-ok="Supprimer le projet" {
                                 (back_field(&here))
                                 label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder les volumes de données" }
-                                label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required placeholder=(n) autocomplete="off"; }
+                                label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required pattern=(exact_pattern(n)) placeholder=(n) autocomplete="off"; }
                                 button.btn.danger style="margin-top:14px" { (icon("trash")) "Supprimer le projet" }
                             }
                         }

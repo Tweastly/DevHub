@@ -360,6 +360,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/network/preset/apply", post(web::network::preset_apply))
         .route("/volumes/sizes", get(web::volumes::sizes))
         .route("/volumes/prune", post(web::volumes::prune))
+        .route("/volumes/mount", post(web::volmap::mount))
+        .route("/volumes/unmount", post(web::volmap::unmount))
         .route("/volumes/{volume}/delete", post(web::volumes::delete))
         .route("/resources", get(web::resources::page))
         .route("/resources/{which}", post(web::resources::save))

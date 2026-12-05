@@ -1282,6 +1282,200 @@
     } else if (e.key === 'Tab') ctxClose();
   });
 
+  // ---------- Set by hand: pieces put on targets, things taken off ([data-dnd]) ----------
+  // The server draws everything and names what each gesture does; nothing here knows what
+  // is being set. In a [data-dnd] zone:
+  //  - a piece [data-piece="<kind>"] (data-value, data-hint) goes on a target [data-node]
+  //    that takes it (data-accept="kind …", and not what it has already,
+  //    data-has="kind:value …"). It then opens a window (data-win: the target is written
+  //    in the field data-node-field, the value in data-value-field, and the window gets a
+  //    `dnd:fill` event with {piece, node} before it opens) or sends a form (data-form, its
+  //    id with "{node}"), confirmed as usual or with the form's data-ask, data-ask-body,
+  //    data-ask-ok;
+  //  - a target dragged onto a piece does the same;
+  //  - what can be taken off [data-rm="<ids of forms>"] (data-hint, data-bin) goes on
+  //    « Retirer » (.dnd-bin), shown meanwhile.
+  // With a mouse: drag. With a finger or the keyboard: press the piece (or the thing to
+  // take off), then its target; the bar (.dnd-bar) says what is held, with Annuler.
+  const words = s => (s || '').split(' ').filter(Boolean);
+  const byId = id => document.getElementById(id);
+  const DND = '[data-dnd] [data-piece], [data-dnd] [data-rm], [data-dnd] [data-node]';
+  let hold = null, press = null, dropped = 0;
+  const takes = (node, piece) => {
+    const k = piece.dataset.piece, v = piece.dataset.value || '';
+    return words(node.dataset.accept).includes(k) && !words(node.dataset.has).includes(k + ':' + v) && node.dataset.node !== v;
+  };
+  // The field of a window takes the value: one of a list's choices, as it is or before a ":".
+  const choice = (f, v) => [...f.options].find(o => o.value === v) || [...f.options].find(o => o.value.startsWith(v + ':'));
+  const field = (w, name) => name ? w.querySelector('[name="' + name + '"]') : null;
+  const fits = (piece, node) => {
+    const d = piece.dataset, name = node.dataset.node;
+    if (d.form) return !!byId(d.form.replace('{node}', name));
+    const w = d.win && byId(d.win);
+    if (!w) return false;
+    const ok = (n, v) => {
+      if (!n) return true;
+      const f = field(w, n);
+      if (!f) return false;
+      return f.tagName === 'SELECT' ? !!choice(f, v) : f.type !== 'hidden' || f.value === v || f.value.startsWith(v + ':');
+    };
+    return ok(d.nodeField, name) && ok(d.valueField, d.value || '');
+  };
+  function land(piece, node) {
+    const d = piece.dataset, name = node.dataset.node;
+    if (d.form) {
+      const f = byId(d.form.replace('{node}', name));
+      if (!f) return;
+      if (f.dataset.confirm || !f.dataset.ask) { f.requestSubmit(); return; }
+      ask({ dataset: { confirm: f.dataset.ask, confirmBody: f.dataset.askBody, confirmOk: f.dataset.askOk, tone: f.dataset.askTone } }, f)
+        .then(yes => { if (yes) { f.dataset.confirmed = 1; f.requestSubmit(); } });
+      return;
+    }
+    const w = byId(d.win);
+    if (!w) return;
+    const put = (n, v) => {
+      const f = field(w, n);
+      if (!f) return;
+      if (f.tagName === 'SELECT') { const o = choice(f, v); if (o) f.value = o.value; }
+      else if (f.type !== 'hidden') f.value = v;
+    };
+    put(d.nodeField, name);
+    put(d.valueField, d.value || '');
+    w.dispatchEvent(new CustomEvent('dnd:fill', { detail: { piece, node } }));
+    if (!w.open) w.showModal();
+    ($$('input:not([type=hidden]):not([type=checkbox]):not([type=radio])', w).find(i => !i.value) || $('button[type=submit]', w) || w).focus();
+  }
+  // Several forms take it off (two ports behind one door): which one is asked first.
+  function takeOff(el) {
+    const forms = words(el.dataset.rm).map(byId).filter(Boolean);
+    if (forms.length < 2) { forms[0]?.requestSubmit(); return; }
+    const dlg = document.createElement('dialog');
+    dlg.className = 'cdlg neutral';
+    dlg.innerHTML = '<form method="dialog"><div class="cdlg-h"><span class="cdlg-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS.neutral + '</svg></span>' +
+      '<div><h2>Lequel ?</h2></div></div><div class="cdlg-pick"></div><div class="cdlg-ft"><span class="cdlg-esc">Échap pour annuler</span><button type="button" class="btn" value="no">Annuler</button></div></form>';
+    const end = f => { dlg.close(); dlg.remove(); f?.requestSubmit(); };
+    forms.forEach(f => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn'; b.textContent = f.dataset.confirm || fAttr(f, 'action');
+      b.addEventListener('click', () => end(f));
+      $('.cdlg-pick', dlg).append(b);
+    });
+    $('[value=no]', dlg).addEventListener('click', () => end());
+    dlg.addEventListener('cancel', e => { e.preventDefault(); end(); });
+    dlg.addEventListener('click', e => { if (e.target === dlg) end(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  function release() {
+    press = null;
+    if (!hold) return;
+    const { zone, ghost } = hold;
+    $$('.can, .cant, .over, .lift, .held', zone).forEach(x => { x.classList.remove('can', 'cant', 'over', 'lift', 'held'); delete x.dataset.put; });
+    $$('.dnd-bin, .dnd-bar', zone).forEach(b => { b.hidden = true; });
+    ghost?.remove();
+    hold = null;
+  }
+  function grab(el, dragging) {
+    release();
+    const zone = el.closest('[data-dnd]');
+    const isNode = 'node' in el.dataset, isPiece = !isNode && 'piece' in el.dataset;
+    const all = isNode ? $$('[data-piece]', zone) : isPiece ? $$('[data-node]', zone) : [];
+    const cans = all.filter(x => x !== el && x.offsetParent && (isNode ? takes(el, x) && fits(x, el) : takes(x, el) && fits(el, x)));
+    all.forEach(x => { if (x !== el) x.classList.add(cans.includes(x) ? 'can' : 'cant'); });
+    el.classList.add(dragging ? 'lift' : 'held');
+    hold = { zone, el, isNode, dragging, over: null, ghost: null };
+    if (dragging) {
+      if (el.dataset.rm) $$('.dnd-bin', zone).forEach(b => { b.hidden = false; $('span', b).textContent = el.dataset.bin || ''; });
+    } else {
+      cans.forEach(x => { x.dataset.put = zone.dataset.dnd || ''; });
+      const bar = $('.dnd-bar', zone);
+      if (bar) { bar.hidden = false; $('span', bar).textContent = el.dataset.hint || ''; $('.rm', bar).hidden = !el.dataset.rm; }
+    }
+  }
+  const settle = (a, b) => { if (hold.isNode) land(b, a); else land(a, b); };
+  document.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.pointerType === 'touch') return;
+    const el = e.target.closest?.(DND);
+    if (el) press = { el, x: e.clientX, y: e.clientY };
+  });
+  document.addEventListener('pointermove', e => {
+    if (press && !(hold && hold.dragging)) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return;
+      const p = press, el = p.el, r = el.getBoundingClientRect();
+      grab(el, true);
+      getSelection()?.removeAllRanges();
+      const g = el.cloneNode(true);
+      [...g.attributes].forEach(a => { if (a.name.startsWith('data-') || a.name === 'id' || a.name === 'href') g.removeAttribute(a.name); });
+      g.classList.remove('lift');
+      g.classList.add('dnd-ghost');
+      g.style.cssText = 'position:fixed;left:0;top:0;margin:0;pointer-events:none;z-index:200;box-sizing:border-box;width:' + r.width + 'px;height:' + r.height + 'px';
+      Object.assign(hold, { ghost: g, dx: p.x - r.left, dy: p.y - r.top });
+      document.body.append(g);
+    }
+    if (!hold || !hold.dragging) return;
+    e.preventDefault();
+    hold.ghost.style.transform = 'translate(' + (e.clientX - hold.dx) + 'px,' + (e.clientY - hold.dy) + 'px) rotate(-2deg)';
+    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('.can, .dnd-bin');
+    const over = t && hold.zone.contains(t) ? t : null;
+    if (over !== hold.over) { hold.over?.classList.remove('over'); over?.classList.add('over'); hold.over = over; }
+    if (e.clientY < 60) scrollBy(0, -14); else if (e.clientY > innerHeight - 60) scrollBy(0, 14);
+  });
+  document.addEventListener('pointerup', () => {
+    press = null;
+    if (!hold || !hold.dragging) return;
+    const { el, over } = hold, bin = over?.classList.contains('dnd-bin');
+    dropped = Date.now();
+    if (over && !bin) settle(el, over);
+    release();
+    if (bin) takeOff(el);
+  });
+  document.addEventListener('pointercancel', () => { if (hold && hold.dragging) release(); press = null; });
+  document.addEventListener('dragstart', e => { if (e.target.closest?.(DND)) e.preventDefault(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && hold) { e.preventDefault(); release(); } });
+  document.addEventListener('devhub:load', () => { hold?.ghost?.remove(); hold = null; press = null; });
+  // Pressed rather than dragged: the piece is held until its target is pressed. A link of
+  // the picture stays a link under a mouse; under a finger it is held first.
+  document.addEventListener('click', e => {
+    // The click that ends a drag is not one.
+    if (Date.now() - dropped < 80 && e.target.closest?.('[data-dnd]')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (hold && !hold.dragging) {
+      if (e.target.closest('.dnd-bar .rm')) { const el = hold.el; release(); takeOff(el); return; }
+      if (e.target.closest('.dnd-bar .no')) { release(); return; }
+      const t = e.target.closest('.can, .cant');
+      if (t && hold.zone.contains(t)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (t.classList.contains('can')) { settle(hold.el, t); release(); }
+        return;
+      }
+    }
+    const el = e.target.closest?.('[data-dnd] [data-piece], [data-dnd] [data-rm]');
+    if (!el) return;
+    const button = el.tagName === 'BUTTON';
+    if (!button && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    // Pressed again: let go (and a link is followed).
+    if (hold && hold.el === el) { release(); return; }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    grab(el, false);
+  }, true);
+  // ---------- Volumes (volmap.rs): the folder a dropped volume goes in ----------
+  // The gestures are the generic ones ([data-dnd]) ; this only guesses the folder of the
+  // window #vm-mount: the one the piece is mounted on elsewhere, else the folder the
+  // container's image declares. Changing the container or the volume guesses again.
+  const vmGuess = (d, piece) => {
+    const c = $('[name=container]', d), v = $('[name=volume]', d), p = $('[name=path]', d);
+    if (!c || !v || !p) return;
+    p.value = piece?.dataset.vmPath || v.selectedOptions[0]?.dataset.vmPath || c.selectedOptions[0]?.dataset.vmSuggest || '';
+  };
+  // Sent on the window itself (no bubbling): caught on the way down.
+  document.addEventListener('dnd:fill', e => { if (e.target.id === 'vm-mount') vmGuess(e.target, e.detail?.piece); }, true);
+  document.addEventListener('click', e => { if (e.target.closest('[data-dialog="vm-mount"]')) { const d = $('#vm-mount'); if (d && !$('[name=path]', d).value) vmGuess(d); } });
+  document.addEventListener('change', e => {
+    const d = e.target.closest?.('#vm-mount');
+    if (d && e.target.matches('[name=container], [name=volume]')) vmGuess(d);
+  });
+
   // A form sent back with an error opens its window again, with what was typed.
   const windows = () => $$('dialog.fdlg[data-open-now]').forEach(d => { d.removeAttribute('data-open-now'); if (!d.open) d.showModal(); });
   const init = () => { live(); widgets(); watchRestart(); windows(); };
