@@ -8,7 +8,7 @@
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
 mod qr;
-mod reply;
+pub mod reply;
 
 use crate::{db, docker, AppState};
 use std::collections::{HashMap, VecDeque};
@@ -360,13 +360,23 @@ pub fn lookup(code: &str) -> Option<Code> {
 
 fn refusal(st: &AppState, ip: IpAddr, t: &Target) -> reply::Refusal {
     let origin = st.cfg.origin.trim_end_matches('/');
+    let lang = lang_of(st, &t.unit);
     match code_for(ip, &t.unit) {
-        Some(code) => reply::Refusal { link: format!("{origin}/a/{code}"), qr: qr_text(origin, &code), mysql: t.mysql },
+        Some(code) => reply::Refusal { link: format!("{origin}/a/{code}"), qr: qr_text(origin, &code), mysql: t.mysql, lang },
         None => {
             let link = format!("{origin}/access?project={}", t.unit);
-            reply::Refusal { qr: link.clone(), link, mysql: t.mysql }
+            reply::Refusal { qr: link.clone(), link, mysql: t.mysql, lang }
         }
     }
+}
+
+/// The setting that keeps a project's language for refusals (`reply::Lang`).
+pub fn lang_key(unit: &str) -> String {
+    format!("port_lang:{unit}")
+}
+
+pub fn lang_of(st: &AppState, unit: &str) -> reply::Lang {
+    reply::Lang::of(db::setting(&st.db.lock().unwrap(), &lang_key(unit)).as_deref())
 }
 
 /// The link as the QR code writes it: in capitals (a denser mode) and, on a domain name in

@@ -433,6 +433,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/access/{code}", get(web::access::by_code).post(web::access::open_code))
         .route("/access/revoke/{id}", post(web::access::revoke))
         .route("/access/invite", post(web::access::invite_create))
+        .route("/access/lang", post(web::access::set_lang))
         .route("/access/invite/revoke/{id}", post(web::access::invite_revoke))
         .route("/g/{token}", get(web::access::invite_page).post(web::access::invite_open))
         .route("/_caddy/ask", get(proxy::caddy_ask))
