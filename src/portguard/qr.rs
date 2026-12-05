@@ -90,13 +90,39 @@ impl Qr {
     }
 }
 
+impl Qr {
+    /// The code as an RGBA PNG, `scale` pixels per module, black on white (a glyph of the
+    /// Java font pack, `reply::java`).
+    pub fn png_rgba(&self, scale: usize) -> Vec<u8> {
+        let size = self.width * scale;
+        let mut raw = Vec::with_capacity(size * (size * 4 + 1));
+        for y in 0..size {
+            raw.push(0); // filter: none
+            for x in 0..size {
+                let v = if self.dark(x / scale, y / scale) {
+                    0
+                } else {
+                    255
+                };
+                raw.extend([v, v, v, 255]);
+            }
+        }
+        png_of(size as u32, size as u32, 6, &raw)
+    }
+}
+
 /// A greyscale 8-bit PNG of already filtered rows, stored without compression (a few KB).
 fn png(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
+    png_of(w, h, 0, raw)
+}
+
+/// A PNG of already filtered rows (`color`: 0 greyscale, 6 RGBA, 8 bits), stored.
+fn png_of(w: u32, h: u32, color: u8, raw: &[u8]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::new();
     ihdr.extend(w.to_be_bytes());
     ihdr.extend(h.to_be_bytes());
-    ihdr.extend([8, 0, 0, 0, 0]); // depth 8, greyscale, deflate, no filter method, no interlace
+    ihdr.extend([8, color, 0, 0, 0]); // depth 8, colour type, deflate, no filter method, no interlace
     chunk(&mut out, b"IHDR", &ihdr);
     // zlib: header, stored deflate blocks (at most 65535 bytes each), Adler-32.
     let mut z = vec![0x78, 0x01];
@@ -127,7 +153,7 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend(crc32(&out[start..]).to_be_bytes());
 }
 
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     let mut c = 0xFFFF_FFFFu32;
     for &b in data {
         c ^= b as u32;
