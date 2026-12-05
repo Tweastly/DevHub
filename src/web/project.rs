@@ -440,13 +440,13 @@ pub async fn overview(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
         // CPU, memory and availability in one band, each part centred in the band's height.
         div.card.vitals {
             div.vseg {
-                div.kpi-h { "CPU" span.end { "limite " (cpu_lim) " cœur" @if cpu_lim > 1.0 { "s" } } }
+                div.kpi-h { "CPU" span.end { (limit_word()) (cpu_lim) " cœur" @if cpu_lim > 1.0 { "s" } } }
                 div.kpi-v { span data-live={(n) ":cpu"} { @if running { (format!("{:.1} %", x.s.cpu_pct)) } @else { "—" } } }
                 div.vsub { @if let Some((v, ts)) = peak { "Pic à " (format!("{v:.0}")) " % vers " (crate::timefmt::hm(ts)) " (24 h)" } @else { "L'historique se remplit (un point par minute)." } }
                 (spark(&series, &per))
             }
             div.vseg {
-                div.kpi-h { "Mémoire" span.end { "limite " (mem_max) " Mo" } }
+                div.kpi-h { "Mémoire" span.end { (limit_word()) (mem_max) " Mo" } }
                 div.kpi-v { span data-live={(n) ":mem"} { @if running { (mem_used) } @else { "—" } } small { " Mo" } }
                 div.vsub { (format!("{:.0}", pct(mem_used as f64, mem_max as f64))) " % de la limite · " a.link href={(base) "/settings#resources"} { "réglable à chaud" } }
                 (bar(pct(mem_used as f64, mem_max as f64), Some(format!("{n}:membar")), "thick"))
@@ -1140,7 +1140,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                             }
                             div.row style="margin-top:16px" { span.muted { "Laisse vide pour revenir au défaut." } span.spacer {} button.btn.primary { "Appliquer (sans redémarrage)" } }
                             div #res-warn hidden style="margin-top:16px" {
-                                (alert("warn", html! { "Si tu passes " (n) " à " b.mono { span #res-warn-mb {} " Mo" } ", le total réservé (" span #res-warn-total {} " Mo) dépassera la RAM du serveur. Le noyau tuera un conteneur en cas de saturation." }))
+                                (alert("warn", html! { "Si tu passes " (n) (if crate::i18n::en() { " to " } else { " à " }) b.mono { span #res-warn-mb {} " Mo" } ", le total réservé (" span #res-warn-total {} " Mo) dépassera la RAM du serveur. Le noyau tuera un conteneur en cas de saturation." }))
                             }
                         }
                         p.help.row.tight style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)" {
@@ -1250,7 +1250,7 @@ pub async fn settings(State(st): State<AppState>, jar: CookieJar, Path(name): Pa
                         b { "Supprimer " (n) } p.muted style="margin:4px 0 14px" { "Le conteneur, ses ports et ses sous-domaines sont supprimés. Cette action est définitive." }
                         form method="post" action={(base) "/delete"} data-confirm={"Supprimer définitivement " (n) " ?"} data-confirm-body="Le conteneur, son réseau, ses adresses et son URL MCP disparaissent. Les volumes suivent la case cochée ci-dessus (un volume encore monté par un autre projet est toujours gardé)." data-tone="danger" data-confirm-ok="Supprimer le projet" {
                             (back_field("/projects"))
-                            label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder " @if x.p.mounts.is_empty() { "le volume" } @else { "les volumes" } " de données (" code { "/workspace" } @if x.s.state == "running" { span data-fetch-text={(base) "/workspace-size"} {} } @if !x.p.mounts.is_empty() { " et " (x.p.mounts.len()) " autre" @if x.p.mounts.len() > 1 { "s" } } ")" }
+                            label.row.tight style="margin-bottom:14px" { input type="checkbox" name="keep_data" value="1" checked; "Garder " @if x.p.mounts.is_empty() { "le volume" } @else { "les volumes" } " de données (" code { "/workspace" } @if x.s.state == "running" { span data-fetch-text={(base) "/workspace-size"} {} } @if !x.p.mounts.is_empty() { (if crate::i18n::en() { " and " } else { " et " }) (x.p.mounts.len()) (if crate::i18n::en() { " other" } else { " autre" }) @if x.p.mounts.len() > 1 { "s" } } ")" }
                             label.field style="max-width:360px" { span.lbl { "Tape " code style="color:var(--err)" { (n) } " pour confirmer" } input.mono-input name="confirm" required pattern=(exact_pattern(n)) placeholder=(n) autocomplete="off"; }
                             button.btn.danger style="margin-top:14px" { (icon("trash")) "Supprimer le projet" }
                         }
@@ -1507,4 +1507,10 @@ pub async fn volumes(State(st): State<AppState>, jar: CookieJar, Path(name): Pat
         (super::volumes::kept_card(&x.p, &vols, &ctx.projects, &image_vols, &base, &here))
     };
     Ok(frame(&ctx, &x, Tab::Volumes, body))
+}
+
+/// "limite " before a number: a lowercase word alone, which the dictionary only translates
+/// as a whole text.
+fn limit_word() -> &'static str {
+    if crate::i18n::en() { "limit " } else { "limite " }
 }

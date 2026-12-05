@@ -137,6 +137,10 @@ pub fn theme(jar: &CookieJar) -> Option<&'static str> {
 
 // ---------- Icons (Lucide-style strokes) ----------
 
+/// DevHub's own code, free (AGPL-3.0): a discreet link in the profile menu and in /menu.
+pub const SOURCE_URL: &str = "https://github.com/Tweastly/DevHub";
+const STAR_HINT: &str = "DevHub est libre et open source (AGPL-3.0). Une étoile sur GitHub aide à le faire connaître.";
+
 pub fn icon(name: &str) -> Markup {
     icon_c(name, "")
 }
@@ -1036,6 +1040,7 @@ fn sidebar(ctx: &Ctx, nav: Nav) -> Markup {
                             button.btn.ghost.sm type="button" data-theme-toggle { (icon_c("sun", "sm")) "Thème" }
                             @let (href, label) = crate::i18n::other();
                             a.btn.ghost.sm href=(href) lang=(if label == "English" { "en" } else { "fr" }) { (icon_c("globe", "sm")) (label) }
+                            a.btn.ghost.sm href=(SOURCE_URL) target="_blank" rel="noopener" title=(STAR_HINT) { (icon_c("github", "sm")) "Une étoile sur GitHub" }
                             form.inline method="post" action="/logout" { button.btn.ghost.sm { (icon_c("logout", "sm")) "Déconnexion" } }
                         }
                     }
@@ -1078,6 +1083,7 @@ pub async fn menu(axum::extract::State(st): axum::extract::State<AppState>, jar:
             button.list-row type="button" data-theme-toggle style=(row) { span.t { "Changer de thème" } }
             @let (href, label) = crate::i18n::other();
             a.list-row href=(href) { span.t { (label) } }
+            a.list-row href=(SOURCE_URL) target="_blank" rel="noopener" title=(STAR_HINT) { span.t { "Une étoile sur GitHub" } span.dim { "↗" } }
             form method="post" action="/logout" { button.list-row style={(row) ";color:var(--err)"} { span.t { "Déconnexion" } } }
         }
         p.help style="margin-top:16px" { (ctx.host_name()) " · version " (ctx.version()) }

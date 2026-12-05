@@ -57,6 +57,7 @@
 - Dépendances : `cargo audit` (`.github/workflows/audit.yml`), Dependabot, images de base épinglées par empreinte dans le `Dockerfile`, actions par commit.
 
 ## Façon de travailler
+- README : `README.md` en anglais (vu par défaut), `README.fr.md` en français, à garder à jour ensemble ; captures par `demo/screenshots.js`. Licence AGPL-3.0 (`LICENSE`).
 - Répondre à l'utilisateur en français.
 - Commits : auteur `TT Royal <78960032+TTRoyal@users.noreply.github.com>`, sans lignes `Co-Authored-By` ni `Claude-Session`, sans identifiant de modèle.
 - Ne jamais lire ni commiter `.env` ni `data/`. Le dépôt est public : aucun secret, jeton ou domaine réel (utiliser `example.com`).

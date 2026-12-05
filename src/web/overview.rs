@@ -171,7 +171,7 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar, Query(q): Query<Ha
                         i style={"width:" (format!("{:.1}", share(other))) "%"} {}
                     }
                     ul.kleg {
-                        li { span.kl { span.ksw.img {} "Images" span.hide-m { "Docker" } } b { (size(images)) } }
+                        li { span.kl { span.ksw.img {} @if crate::i18n::en() { span.hide-m { "Docker images" } span.only-m { "Images" } } @else { "Images" span.hide-m { "Docker" } } } b { (size(images)) } }
                         li { span.kl { span.ksw {} "Autres" span.hide-m { "données" } } b { (size(other)) } }
                         li { span.kl { span.ksw.free {} "Libre" } b { (size(free)) } }
                     }

@@ -38,3 +38,15 @@ node demo/build.js --code <code d'installation affiché> --data /tmp/demo-data -
 ```
 
 Puis servir `/tmp/demo-site` (par exemple `python3 -m http.server`). Sur GitHub : onglet Actions, workflow « demo », « Run workflow ».
+
+## Les captures du README
+
+`screenshots.js` prend les captures des deux README dans une démo construite (`docs/images/en` pour `README.md`, en anglais ; `docs/images` pour `README.fr.md`) et l'image de partage du dépôt (`docs/images/social-preview.png`, à poser dans GitHub › Settings › Social preview) :
+
+```bash
+python3 -m http.server 8090 -d /tmp/demo-site &
+node demo/screenshots.js --lang en --out docs/images/en
+node demo/screenshots.js --lang fr --out docs/images
+```
+
+`installation.png` (le guide) ne vient pas de la démo : il se prend sur un DevHub tout neuf, après le code d'installation.
