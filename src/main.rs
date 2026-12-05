@@ -36,7 +36,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use axum_extra::extract::CookieJar;
-use rand::Rng;
+use rand::RngExt;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -152,7 +152,7 @@ impl IntoResponse for AppError {
 }
 
 pub fn random_token(bytes: usize) -> String {
-    let b: Vec<u8> = (0..bytes).map(|_| rand::thread_rng().gen()).collect();
+    let b: Vec<u8> = (0..bytes).map(|_| rand::rng().random()).collect();
     base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, b)
 }
 

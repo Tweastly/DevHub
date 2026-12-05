@@ -3,7 +3,7 @@
 //! scratch). Docker sends a folder as a tar of its whole tree: `walk` reads it as it
 //! comes, without keeping it, and stops the download as soon as it has what it needs.
 
-use bollard::container::{DownloadFromContainerOptions, UploadToContainerOptions};
+use bollard::query_parameters::{DownloadFromContainerOptions, UploadToContainerOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
 use std::io::Read;
@@ -272,7 +272,7 @@ pub async fn upload(d: &Docker, container: &str, dir: &str, tar: Vec<u8>) -> any
             path: dir.to_string(),
             ..Default::default()
         }),
-        tar.into(),
+        bollard::body_full(tar.into()),
     )
     .await?;
     Ok(())
@@ -423,7 +423,8 @@ mod tests {
     #[ignore]
     async fn files_without_a_shell() {
         use crate::docker;
-        use bollard::container::{Config, CreateContainerOptions, RemoveContainerOptions};
+        use bollard::models::ContainerCreateBody;
+        use bollard::query_parameters::{CreateContainerOptions, RemoveContainerOptions};
         let d = Docker::connect_with_local_defaults().unwrap();
         let run = |name: String, image: &'static str, cmd: Vec<&'static str>| {
             let d = d.clone();
@@ -438,29 +439,29 @@ mod tests {
                     )
                     .await;
                 let mut pull = d.create_image(
-                    Some(bollard::image::CreateImageOptions {
-                        from_image: image,
+                    Some(bollard::query_parameters::CreateImageOptions {
+                        from_image: Some(image.to_string()),
                         ..Default::default()
                     }),
                     None,
                     None,
                 );
                 while pull.next().await.is_some() {}
-                let cfg = Config {
-                    image: Some(image),
-                    cmd: Some(cmd),
+                let cfg = ContainerCreateBody {
+                    image: Some(image.to_string()),
+                    cmd: Some(cmd.iter().map(|s| s.to_string()).collect()),
                     ..Default::default()
                 };
                 d.create_container(
                     Some(CreateContainerOptions {
-                        name: name.as_str(),
-                        platform: None,
+                        name: Some(name.to_string()),
+                        ..Default::default()
                     }),
                     cfg,
                 )
                 .await
                 .unwrap();
-                d.start_container::<String>(&name, None).await.unwrap();
+                d.start_container(&name, None).await.unwrap();
             }
         };
         let bare = format!("archtest-dl-{}", std::process::id());

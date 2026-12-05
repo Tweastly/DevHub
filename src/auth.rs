@@ -36,10 +36,10 @@ fn clear_setup(st: &AppState) {
 
 /// "7KQ2-XF9M": the installation code, short enough to type from a terminal.
 pub fn new_setup_code() -> String {
-    use rand::Rng;
-    let mut r = rand::thread_rng();
+    use rand::RngExt;
+    let mut r = rand::rng();
     let c: String = (0..8)
-        .map(|_| CODE_CHARS[r.gen_range(0..CODE_CHARS.len())] as char)
+        .map(|_| CODE_CHARS[r.random_range(0..CODE_CHARS.len())] as char)
         .collect();
     format!("{}-{}", &c[..4], &c[4..])
 }

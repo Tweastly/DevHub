@@ -2067,14 +2067,14 @@ pub fn catalog_remove(c: &Connection, reference: &str) -> anyhow::Result<()> {
 /// Hue (0–359) of each project, picked at random the first time a project is seen and
 /// kept. A new one goes as far as possible from the hues already taken.
 pub fn colors(c: &Connection, names: &[String]) -> std::collections::HashMap<String, i64> {
-    use rand::Rng;
+    use rand::RngExt;
     let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     if let Ok(mut s) = c.prepare("SELECT name, hue FROM project_colors") {
         if let Ok(rows) = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
             map.extend(rows.flatten());
         }
     }
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     for n in names {
         if map.contains_key(n) {
             continue;
@@ -2090,7 +2090,7 @@ pub fn colors(c: &Connection, names: &[String]) -> std::collections::HashMap<Str
                 .min()
                 .unwrap_or(180)
         };
-        let start: i64 = rng.gen_range(0..360);
+        let start: i64 = rng.random_range(0..360);
         let hue = (0..24)
             .map(|i| (start + i * 15) % 360)
             .max_by_key(|h| dist(*h))

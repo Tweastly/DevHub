@@ -889,7 +889,15 @@ async fn build(st: &AppState, p: &db::Project) -> anyhow::Result<()> {
             set_step(&st2, &name, step)
         })
         .await?;
-    } else if st.docker.inspect_image(&p.image).await.is_err() {
+    } else if st
+        .docker
+        .inspect_image(
+            &p.image,
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+        .is_err()
+    {
         set_step(st, &p.name, format!("Téléchargement de {}", p.image));
         let (st2, name, image) = (st.clone(), p.name.clone(), p.image.clone());
         docker::pull_with(&st.docker, &p.image, move |prog| {
@@ -982,7 +990,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             // Recréer takes the image's latest version. An image that only exists here (built
             // locally, registry down) is reused as it is.
             if let Err(e) = docker::pull(d, &p.image).await {
-                if d.inspect_image(&docker::with_tag(&p.image)).await.is_err() {
+                if d.inspect_image(
+                    &docker::with_tag(&p.image),
+                    None::<bollard::query_parameters::InspectImageOptions>,
+                )
+                .await
+                .is_err()
+                {
                     return Err(format!("{e:#}"));
                 }
                 tracing::warn!(
@@ -1251,7 +1265,7 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             let _ = d
                 .update_container(
                     &docker::container_name(name),
-                    bollard::container::UpdateContainerOptions::<String> {
+                    bollard::models::ContainerUpdateBody {
                         restart_policy: Some(policy),
                         ..Default::default()
                     },
@@ -1388,7 +1402,13 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             docker::destroy(d, name, None).await.map_err(internal)?;
             if p.build.is_some() {
                 // Its own image, built for it: nothing else uses it.
-                let _ = d.remove_image(&p.image, None, None).await;
+                let _ = d
+                    .remove_image(
+                        &p.image,
+                        None::<bollard::query_parameters::RemoveImageOptions>,
+                        None,
+                    )
+                    .await;
             }
             db::retarget_links(&st.db.lock().unwrap(), name, None);
             if !keep_data {
@@ -1402,7 +1422,12 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
                         .filter(|o| o.name != p.name)
                         .any(|o| o.main_volume() == v || o.mounts.iter().any(|x| x.volume == v));
                     if !used {
-                        let _ = d.remove_volume(&v, None).await;
+                        let _ = d
+                            .remove_volume(
+                                &v,
+                                None::<bollard::query_parameters::RemoveVolumeOptions>,
+                            )
+                            .await;
                     }
                 }
             }

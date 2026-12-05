@@ -774,8 +774,8 @@ async fn create_all(st: &AppState, plan: &Plan, actor: &str, made: &mut Vec<Stri
         );
     }
     for v in &plan.volumes {
-        let opts = bollard::volume::CreateVolumeOptions {
-            name: v.clone(),
+        let opts = bollard::models::VolumeCreateRequest {
+            name: Some(v.clone()),
             ..Default::default()
         };
         st.docker
@@ -807,7 +807,11 @@ async fn cancel(st: &AppState, plan: &Plan, made: &[String], fresh: &[String], a
     for v in fresh {
         // A build may still be creating the container that holds it: retry for a few seconds.
         for _ in 0..5 {
-            match st.docker.remove_volume(v, None).await {
+            match st
+                .docker
+                .remove_volume(v, None::<bollard::query_parameters::RemoveVolumeOptions>)
+                .await
+            {
                 Ok(()) => break,
                 Err(bollard::errors::Error::DockerResponseServerError {
                     status_code: 404, ..
@@ -1447,8 +1451,8 @@ services:
         let st = state(path.to_str().unwrap());
         // Data kept from an earlier import: a cancel must leave it.
         let kept = crate::docker::volume_name("rbk") + ".old";
-        let opts = bollard::volume::CreateVolumeOptions {
-            name: kept.clone(),
+        let opts = bollard::models::VolumeCreateRequest {
+            name: Some(kept.clone()),
             ..Default::default()
         };
         docker.create_volume(opts).await.unwrap();
@@ -1493,7 +1497,12 @@ services:
             docker.inspect_volume(&kept).await.is_ok(),
             "earlier data kept"
         );
-        let _ = docker.remove_volume(&kept, None).await;
+        let _ = docker
+            .remove_volume(
+                &kept,
+                None::<bollard::query_parameters::RemoveVolumeOptions>,
+            )
+            .await;
         let _ = std::fs::remove_file(path);
     }
 }

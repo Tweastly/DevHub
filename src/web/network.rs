@@ -341,7 +341,7 @@ async fn inspect(
     d: &bollard::Docker,
     net: &str,
 ) -> Option<(Option<String>, Vec<(String, Option<String>)>)> {
-    let n = d.inspect_network::<String>(net, None).await.ok()?;
+    let n = d.inspect_network(net, None).await.ok()?;
     let subnet = n
         .ipam
         .and_then(|i| i.config)
@@ -1620,11 +1620,7 @@ pub async fn page(
     // The other Docker networks of the server, for an admin.
     let known: HashSet<&str> = nets.iter().map(|n| n.name.as_str()).collect();
     let other_nets: Vec<(String, String, Vec<String>)> = if admin && part == Part::Shared {
-        let list = st
-            .docker
-            .list_networks::<String>(None)
-            .await
-            .unwrap_or_default();
+        let list = st.docker.list_networks(None).await.unwrap_or_default();
         let mut v: Vec<(String, String, Vec<String>)> = Vec::new();
         for n in list {
             let Some(name) = n.name else { continue };

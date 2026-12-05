@@ -7,10 +7,11 @@
 
 use crate::AppState;
 use anyhow::Context;
-use bollard::container::{
-    Config, CreateContainerOptions, LogsOptions, RemoveContainerOptions, WaitContainerOptions,
-};
+use bollard::models::ContainerCreateBody;
 use bollard::models::HostConfig;
+use bollard::query_parameters::{
+    CreateContainerOptions, LogsOptions, RemoveContainerOptions, WaitContainerOptions,
+};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -158,7 +159,13 @@ pub async fn run(
     progress: impl Fn(String),
 ) -> anyhow::Result<()> {
     let d = &st.docker;
-    if d.inspect_image(BUILDER_IMAGE).await.is_err() {
+    if d.inspect_image(
+        BUILDER_IMAGE,
+        None::<bollard::query_parameters::InspectImageOptions>,
+    )
+    .await
+    .is_err()
+    {
         progress(format!("Téléchargement de {BUILDER_IMAGE}"));
         crate::docker::pull_with(d, BUILDER_IMAGE, |p| {
             progress(format!("Téléchargement de {BUILDER_IMAGE} · {p}"))
@@ -181,7 +188,7 @@ pub async fn run(
         .map(|a| format!("DEVHUB_GIT_AUTH={a}"))
         .into_iter()
         .collect();
-    let cfg = Config {
+    let cfg = ContainerCreateBody {
         image: Some(BUILDER_IMAGE.to_string()),
         cmd: Some(helper_cmd(spec, tag)),
         env: Some(env),
@@ -197,8 +204,8 @@ pub async fn run(
     };
     d.create_container(
         Some(CreateContainerOptions {
-            name: name.as_str(),
-            platform: None,
+            name: Some(name.to_string()),
+            ..Default::default()
         }),
         cfg,
     )
@@ -237,7 +244,13 @@ pub fn clone_cmd(url: &str, owner: &str) -> Vec<String> {
 /// the project's container runs as.
 pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> anyhow::Result<()> {
     let d = &st.docker;
-    if d.inspect_image(BUILDER_IMAGE).await.is_err() {
+    if d.inspect_image(
+        BUILDER_IMAGE,
+        None::<bollard::query_parameters::InspectImageOptions>,
+    )
+    .await
+    .is_err()
+    {
         crate::docker::pull_with(d, BUILDER_IMAGE, |_| {}).await?;
     }
     let owner = match crate::docker::exec(
@@ -277,10 +290,10 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
     let mount = bollard::models::Mount {
         target: Some("/workspace".into()),
         source: Some(p.main_volume()),
-        typ: Some(bollard::models::MountTypeEnum::VOLUME),
+        typ: Some(bollard::models::MountType::VOLUME),
         ..Default::default()
     };
-    let cfg = Config {
+    let cfg = ContainerCreateBody {
         image: Some(BUILDER_IMAGE.to_string()),
         entrypoint: Some(Vec::new()),
         cmd: Some(clone_cmd(url, &owner)),
@@ -297,21 +310,21 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
     };
     d.create_container(
         Some(CreateContainerOptions {
-            name: name.as_str(),
-            platform: None,
+            name: Some(name.to_string()),
+            ..Default::default()
         }),
         cfg,
     )
     .await
     .context("conteneur de clonage")?;
     let res = async {
-        d.start_container::<String>(&name, None).await?;
+        d.start_container(&name, None).await?;
         let code = match tokio::time::timeout(
             std::time::Duration::from_secs(600),
             d.wait_container(
                 &name,
                 Some(WaitContainerOptions {
-                    condition: "not-running",
+                    condition: "not-running".to_string(),
                 }),
             )
             .next(),
@@ -326,7 +339,7 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
         };
         if code != 0 {
             let mut out = String::new();
-            let mut logs = d.logs::<String>(
+            let mut logs = d.logs(
                 &name,
                 Some(LogsOptions {
                     stdout: true,
@@ -357,10 +370,10 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
 
 async fn follow(st: &AppState, name: &str, progress: &impl Fn(String)) -> anyhow::Result<()> {
     let d = &st.docker;
-    d.start_container::<String>(name, None).await?;
+    d.start_container(name, None).await?;
     progress("Construction de l'image".into());
     let mut tail: std::collections::VecDeque<String> = Default::default();
-    let mut logs = d.logs::<String>(
+    let mut logs = d.logs(
         name,
         Some(LogsOptions {
             follow: true,
@@ -388,7 +401,7 @@ async fn follow(st: &AppState, name: &str, progress: &impl Fn(String)) -> anyhow
         .wait_container(
             name,
             Some(WaitContainerOptions {
-                condition: "not-running",
+                condition: "not-running".to_string(),
             }),
         )
         .next()

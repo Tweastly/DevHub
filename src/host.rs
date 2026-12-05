@@ -97,8 +97,8 @@ impl Sampler {
                 h.name = i.name.unwrap_or_else(|| "serveur".into());
                 h.ncpu = i.ncpu.unwrap_or(1);
             }
-            if let Ok(df) = d.df().await {
-                h.images_bytes = df.images.unwrap_or_default().iter().map(|i| i.size).sum();
+            if let Ok(df) = crate::docker::disk_usage().await {
+                h.images_bytes = df.images_bytes;
             }
         }
         self.tick += 1;
