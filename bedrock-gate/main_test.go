@@ -186,3 +186,15 @@ func TestTheTitleIsBoldInTheForm(t *testing.T) {
 		t.Fatal("no bold glyph page")
 	}
 }
+
+// The form opens and leaves without the game's sliding animation.
+func TestTheFormHasNoAnimation(t *testing.T) {
+	ui, _ := packFiles.ReadFile("pack/ui/server_form.json")
+	var d map[string]json.RawMessage
+	if err := json.Unmarshal(ui, &d); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(d["third_party_server_screen@common.base_screen"]); !strings.Contains(got, `"$screen_animations": []`) {
+		t.Fatalf("%s", got)
+	}
+}
