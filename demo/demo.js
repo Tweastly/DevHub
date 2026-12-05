@@ -348,6 +348,15 @@
   };
 
   let toastTimer;
+  // A window opened while the message shows goes under it, not over it.
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    showModal.call(this);
+    const el = document.getElementById('demo-toast');
+    if (el && el.classList.contains('on') && el.showPopover) {
+      try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch { /* not in the page */ }
+    }
+  };
   function say(text) {
     let el = document.getElementById('demo-toast');
     if (!el) {
