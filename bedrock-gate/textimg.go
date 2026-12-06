@@ -1,0 +1,232 @@
+package main
+
+// The portal's texts as images: the game's bitmap font, the only one a pack can change,
+// is the game's font everywhere while the pack is loaded (the game server's screens too,
+// after the switch). Each label of the gate's screens becomes an image of its text in
+// DevHub's font (Instrument Sans), drawn smooth, in the player's language (one pack per
+// language, the game's language read at login, `packHook.fetch`).
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"strings"
+	"sync"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+)
+
+//go:embed fonts/instrument-sans.ttf
+var fontRegular []byte
+
+//go:embed fonts/instrument-sans-bold.ttf
+var fontBold []byte
+
+// textScale is how many image pixels make one interface unit: 4 keeps letters sharp up to
+// the game's interface scale 4.
+const textScale = 4
+
+// bodyEm is the font size of a plain label, in interface units: about the size of the
+// game's own text (its line is 10 units).
+const bodyEm = 7.6
+
+var (
+	fontsOnce sync.Once
+	fonts     [2]*opentype.Font
+)
+
+func loadFonts() {
+	fontsOnce.Do(func() {
+		fonts[0], _ = opentype.Parse(fontRegular)
+		fonts[1], _ = opentype.Parse(fontBold)
+	})
+}
+
+// textImage draws text in white (the screen tints it), at scale times the plain size,
+// wrapped at wrap units when wrap > 0, centered when center. It returns the PNG and its
+// size in interface units.
+func textImage(text string, bold bool, scale float64, wrap int, center bool) ([]byte, int, int, error) {
+	loadFonts()
+	f := fonts[0]
+	if bold {
+		f = fonts[1]
+	}
+	if f == nil {
+		return nil, 0, 0, fmt.Errorf("no font")
+	}
+	size := bodyEm * scale * textScale
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer face.Close()
+	d := &font.Drawer{Face: face}
+	width := func(s string) int { return d.MeasureString(s).Ceil() }
+	lines := []string{text}
+	if wrap > 0 {
+		lines = nil
+		for _, para := range strings.Split(text, "\n") {
+			line := ""
+			for _, w := range strings.Fields(para) {
+				try := strings.TrimSpace(line + " " + w)
+				if line != "" && width(try) > wrap*textScale {
+					lines = append(lines, line)
+					line = w
+				} else {
+					line = try
+				}
+			}
+			lines = append(lines, line)
+		}
+	}
+	m := face.Metrics()
+	lineH := int(math.Ceil(size * 1.3))
+	w := 1
+	for _, l := range lines {
+		w = max(w, width(l))
+	}
+	// Whole units, so that a pixel of the image falls on a pixel of the screen.
+	wu := (w + textScale - 1) / textScale
+	hu := (lineH*len(lines) + textScale - 1) / textScale
+	img := image.NewNRGBA(image.Rect(0, 0, wu*textScale, hu*textScale))
+	d.Dst = img
+	d.Src = image.NewUniform(color.NRGBA{255, 255, 255, 255})
+	pad := (lineH - (m.Ascent + m.Descent).Ceil()) / 2
+	for i, l := range lines {
+		x := 0
+		if center {
+			x = (wu*textScale - width(l)) / 2
+		}
+		d.Dot = fixed.Point26_6{X: fixed.I(x), Y: fixed.I(i*lineH+pad) + m.Ascent}
+		d.DrawString(l)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, 0, 0, err
+	}
+	return buf.Bytes(), wu, hu, nil
+}
+
+// wrapWidth is where a label's text wraps, in units, by the label's name (the column it
+// sits in): the others stay on one line.
+var wrapWidth = map[string]int{
+	"devhub_intro":  170,
+	"devhub_t_text": 192,
+}
+
+// textScreens turns every label of the gate's screens into an image of its text in DevHub's
+// font: texts gives each key's text (the pack's language), files gets the images. The
+// buttons' labels show the image the gate names as the button's text (`buttonText`).
+func textScreens(screen []byte, texts map[string]string, files map[string][]byte) ([]byte, error) {
+	var ui map[string]any
+	if err := json.Unmarshal(screen, &ui); err != nil {
+		return nil, err
+	}
+	var fail error
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for name, child := range v {
+				if l, ok := child.(map[string]any); ok && l["type"] == "label" {
+					img, err := labelImage(name, l, texts, files)
+					if err != nil && fail == nil {
+						fail = err
+					}
+					if img != nil {
+						v[name] = img
+						continue
+					}
+				}
+				walk(child)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(ui)
+	if fail != nil {
+		return nil, fail
+	}
+	return json.MarshalIndent(ui, "", "  ")
+}
+
+// buttonImages are the buttons' texts, by the name the gate gives as the button's text.
+var buttonImages = map[string]string{"open": "devhub.open", "close": "devhub.close"}
+
+func buttonText(name string) string { return "textures/devhub/t/button_" + name }
+
+func labelImage(name string, l map[string]any, texts map[string]string, files map[string][]byte) (map[string]any, error) {
+	text, _ := l["text"].(string)
+	keep := func(img map[string]any, keys ...string) map[string]any {
+		for _, k := range keys {
+			if v, ok := l[k]; ok {
+				img[k] = v
+			}
+		}
+		return img
+	}
+	if text == "#form_button_text" {
+		for key, k := range buttonImages {
+			data, _, _, err := textImage(texts[k], false, 1, 0, false)
+			if err != nil {
+				return nil, err
+			}
+			files[buttonText(key)+".png"] = data
+		}
+		return keep(map[string]any{
+			"type":       "image",
+			"size":       []any{"100% - 8px", 10},
+			"keep_ratio": true,
+			"bindings": []any{map[string]any{
+				"binding_name":            "#form_button_text",
+				"binding_name_override":   "#texture",
+				"binding_type":            "collection",
+				"binding_collection_name": "form_buttons",
+			}},
+		}, "color", "layer", "anchor_from", "anchor_to", "offset"), nil
+	}
+	if strings.HasPrefix(text, "devhub.") {
+		text = texts[text]
+	} else if strings.HasPrefix(text, "#") {
+		return nil, nil // a binding of the game's: left as it is
+	}
+	scale, _ := l["font_scale_factor"].(float64)
+	if scale == 0 {
+		scale = 1
+	}
+	center := l["text_alignment"] == "center"
+	bold := strings.Contains(name, "title")
+	data, w, h, err := textImage(text, bold, scale, wrapWidth[name], center)
+	if err != nil {
+		return nil, err
+	}
+	tex := "textures/devhub/t/" + strings.TrimPrefix(name, "devhub_")
+	files[tex+".png"] = data
+	img := keep(map[string]any{"type": "image", "texture": tex, "size": []any{w, h}}, "color", "layer")
+	size, _ := l["size"].([]any)
+	if len(size) > 0 {
+		if s, ok := size[0].(string); ok && s == "100%" {
+			// A row of a column: a panel as high as the text, the text in it.
+			img["anchor_from"], img["anchor_to"] = "left_middle", "left_middle"
+			if center {
+				img["anchor_from"], img["anchor_to"] = "center", "center"
+			}
+			return keep(map[string]any{
+				"type":     "panel",
+				"size":     []any{"100%", h},
+				"controls": []any{map[string]any{"text": img}},
+			}, "anchor_from", "anchor_to", "offset", "layer"), nil
+		}
+	}
+	return keep(img, "anchor_from", "anchor_to", "offset"), nil
+}

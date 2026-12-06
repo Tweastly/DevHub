@@ -20,6 +20,7 @@ COPY bedrock-gate/third_party ./third_party
 RUN go mod download
 COPY bedrock-gate/*.go ./
 COPY bedrock-gate/pack ./pack
+COPY bedrock-gate/fonts ./fonts
 RUN go vet ./... && go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /devhub-bedrock-gate .
 FROM scratch AS gate
 COPY --from=gate-build /devhub-bedrock-gate /devhub-bedrock-gate
