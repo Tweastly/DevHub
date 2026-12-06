@@ -509,7 +509,7 @@ impl Game {
             if !(door.open)() {
                 let r = (door.refusal)();
                 self.back_to_config(p).await?;
-                let pack = *uuid::Uuid::new_v4().as_bytes();
+                let pack = super::PACK_ID;
                 self.portal_pack = Some(pack);
                 match portal(p, &r, self.protocol, &mut self.french, pack).await {
                     Portal::Open => {}

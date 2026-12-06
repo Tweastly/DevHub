@@ -66,6 +66,16 @@ const WHEEL_ARC: &str = "#2B1A10";
 // Bitmap glyphs (in every font of the pack, before the TrueType one).
 const LOGO: char = '\u{E001}';
 const QR_CARD: char = '\u{E002}';
+/// The QR code, in the text over the card: the same pack for every player (the game keeps
+/// each pack it downloads: one per QR code piled up, Mathéo). For each size of code
+/// (`QR_SIZES`), one character per row of modules: a black module of that row, its picture
+/// as tall as the code from its top, so every row is drawn from the card's row of text.
+const QR_SIZES: [usize; 6] = [21, 25, 29, 33, 37, 41];
+const QR_FILES: [&str; 6] = ["qr21", "qr25", "qr29", "qr33", "qr37", "qr41"];
+const QR_BASE: u32 = 0xE100;
+/// The card's white square (GUI pixels), 12 inside its edge.
+const QR_WHITE: f32 = 128.0;
+const QR_INSET: f32 = 12.0;
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
 /// opens the link (`open_url` click in the text). As far from the box's right edge as from
@@ -298,6 +308,25 @@ fn space_provider() -> Value {
 
 /// A bitmap glyph: its picture's file, its size on screen and how far it rises above the
 /// baseline (a line's text sits on pixel 7 of its 9).
+/// A size of QR code the pack draws: its index in `QR_SIZES`, its module (whole GUI
+/// pixels: as large as fit with a margin of two modules), and the code's offset from the
+/// white square's top-left corner.
+fn qr_size(n: usize) -> Option<(usize, f32, f32)> {
+    let i = QR_SIZES.iter().position(|&k| k == n)?;
+    let m = (QR_WHITE / (n as f32 + 4.0)).floor();
+    Some((i, m, ((QR_WHITE - m * n as f32) / 2.0).floor()))
+}
+
+/// The character of a black module on row `y` of a code of size `QR_SIZES[i]`.
+fn qr_char(i: usize, y: usize) -> char {
+    char::from_u32(QR_BASE + 0x40 * i as u32 + y as u32).unwrap()
+}
+
+/// Whether the pack can draw the QR code of `qr_text` (otherwise: the squares).
+pub fn draws(qr_text: &str) -> bool {
+    Qr::new(qr_text, 0).is_some_and(|q| qr_size(q.width).is_some())
+}
+
 struct Glyph {
     file: &'static str,
     w: f32,
@@ -313,6 +342,19 @@ impl Glyph {
 }
 
 fn glyph(c: char) -> Option<Glyph> {
+    let k = (c as u32).wrapping_sub(QR_BASE);
+    if k < 0x40 * QR_SIZES.len() as u32 && (k % 0x40) < QR_SIZES[(k / 0x40) as usize] as u32 {
+        let i = (k / 0x40) as usize;
+        let (_, m, off) = qr_size(QR_SIZES[i])?;
+        // Its top on the code's top: the card's top (ascent CARD - 2), less the inset.
+        let ascent = CARD as i32 - 2 - QR_INSET as i32 - off as i32;
+        return Some(Glyph {
+            file: QR_FILES[i],
+            w: m,
+            h: ascent as f32,
+            ascent,
+        });
+    }
     Some(match c {
         // Over rows 0 and 1, on row 1.
         LOGO => Glyph {
@@ -478,11 +520,10 @@ fn bordered(w: usize, h: usize, f: f32, r: f32, fill: &str, border: &str) -> Can
 }
 
 /// The QR code on a white square, on a dark card.
-fn card_png(qr_text: &str) -> Option<Vec<u8>> {
-    let q = Qr::new(qr_text, 0)?;
+fn card_png() -> Vec<u8> {
     let (s, _, f) = tex_size(CARD, CARD);
     let mut c = bordered(s, s, f, 7.5, "#1B1B1B", "#2A2A2A");
-    let inset = (12.0 * f).round() as usize;
+    let inset = (QR_INSET * f).round() as usize;
     let white = s - 2 * inset;
     c.round_rect(
         inset as f32,
@@ -492,17 +533,8 @@ fn card_png(qr_text: &str) -> Option<Vec<u8>> {
         3.0 * f,
         [255; 3],
     );
-    // Modules as large as fit with a margin of two on each side, centred.
-    let m = white / (q.width + 4);
-    let at = inset + (white - m * q.width) / 2;
-    for y in 0..q.width {
-        for x in 0..q.width {
-            if q.dark(x, y) {
-                c.rect(at + x * m, at + y * m, m, m, [0; 3]);
-            }
-        }
-    }
-    Some(c.png())
+    // The modules: in the text (`Row::qr`).
+    c.png()
 }
 
 /// A rounded box of `w`×`h` on screen, as a glyph's picture.
@@ -738,6 +770,35 @@ impl Row {
         }
         self
     }
+    /// The QR code over the card, in one text: a module character for each black module
+    /// (its row in the character), spaces between.
+    fn qr(mut self, text: &str) -> Row {
+        let Some(q) = Qr::new(text, 0) else {
+            return self;
+        };
+        let Some((i, m, off)) = qr_size(q.width) else {
+            return self;
+        };
+        let left = L + G + QR_INSET + off;
+        let mut out = String::new();
+        let mut x = self.x;
+        for y in 0..q.width {
+            for col in 0..q.width {
+                if q.dark(col, y) {
+                    let at = left + col as f32 * m;
+                    out.push_str(&pad(at - x));
+                    out.push(qr_char(i, y));
+                    x = at + m + 1.0;
+                }
+            }
+        }
+        if !out.is_empty() {
+            self.parts
+                .push(json!({ "text": out, "font": Font::Sans.id(), "color": "white" }));
+            self.x = x;
+        }
+        self
+    }
     fn end(mut self) -> Vec<Value> {
         self.to(W);
         self.parts
@@ -754,7 +815,7 @@ pub enum Status {
 /// The menu's body: one text of `ROWS` rows.
 pub fn grid(r: &Refusal) -> Value {
     let link = r.short();
-    let card = |row: Row| row.glyph(L + G, QR_CARD, CARD);
+    let card = |row: Row| row.glyph(L + G, QR_CARD, CARD).qr(&r.qr);
     let rows: Vec<Vec<Value>> = vec![
         Row::new().end(),
         Row::new().glyph(0.0, LOGO, 18.0).end(),
@@ -941,7 +1002,7 @@ pub fn transfer(r: &Refusal, animated: bool) -> Value {
 /// The pack's files: fonts, pictures, the game's own backgrounds made dark and its
 /// buttons clear (only while the player is at the gate: the game drops the pack when they
 /// leave), and the language files.
-pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
+pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
     let mut providers = vec![space_provider()];
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let mut add = |name: &str, data: Vec<u8>| out.push((name.to_string(), data));
@@ -972,7 +1033,27 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
         "assets/devhub/textures/font/logo.png",
         include_bytes!("../../../../assets/minecraft/logo.png").to_vec(),
     );
-    add("assets/devhub/textures/font/card.png", card_png(qr_text)?);
+    add("assets/devhub/textures/font/card.png", card_png());
+    // The QR modules: for each size, a strip of one character per row.
+    for (i, &n) in QR_SIZES.iter().enumerate() {
+        let g = glyph(qr_char(i, 0))?;
+        let m = g.w as usize;
+        let mut c = Canvas::new(m * n, g.h as usize);
+        for y in 0..n {
+            c.rect(y * m, y * m, m, m, [0; 3]);
+        }
+        add(
+            &format!("assets/devhub/textures/font/{}.png", g.file),
+            c.png(),
+        );
+        providers.push(json!({
+            "type": "bitmap",
+            "file": format!("devhub:font/{}.png", g.file),
+            "height": g.h as i32,
+            "ascent": g.ascent,
+            "chars": [(0..n).map(|y| qr_char(i, y)).collect::<String>()],
+        }));
+    }
     add(
         "assets/devhub/textures/font/box.png",
         panel_png(L - 1.0, 19.0, "#1B1B1B", "#2E2E2E"),
@@ -1128,7 +1209,7 @@ mod tests {
             assert!(tw as f32 <= MAX_TEX && th as f32 <= MAX_TEX, "{w}×{h}");
             assert_eq!((tw as f32 * h / th as f32).round(), w, "{w}×{h}");
         }
-        let png = card_png("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        let png = card_png();
         let side = u32::from_be_bytes(png[16..20].try_into().unwrap());
         assert!(side as f32 <= MAX_TEX && side >= 200, "{side}");
     }
@@ -1280,9 +1361,50 @@ mod tests {
         assert!(busy.contains(BUSY_BUTTON) && busy.contains(WHEEL_SPRITE));
     }
 
+    /// The QR code is in the text, module by module: every black module at its place, and
+    /// only those; the pack holds no QR code (the same for everyone).
+    #[test]
+    fn the_qr_code_is_drawn_by_the_text() {
+        let r = refusal();
+        let q = Qr::new(&r.qr, 0).unwrap();
+        let (i, m, off) = qr_size(q.width).unwrap();
+        let left = L + G + QR_INSET + off;
+        let g = grid(&r);
+        let mut x = 0.0;
+        let mut seen = std::collections::HashSet::new();
+        for p in g["extra"].as_array().unwrap() {
+            let t = p["text"].as_str().unwrap_or("");
+            if t == "\n" {
+                x = 0.0;
+                continue;
+            }
+            for c in t.chars() {
+                let k = (c as u32).wrapping_sub(QR_BASE + 0x40 * i as u32);
+                if k < q.width as u32 {
+                    let col = (x - left) / m;
+                    assert!((col - col.round()).abs() < 0.01, "{col}");
+                    seen.insert((col.round() as usize, k as usize));
+                }
+                x += Font::Sans.width(&c.to_string());
+            }
+        }
+        let mut want = std::collections::HashSet::new();
+        for y in 0..q.width {
+            for col in 0..q.width {
+                if q.dark(col, y) {
+                    want.insert((col, y));
+                }
+            }
+        }
+        assert_eq!(seen, want);
+        // Inside the card's white square, with a margin of two modules.
+        assert!(off >= 2.0 * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
+        assert!(draws(&r.qr) && !draws(&"X".repeat(400)));
+    }
+
     #[test]
     fn the_pack_has_its_fonts_pictures_and_texts() {
-        let files = files("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        let files = files().unwrap();
         let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
         for n in [
             "assets/devhub/font/sans.json",
