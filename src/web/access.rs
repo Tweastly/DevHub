@@ -48,24 +48,23 @@ pub async fn short(Path(code): Path<String>) -> Redirect {
     Redirect::to(&format!("/access/{code}"))
 }
 
-/// `/a/<code>/pack.zip`: the resource pack a refused Minecraft Java player downloads, with
-/// that link's QR code as a picture (`portguard::reply::java`). Only while the code is valid.
-pub async fn java_pack(State(st): State<AppState>, Path(code): Path<String>) -> Response {
-    let Some(code) = Some(code.to_ascii_uppercase()).filter(|c| portguard::lookup(c).is_some())
-    else {
+/// `/a/<code>/pack.zip`: the resource pack a refused Minecraft Java player downloads, the
+/// same for everyone (the QR code is in the menu's text, `portguard::reply::java`). Only
+/// while the code is valid.
+pub async fn java_pack(Path(code): Path<String>) -> Response {
+    if portguard::lookup(&code.to_ascii_uppercase()).is_none() {
         tracing::info!("porte Java : pack demandé pour un code inconnu ou expiré");
         return StatusCode::NOT_FOUND.into_response();
     };
-    let origin = st.cfg.origin.trim_end_matches('/');
-    match portguard::reply::java::pack(&portguard::qr_text(origin, &code)) {
-        Some(zip) => {
+    match portguard::reply::java::pack() {
+        Some((zip, _)) => {
             tracing::info!("porte Java : pack téléchargé ({} octets)", zip.len());
             (
                 [
                     (axum::http::header::CONTENT_TYPE, "application/zip"),
                     (axum::http::header::CACHE_CONTROL, "no-store"),
                 ],
-                zip,
+                zip.clone(),
             )
                 .into_response()
         }
