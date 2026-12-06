@@ -189,6 +189,24 @@ impl Rx {
         Some((id, body[r.at..].to_vec()))
     }
 
+    /// The ID of a frame's packet, without decompressing more than its first bytes.
+    pub fn peek_id(&self, frame: &[u8]) -> Option<i32> {
+        let mut head = [0u8; 5];
+        let head: &[u8] = match self.threshold {
+            None => frame,
+            Some(_) => {
+                let mut r = Reader { b: frame, at: 0 };
+                if r.varint()? == 0 {
+                    &frame[r.at..]
+                } else {
+                    let n = ZlibDecoder::new(&frame[r.at..]).read(&mut head).ok()?;
+                    &head[..n]
+                }
+            }
+        };
+        Reader { b: head, at: 0 }.varint()
+    }
+
     pub async fn next(&mut self, until: Instant) -> Option<(i32, Vec<u8>)> {
         let frame = self.frame(until).await?;
         self.decode(&frame)
