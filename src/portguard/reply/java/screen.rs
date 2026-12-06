@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
-const G: f32 = 12.0;
+const G: f32 = 24.0;
 /// The card, square, as tall as the whole left column like Bedrock's (Mathéo): from a pixel
 /// under the body's top down to the bottom of the buttons. The body is `ROWS` × 9 high and
 /// the buttons start `BODY_TO_BUTTONS` under it (measured in 26.3), so the card is drawn
@@ -45,7 +45,9 @@ const W: f32 = L + G + CARD;
 /// action (a click does nothing), and their label starts with `MASK`, the menu's background
 /// a little wider than the button, so only the text shows.
 const BUTTON_GAP: f32 = 2.0;
-const BUTTON: f32 = (L + G - 2.0 * BUTTON_GAP) / 2.0;
+const BUTTON: f32 = (L - BUTTON_GAP) / 2.0;
+/// The unseen button: from the left column's end to the menu's (under the gap and the card).
+const SPACER_W: f32 = W - L - BUTTON_GAP;
 const CLOSE_W: f32 = BUTTON;
 const FOOT_W: f32 = CARD;
 const MASK: char = '\u{E00A}';
@@ -377,10 +379,11 @@ fn glyph(c: char) -> Option<Glyph> {
         },
         // In the label of the button under it (its row starts 6 under the button's top):
         // up to a pixel under the body's top, down to the button's bottom, and the menu's
-        // background 2 around it, over the button's edges (orange under the pointer).
+        // background around it (the gap on its left, 2 on its right and under it), over the
+        // button's edges (orange under the pointer).
         QR_CARD => Glyph {
             file: "card",
-            w: CARD + 4.0,
+            w: G + CARD + 2.0,
             h: CARD + 2.0,
             ascent: CARD_ASCENT,
         },
@@ -533,13 +536,13 @@ fn bordered(w: usize, h: usize, f: f32, r: f32, fill: &str, border: &str) -> Can
     c
 }
 
-/// The QR code's white square, on a dark card, on the menu's background (2 on the sides
-/// and under it: it hides the button it is drawn from).
+/// The QR code's white square, on a dark card, on the menu's background (the gap on its
+/// left, 2 on its right and under it: it hides the button it is drawn from).
 fn card_png() -> Vec<u8> {
-    let (tw, th, f) = tex_size(CARD + 4.0, CARD + 2.0);
+    let (tw, th, f) = tex_size(G + CARD + 2.0, CARD + 2.0);
     let mut c = Canvas::new(tw, th);
     c.rect(0, 0, tw, th, rgb("#121212"));
-    let (x, side) = (2.0 * f, CARD * f);
+    let (x, side) = (G * f, CARD * f);
     c.round_rect(x, 0.0, side, side, 7.5 * f, rgb("#2A2A2A"));
     c.round_rect(
         x + f,
@@ -863,14 +866,14 @@ pub fn grid(r: &Refusal) -> Value {
 
 /// The label of the button under the card: the card and the QR code, drawn up from it (a
 /// label is not cut to its button). Its width is 0, so it starts in the middle of the
-/// button (`L + G + CARD / 2`); positions are counted from the rows' start, the buttons'
+/// button; positions are counted from the rows' start, the buttons'
 /// row lining up with them. The QR code: a module character for each black module (its
 /// row in the character), spaces between.
 fn card_label(qr: &str) -> String {
-    let start = L + G + CARD / 2.0;
-    let mut x = L + G - 2.0;
+    let start = L + BUTTON_GAP + SPACER_W / 2.0;
+    let mut x = L;
     let mut out = format!("{}{QR_CARD}", pad(x - start));
-    x += CARD + 4.0 + 1.0;
+    x += G + CARD + 2.0 + 1.0;
     let code = Qr::new(qr, 0).and_then(|q| Some((qr_size(q.width)?, q)));
     if let Some(((i, m, off), q)) = code {
         let left = L + G + QR_INSET + off;
@@ -974,7 +977,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
             },
             {
                 "label": { "text": card_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
-                "width": FOOT_W as i32,
+                "width": SPACER_W as i32,
             },
             {
                 "label": { "text": "", "extra": [foot_bg, label("devhub.footer", DIM)], "shadow_color": 0 },
@@ -1219,7 +1222,7 @@ mod tests {
     #[test]
     fn pictures_fit_a_glyph_page_and_keep_their_width() {
         for (w, h) in [
-            (CARD + 4.0, CARD + 2.0),
+            (G + CARD + 2.0, CARD + 2.0),
             (BUTTON - 1.0, 20.0),
             (L - 1.0, 19.0),
             (18.0, 18.0),
@@ -1366,8 +1369,9 @@ mod tests {
             .map(|b| b["width"].as_f64().unwrap() as f32)
             .sum();
         assert_eq!(widths + 2.0 * BUTTON_GAP, W);
+        assert_eq!(a[2]["width"], SPACER_W as i64);
+        assert_eq!(a[3]["width"], CARD as i64);
         for b in &a[2..] {
-            assert_eq!(b["width"], CARD as i64);
             assert!(b.get("action").is_none());
         }
         // Under the card, the card itself (drawn up from its label, which takes no room).
@@ -1399,13 +1403,13 @@ mod tests {
         let left = L + G + QR_INSET + off;
         let label = card_label(&r.qr);
         // The label starts in the middle of its button.
-        let mut x = L + G + CARD / 2.0;
+        let mut x = L + BUTTON_GAP + SPACER_W / 2.0;
         let mut seen = std::collections::HashSet::new();
         {
             let t = label.as_str();
             for c in t.chars() {
                 if c == QR_CARD {
-                    assert!((x - (L + G - 2.0)).abs() < 0.01, "{x}");
+                    assert!((x - L).abs() < 0.01, "{x}");
                 }
                 let k = (c as u32).wrapping_sub(QR_BASE + 0x40 * i as u32);
                 if k < q.width as u32 {
