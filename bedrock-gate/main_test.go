@@ -148,7 +148,7 @@ func TestTheGatePack(t *testing.T) {
 		// The QR code and the link from the form's carrying buttons, which never show.
 		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
 		// The transfer screen (Mathéo's A, without the ring): card fading in, sliding bar.
-		"@server_form.devhub_t_in_fade", "@server_form.devhub_t_bar_slide", "textures/devhub/bar_track",
+		"@server_form.devhub_t_in_fade", "@server_form.devhub_t_bar_slide", "textures/devhub/pill_l", "textures/devhub/pill_r",
 		// The QR form fades out over it, only on the way there (content set).
 		"devhub_ghost@server_form.devhub_qr_card", "@server_form.devhub_ghost_out", "(not (#form_text = ''))",
 		// The countdown under the QR code, drawn by the pack (`drawnCountdown`).
