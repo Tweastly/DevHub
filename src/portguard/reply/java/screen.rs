@@ -23,6 +23,8 @@ use crate::portguard::qr::{rgba_png, tinted_png, Qr};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
+mod loading;
+
 /// Width of the left column, the gap (a thin line in its middle), the right column (the QR
 /// code) and every row (GUI pixels).
 const L: f32 = 236.0;
@@ -1038,6 +1040,8 @@ pub fn lang_file(french: bool) -> Vec<u8> {
     // The game's tooltip on the hidden ⚠ button: empty (language files of every namespace
     // are merged, ours come after the game's).
     m.insert("menu.custom_screen_info.tooltip".into(), "".into());
+    // The game's « Chargement du terrain », once on the server: the transfer card.
+    m.insert(loading::KEY.into(), loading::line(french).into());
     Value::Object(m).to_string().into_bytes()
 }
 
@@ -1912,6 +1916,9 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             &format!("assets/minecraft/textures/gui/sprites/dialog/{name}.png"),
             solid_png(20, 20, None),
         );
+    }
+    for (name, data) in loading::files() {
+        add(&name, data);
     }
     let (fr, en) = (lang_file(true), lang_file(false));
     add("assets/devhub/lang/en_us.json", en);
