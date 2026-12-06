@@ -34,19 +34,6 @@
     "to": 1.0,
     "duration": 0.15
   },
-  "devhub_open_slide": {
-    "anim_type": "offset",
-    "easing": "out_cubic",
-    "from": [
-      -14,
-      0
-    ],
-    "to": [
-      0,
-      0
-    ],
-    "duration": 0.35
-  },
   "devhub_open_fade": {
     "anim_type": "alpha",
     "easing": "out_cubic",
@@ -66,30 +53,6 @@
       "100%"
     ],
     "duration": 0.4
-  },
-  "devhub_glow_in": {
-    "anim_type": "alpha",
-    "easing": "out_cubic",
-    "from": 0.0,
-    "to": 0.7,
-    "duration": 0.5,
-    "next": "@server_form.devhub_glow_up"
-  },
-  "devhub_glow_up": {
-    "anim_type": "alpha",
-    "easing": "in_out_sine",
-    "from": 0.7,
-    "to": 1.0,
-    "duration": 1.5,
-    "next": "@server_form.devhub_glow_down"
-  },
-  "devhub_glow_down": {
-    "anim_type": "alpha",
-    "easing": "in_out_sine",
-    "from": 1.0,
-    "to": 0.7,
-    "duration": 1.5,
-    "next": "@server_form.devhub_glow_up"
   },
   "devhub_t_in_fade": {
     "anim_type": "alpha",
@@ -170,57 +133,90 @@
         }
       },
       {
-        "devhub_columns": {
-          "type": "stack_panel",
-          "orientation": "horizontal",
+        "devhub_card": {
+          "type": "image",
+          "texture": "textures/devhub/card",
           "size": [
-            "86%",
-            "80%"
+            "90%",
+            "84%"
           ],
           "anchor_from": "center",
           "anchor_to": "center",
           "layer": 2,
+          "alpha": 0.0,
+          "propagate_alpha": true,
+          "anims": [
+            "@server_form.devhub_t_in_fade",
+            "@server_form.devhub_t_in_rise"
+          ],
           "controls": [
             {
-              "devhub_left_scroll@common.scrolling_panel": {
+              "devhub_columns": {
+                "type": "stack_panel",
+                "orientation": "horizontal",
                 "size": [
-                  "52%",
-                  "100%"
+                  "100% - 36px",
+                  "100% - 32px"
                 ],
-                "$scrolling_content": "server_form.devhub_left",
-                "$show_background": false,
-                "$scroll_size": [
-                  4,
-                  "100% - 4px"
-                ],
-                "$scrolling_pane_size": [
-                  "100% - 6px",
-                  "100%"
-                ],
-                "$scrolling_pane_offset": [
-                  0,
-                  0
-                ],
-                "$scroll_bar_right_padding_size": [
-                  0,
-                  0
-                ],
-                "anims": [
-                  "@server_form.devhub_open_slide"
+                "anchor_from": "center",
+                "anchor_to": "center",
+                "layer": 1,
+                "controls": [
+                  {
+                    "devhub_left_scroll@common.scrolling_panel": {
+                      "size": [
+                        "54%",
+                        "100%"
+                      ],
+                      "$scrolling_content": "server_form.devhub_left",
+                      "$show_background": false,
+                      "$scroll_size": [
+                        4,
+                        "100% - 4px"
+                      ],
+                      "$scrolling_pane_size": [
+                        "100% - 6px",
+                        "100%"
+                      ],
+                      "$scrolling_pane_offset": [
+                        0,
+                        0
+                      ],
+                      "$scroll_bar_right_padding_size": [
+                        0,
+                        0
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_gap": {
+                      "type": "panel",
+                      "size": [
+                        "6%",
+                        "100%"
+                      ],
+                      "controls": [
+                        {
+                          "devhub_rule": {
+                            "type": "image",
+                            "texture": "textures/devhub/line",
+                            "size": [
+                              1,
+                              "100%"
+                            ],
+                            "keep_ratio": false,
+                            "anchor_from": "center",
+                            "anchor_to": "center"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_right@server_form.devhub_right": {}
+                  }
                 ]
               }
-            },
-            {
-              "devhub_gap": {
-                "type": "panel",
-                "size": [
-                  "4%",
-                  "100%"
-                ]
-              }
-            },
-            {
-              "devhub_right@server_form.devhub_right": {}
             }
           ]
         }
@@ -352,7 +348,7 @@
       {
         "devhub_link": {
           "type": "image",
-          "texture": "textures/devhub/card",
+          "texture": "textures/devhub/well",
           "size": [
             "100%",
             22
@@ -622,23 +618,6 @@
                   "84%"
                 ],
                 "controls": [
-                  {
-                    "devhub_glow": {
-                      "type": "image",
-                      "texture": "textures/devhub/glow",
-                      "size": [
-                        "150%y",
-                        "150%"
-                      ],
-                      "anchor_from": "center",
-                      "anchor_to": "center",
-                      "layer": 0,
-                      "alpha": 0.0,
-                      "anims": [
-                        "@server_form.devhub_glow_in"
-                      ]
-                    }
-                  },
                   {
                     "devhub_qr_box": {
                       "type": "panel",
