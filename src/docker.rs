@@ -487,7 +487,7 @@ pub async fn create(docker: &Docker, p: &Project, lim: &Limits) -> anyhow::Resul
         }
         // A private TCP/UDP port: DevHub listens on its host port and lets through the
         // addresses opened (portguard), reaching the container by its address.
-        if m.is_public() && m.guarded && lim.guard {
+        if m.is_public() && m.listened() && lim.guard {
             continue;
         }
         let ip = if m.is_public() {

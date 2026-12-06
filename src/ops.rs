@@ -1032,16 +1032,24 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             if on && !crate::portguard::supported(st) {
                 return Err("cette installation de DevHub ne peut pas garder un port elle-même (DevHub doit être sur le réseau du serveur)".into());
             }
+            let fronted = !on
+                && crate::portguard::supported(st)
+                && crate::portguard::behind_gate(st, &p.name).await;
             let m = p
                 .ports
                 .iter_mut()
                 .find(|m| m.is_public() && m.spec() == spec)
                 .ok_or_else(|| format!("port introuvable : {spec}"))?;
             m.guarded = on;
+            // Open to all, a game server behind the Bedrock gate stays behind it: every
+            // Xbox account comes in through the gate (published, nobody could join).
+            m.everyone = !on && fronted;
             detail = format!(
                 "{name} {spec} → {}",
                 if on {
                     "connexion demandée"
+                } else if fronted {
+                    "ouvert à tous (par la porte Bedrock)"
                 } else {
                     "ouvert à tous"
                 }

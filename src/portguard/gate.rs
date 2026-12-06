@@ -315,7 +315,7 @@ async fn answer(st: &AppState, line: &str) -> String {
             );
         }
     }
-    let open = super::allowed(st, ip, &t.unit);
+    let open = super::lets_in(st, ip, &t);
     match super::upstream(st, &t, false).await {
         Some(addr) if open => format!("OPEN {addr}"),
         Some(addr) => format!("CLOSED {addr}"),

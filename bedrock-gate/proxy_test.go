@@ -44,6 +44,7 @@ func TestMain(m *testing.M) {
 	go devhub.serve(l)
 	control = l.Addr().String()
 	recheck = 500 * time.Millisecond
+	spinShown = time.Second
 	os.Exit(m.Run())
 }
 
@@ -360,29 +361,48 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 		}
 		return ok
 	})
-	// "J'ai ouvert l'accès" before opening it: the form again.
+	// "J'ai ouvert l'accès" before opening it: the form again, its button a spinner.
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, ResponseData: protocol.Option([]byte("0"))})
-	readUntil(t, conn, "the form again", func(pk packet.Packet) bool {
-		_, ok := pk.(*packet.ModalFormRequest)
+	readUntil(t, conn, "the form with the spinner", func(pk packet.Packet) bool {
+		f, ok := pk.(*packet.ModalFormRequest)
+		return ok && strings.Contains(string(f.FormData), "textures/devhub/t/button_wait")
+	})
+	// Still closed a moment later: the spinner's form is closed (the game answers it) and
+	// the button reads « J'ai ouvert l'accès » again.
+	readUntil(t, conn, "the spinner's form closed", func(pk packet.Packet) bool {
+		_, ok := pk.(*packet.ClientBoundCloseForm)
 		return ok
+	})
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+	readUntil(t, conn, "the form with the button again", func(pk packet.Packet) bool {
+		f, ok := pk.(*packet.ModalFormRequest)
+		return ok && strings.Contains(string(f.FormData), "textures/devhub/t/button_open")
 	})
 	d.set(true)
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, ResponseData: protocol.Option([]byte("0"))})
-	moved := false
+	moved, actor, transfers := false, false, 0
 	readUntil(t, conn, "the game server's world", func(pk packet.Packet) bool {
 		switch pk := pk.(type) {
 		case *packet.Transfer:
 			t.Fatal("the player is transferred: the game would show its loading screen")
+		case *packet.ModalFormRequest:
+			if pk.FormID == transferID {
+				transfers++
+				if transfers == 1 {
+					// Échap on the transfer screen: it comes back, the gate's world never shows.
+					_ = conn.WritePacket(&packet.ModalFormResponse{FormID: transferID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+				}
+			}
 		case *packet.MovePlayer:
-			moved = pk.EntityRuntimeID == gateID && pk.Position.Sub(gameData.PlayerPosition).Len() < 2
+			moved = moved || pk.EntityRuntimeID == gateID && pk.Position.Sub(gameData.PlayerPosition).Len() < 2
 		case *packet.SetActorData:
 			// The game server names the player by its own ID: the gate gives the player theirs.
 			if pk.EntityRuntimeID != gateID {
 				t.Fatalf("the player's entity comes as %d, not as their own %d", pk.EntityRuntimeID, gateID)
 			}
-			return true
+			actor = true
 		}
-		return false
+		return actor && transfers >= 2
 	})
 	if !moved {
 		t.Fatal("the player wasn't moved to where the game server put them")
@@ -400,6 +420,9 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 		t.Fatal("the game server saw nobody")
 	}
 	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+	// A game sends its input every tick: the gate's reader of the transfer screen stops at
+	// the first one.
+	_ = conn.WritePacket(&packet.PlayerAuthInput{Tick: 1})
 	_ = conn.WritePacket(&packet.Animate{EntityRuntimeID: gateID})
 	readUntil(t, conn, "the game server's answer", text("identifiant du jeu"))
 }
