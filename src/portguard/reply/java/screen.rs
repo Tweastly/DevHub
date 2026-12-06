@@ -97,6 +97,11 @@ const DARK: &str = "#111111";
 const BUSY: &str = "#AE6A44";
 const WHEEL_RING: &str = "#6E4126";
 const WHEEL_ARC: &str = "#111111";
+/// Colours that mark what a fade treats apart (`faded`): the card's pieces, which go no
+/// darker than the page (they are darker than white text), and pictures of the page itself,
+/// which stay as they are. White to the eye.
+const CARD_TINT: &str = "#FFFFFE";
+const KEEP_TINT: &str = "#FFFFFD";
 
 // Bitmap glyphs (in every font of the pack, before the TrueType one).
 const LOGO: char = '\u{E001}';
@@ -157,9 +162,6 @@ const OPEN_BUTTON: char = '\u{E004}';
 /// like the Bedrock gate's), and its wheel: drawn still before 1.21.9.
 const BUSY_BUTTON: char = '\u{E006}';
 const WHEEL: char = '\u{E007}';
-/// The same wheel on the dark transfer screen: grey ring, orange quarter.
-const WHEEL_ON_DARK: char = '\u{E008}';
-const WHEEL_ON_DARK_SPRITE: &str = "devhub:wheel_dark";
 /// The turning wheel: a sprite of the game's interface atlas, animated by its `.mcmeta`,
 /// written in the text as an object (1.21.9, protocol 773, and later). 8 pixels wide.
 const WHEEL_SPRITE: &str = "devhub:wheel";
@@ -174,6 +176,8 @@ const STEPS: [char; 3] = ['\u{E011}', '\u{E012}', '\u{E013}'];
 pub enum Font {
     Sans,
     Title,
+    /// The transfer screen's title: bold, smaller than the menu's.
+    Heading,
     Mono,
 }
 
@@ -182,6 +186,7 @@ impl Font {
         match self {
             Font::Sans => "devhub:sans",
             Font::Title => "devhub:title",
+            Font::Heading => "devhub:heading",
             Font::Mono => "devhub:mono",
         }
     }
@@ -189,13 +194,14 @@ impl Font {
         match self {
             Font::Sans => 9.0,
             Font::Title => 22.0,
+            Font::Heading => 14.0,
             Font::Mono => 10.0,
         }
     }
     fn file(self) -> &'static str {
         match self {
             Font::Sans => "instrument-sans.ttf",
-            Font::Title => "instrument-sans-bold.ttf",
+            Font::Title | Font::Heading => "instrument-sans-bold.ttf",
             Font::Mono => "jetbrains-mono.ttf",
         }
     }
@@ -217,7 +223,7 @@ impl Font {
         });
         match self {
             Font::Sans => &SANS,
-            Font::Title => &BOLD,
+            Font::Title | Font::Heading => &BOLD,
             Font::Mono => &MONO,
         }
     }
@@ -477,10 +483,29 @@ fn glyph(c: char) -> Option<Glyph> {
             ascent: 13,
         },
         // In the middle of the button: 8 high, rows' text sits on pixel 7 of 9.
-        WHEEL | WHEEL_ON_DARK => Glyph {
-            file: if c == WHEEL { "wheel" } else { "wheel_dark" }.into(),
+        WHEEL => Glyph {
+            file: "wheel".into(),
             w: WHEEL_W,
             h: WHEEL_W,
+            ascent: 7,
+        },
+        // The transfer card, from 4 above the first line: its top is on the line's.
+        TRANSFER_L | TRANSFER_R => Glyph {
+            file: if c == TRANSFER_L {
+                "transfer_l"
+            } else {
+                "transfer_r"
+            }
+            .into(),
+            w: TRANSFER_W / 2.0,
+            h: TRANSFER_H,
+            ascent: 7 - TRANSFER_TOP as i32,
+        },
+        // Like a sprite of the bar: 8 high, on the line.
+        BAR_STILL => Glyph {
+            file: "bar".into(),
+            w: BAR_TILES as f32 * 8.0,
+            h: 8.0,
             ascent: 7,
         },
         c if STEPS.contains(&c) => Glyph {
@@ -944,8 +969,8 @@ pub const TEXTS: [(&str, &str, &str); 12] = [
     ),
     (
         "devhub.transfer.text",
-        "Tu vas être renvoyé sur le serveur. Si ton accès est ouvert, tu entres directement dans le monde.",
-        "You're being sent back to the server. If your access is open, you'll go straight into the world.",
+        "Ton accès est ouvert. Chargement du monde.",
+        "Your access is open. Loading the world.",
     ),
 ];
 
@@ -999,6 +1024,7 @@ pub fn lang_file(french: bool) -> Vec<u8> {
     }
     let label = Font::Sans.width(text_of("devhub.open", french));
     m.insert(OPEN_BG.into(), open_bg(label).into());
+    m.insert(OPEN_SHEET.into(), open_sheet(label).into());
     let foot = Font::Sans.width(text_of("devhub.footer", french));
     m.insert(FOOT_BG.into(), behind(MASK, MASK_W, foot).into());
     // The game's tooltip on the hidden ⚠ button: empty (language files of every namespace
@@ -1040,8 +1066,13 @@ impl Row {
     }
     fn glyph(mut self, x: f32, c: char, width: f32) -> Row {
         self.to(x);
+        let color = if sheet_piece(c).is_some() {
+            CARD_TINT
+        } else {
+            "white"
+        };
         self.parts
-            .push(json!({ "text": c.to_string(), "font": Font::Sans.id(), "color": "white" }));
+            .push(json!({ "text": c.to_string(), "font": Font::Sans.id(), "color": color }));
         self.x = x + width + 1.0;
         self
     }
@@ -1146,9 +1177,18 @@ pub fn grid(r: &Refusal) -> Value {
 /// of the button; positions are counted from the rows' start, the buttons' row lining up
 /// with them. The QR code: a module character for each black module (its row in the
 /// character), spaces between.
+#[cfg(test)]
 fn qr_label(qr: &str) -> String {
+    let (sheet, code) = qr_parts(qr);
+    sheet + &code
+}
+
+/// The QR label's two parts, each ending where it started: the card's pieces, and the
+/// white square with the code (tinted apart in a fade).
+fn qr_parts(qr: &str) -> (String, String) {
     let start = L + BUTTON_GAP + SPACER_W / 2.0;
-    let mut out = place(start, &[at(4), at(10), at(5), at(6)]);
+    let sheet = place(start, &[at(4), at(10), at(5), at(6)]);
+    let mut out = String::new();
     let mut x = start;
     out.push_str(&pad(QR_X - x));
     out.push(QR_CARD);
@@ -1168,7 +1208,7 @@ fn qr_label(qr: &str) -> String {
         }
     }
     out.push_str(&pad(start - x));
-    out
+    (sheet, out)
 }
 
 /// A digit's advance in the text's font, and the colon's.
@@ -1301,13 +1341,15 @@ fn timer_sprites() -> Vec<(String, Vec<u8>, Option<Value>)> {
 /// The open button's orange picture behind its label: centred on the button whatever the
 /// label's width (the label is centred, by its width), from the pack's language files.
 const OPEN_BG: &str = "devhub.open_bg";
+/// Before it, the card's lower part (the next buttons are drawn over it).
+const OPEN_SHEET: &str = "devhub.open_sheet";
 
 fn open_bg(label_w: f32) -> String {
-    // The card's lower part first (the next buttons are drawn over it), then the orange.
-    place(
-        BUTTON / 2.0 - label_w / 2.0,
-        &[at(2), at(3), (0.0, OPEN_BUTTON)],
-    )
+    place(BUTTON / 2.0 - label_w / 2.0, &[(0.0, OPEN_BUTTON)])
+}
+
+fn open_sheet(label_w: f32) -> String {
+    place(BUTTON / 2.0 - label_w / 2.0, &[at(2), at(3)])
 }
 
 /// The mask behind the foot's label: the menu's background over the whole button.
@@ -1332,8 +1374,10 @@ fn busy_label(animated: bool) -> Value {
     } else {
         json!({ "text": WHEEL.to_string(), "font": sans, "color": "white" })
     };
-    let first = place(start, &[at(2), at(3), (0.0, BUSY_BUTTON)]);
+    let sheet = place(start, &[at(2), at(3)]);
+    let first = place(start, &[(0.0, BUSY_BUTTON)]);
     json!({ "text": "", "shadow_color": 0, "extra": [
+        { "text": sheet, "font": sans, "color": CARD_TINT },
         { "text": format!("{first}{}", pad(to_wheel)), "font": sans, "color": "white" },
         wheel,
         { "text": pad(-(to_wheel + wheel_w)), "font": sans },
@@ -1350,14 +1394,12 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
 /// 14:59 », like Bedrock's): DevHub sends the menu again with each minute, a new QR code
 /// when the time is up (`java::QR_EVERY`).
 pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&Timer>) -> Value {
-    let qr = match timer {
-        Some(t) => {
-            json!({ "text": qr_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0, "extra": [countdown(t)] })
-        }
-        None => {
-            json!({ "text": qr_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 })
-        }
-    };
+    let (sheet_part, code) = qr_parts(&r.qr);
+    let mut extra = vec![json!({ "text": code, "font": Font::Sans.id(), "color": "white" })];
+    if let Some(t) = timer {
+        extra.push(countdown(t));
+    }
+    let qr = json!({ "text": sheet_part, "font": Font::Sans.id(), "color": CARD_TINT, "shadow_color": 0, "extra": extra });
     let label = |key: &str, color: &str| {
         let mut t = tr(key, r);
         t["font"] = Font::Sans.id().into();
@@ -1366,23 +1408,26 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
     };
     let open_label = match status {
         Status::Waiting => {
+            let mut sheet = json!({ "translate": OPEN_SHEET, "fallback": "" });
+            sheet["font"] = Font::Sans.id().into();
+            sheet["color"] = CARD_TINT.into();
             let mut bg = json!({ "translate": OPEN_BG, "fallback": "" });
             bg["font"] = Font::Sans.id().into();
             bg["color"] = "white".into();
-            json!({ "text": "", "extra": [bg, label("devhub.open", DARK)], "shadow_color": 0 })
+            json!({ "text": "", "extra": [sheet, bg, label("devhub.open", DARK)], "shadow_color": 0 })
         }
         Status::NotYet => busy_label(animated),
     };
     // The second row: each unseen button draws the card's part over itself.
     let unseen = |i: usize, start: f32, w: f32| {
         json!({
-            "label": { "text": place(start, &[at(i)]), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
+            "label": { "text": place(start, &[at(i)]), "font": Font::Sans.id(), "color": CARD_TINT, "shadow_color": 0 },
             "width": w as i32,
         })
     };
     let mut foot_bg = json!({ "translate": FOOT_BG, "fallback": "" });
     foot_bg["font"] = Font::Sans.id().into();
-    foot_bg["color"] = "white".into();
+    foot_bg["color"] = KEEP_TINT.into();
     json!({
         "type": "minecraft:multi_action",
         "title": "",
@@ -1419,9 +1464,11 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
     })
 }
 
-/// Access is open: the transfer screen, like the Bedrock gate's, until the game leaves for
-/// the server: « Connexion au serveur… », what happens next, and the wheel turning. No
-/// button, nothing closes it (`server_links` without links nor exit button).
+/// Access is open: the transfer screen, like the Bedrock gate's (its card A), until the game
+/// leaves for the server: a card with the logo, « Connexion au serveur… », what happens
+/// next, and an orange bar going to and fro on its rail. No button, nothing closes it
+/// (`server_links` without links nor exit button). The card is the first line (two glyphs
+/// that take no room, drawn under the rest), every line is centred by the game.
 pub fn transfer(r: &Refusal, animated: bool) -> Value {
     let line = |key: &str, font: Font, color: &str| {
         let mut t = tr(key, r);
@@ -1429,30 +1476,178 @@ pub fn transfer(r: &Refusal, animated: bool) -> Value {
         t["color"] = color.into();
         t
     };
-    // The lines are centred one by one: the wheel's width moves nothing else.
-    let wheel = if animated {
-        json!({
-            "type": "object", "object": "atlas",
-            "atlas": "minecraft:gui", "sprite": WHEEL_ON_DARK_SPRITE,
-            "font": Font::Sans.id(), "color": "white",
-        })
+    let sans = Font::Sans.id();
+    let half = TRANSFER_W / 2.0;
+    let card = format!(
+        "{}{TRANSFER_L}{}{TRANSFER_R}{}",
+        pad(-half),
+        pad(-1.0),
+        pad(-(half + 1.0))
+    );
+    // The bar: sprites side by side that the game animates in step (all from the pack's
+    // load); before 1.21.9, the bar still, in the middle of its rail.
+    let bar: Vec<Value> = if animated {
+        (0..BAR_TILES)
+            .map(|i| json!({ "type": "object", "object": "atlas", "atlas": "minecraft:gui", "sprite": format!("devhub:bar{i}"), "font": sans, "color": "white" }))
+            .collect()
     } else {
-        json!({ "text": WHEEL_ON_DARK.to_string(), "font": Font::Sans.id(), "color": "white" })
+        vec![json!({ "text": BAR_STILL.to_string(), "font": sans, "color": "white" })]
     };
+    let mut extra = vec![
+        json!({ "text": card, "font": sans, "color": CARD_TINT }),
+        json!({ "text": format!("\n\n{LOGO}\n\n\n"), "font": sans, "color": "white" }),
+        line("devhub.transfer.title", Font::Heading, TEXT),
+        json!({ "text": "\n\n" }),
+        line("devhub.transfer.text", Font::Sans, DIM),
+        json!({ "text": "\n\n" }),
+    ];
+    extra.extend(bar);
+    extra.push(json!({ "text": "\n".repeat(TRANSFER_ROWS - 1 - TRANSFER_BAR_ROW) }));
     json!({
         "type": "minecraft:server_links",
         "title": "",
-        "body": [{ "type": "minecraft:plain_message", "width": 300, "contents": { "text": "", "shadow_color": 0, "extra": [
-            { "text": format!("\n{LOGO}\n\n\n"), "font": Font::Sans.id(), "color": "white" },
-            line("devhub.transfer.title", Font::Title, TEXT),
-            { "text": "\n\n" },
-            line("devhub.transfer.text", Font::Sans, DIM),
-            { "text": "\n\n\n" },
-            wheel,
-        ]}}],
+        "body": [{ "type": "minecraft:plain_message", "width": 300, "contents": { "text": "", "shadow_color": 0, "extra": extra }}],
         "can_close_with_escape": false,
         "pause": false,
     })
+}
+
+/// The transfer card: as wide as Bedrock's (220), from 4 above the first line to 3 under
+/// the last (the text is cut 4 beyond its lines, `TRANSFER_ROWS`).
+const TRANSFER_W: f32 = 220.0;
+const TRANSFER_ROWS: usize = 11;
+const TRANSFER_BAR_ROW: usize = 9;
+const TRANSFER_TOP: f32 = -4.0;
+const TRANSFER_H: f32 = (TRANSFER_ROWS * 9) as f32 + 3.0 - TRANSFER_TOP;
+const TRANSFER_L: char = '\u{E030}';
+const TRANSFER_R: char = '\u{E031}';
+/// The bar: a rail as wide as Bedrock's (the card less 14 on each side), 4 high with round
+/// ends, and an orange part 80 wide that goes from one end to the other in 0.9 s and back
+/// (in-out sine, like Bedrock's), in 8×8 sprites of 32 texture pixels.
+const BAR_TILES: usize = 24;
+const BAR_W: f32 = 80.0;
+const BAR_FRAMES: usize = 36;
+const BAR_RAIL: &str = "#2B2A27";
+const BAR_ORANGE: &str = "#E8834E";
+const BAR_STILL: char = '\u{E032}';
+
+/// Where the orange part starts at animation frame `f` (GUI pixels from the rail's start).
+fn bar_at(f: usize) -> f32 {
+    let travel = BAR_TILES as f32 * 8.0 - BAR_W;
+    let half = BAR_FRAMES / 2;
+    let t = if f < half {
+        f as f32 / half as f32
+    } else {
+        1.0 - (f - half) as f32 / half as f32
+    };
+    travel * (1.0 - (t * std::f32::consts::PI).cos()) / 2.0
+}
+
+/// The rail and the orange part at `at`, `k` texture pixels per GUI pixel, onto `c` from
+/// texture row `y`, the rail's start `x0` texture pixels left of the canvas (rows 2 to 6
+/// of the 8 of a sprite: centred).
+fn draw_bar(c: &mut Canvas, x0: f32, y: f32, k: f32, at: f32) {
+    let rail = BAR_TILES as f32 * 8.0;
+    c.round_rect(-x0, y + 2.0 * k, rail * k, 4.0 * k, 2.0 * k, rgb(BAR_RAIL));
+    c.round_rect(
+        -x0 + at * k,
+        y + 2.0 * k,
+        BAR_W * k,
+        4.0 * k,
+        2.0 * k,
+        rgb(BAR_ORANGE),
+    );
+}
+
+/// Sprite `i` of the bar: its 8 pixels of every frame, one above the other.
+fn bar_tile(i: usize) -> Vec<u8> {
+    const S: usize = 32;
+    let mut c = Canvas::new(S, S * BAR_FRAMES);
+    for f in 0..BAR_FRAMES {
+        // Frame by frame, so that nothing spills into the next one.
+        let mut frame = Canvas::new(S, S);
+        draw_bar(&mut frame, (i * S) as f32, 0.0, 4.0, bar_at(f));
+        for y in 0..S {
+            for x in 0..S {
+                c.px[(f * S + y) * S + x] = frame.px[y * S + x];
+            }
+        }
+    }
+    c.png()
+}
+
+/// The still bar (before 1.21.9): the orange part in the middle of the rail.
+fn bar_still_png() -> Vec<u8> {
+    let (tw, th, k) = tex_size(BAR_TILES as f32 * 8.0, 8.0);
+    let mut c = Canvas::new(tw, th);
+    draw_bar(&mut c, 0.0, 0.0, k, bar_at(BAR_FRAMES / 4));
+    c.png()
+}
+
+/// The transfer card's two halves (each within a glyph page): one rounded card cut in two.
+fn transfer_halves() -> [Vec<u8>; 2] {
+    let (tw, th, k) = tex_size(TRANSFER_W / 2.0, TRANSFER_H);
+    let mut whole = Canvas::new(tw * 2, th);
+    let (w, h) = (whole.w as f32, whole.h as f32);
+    whole.round_rect(0.0, 0.0, w, h, 10.0 * k, rgb(SHEET_EDGE));
+    whole.round_rect(k, k, w - 2.0 * k, h - 2.0 * k, 9.0 * k, rgb(SHEET_FILL));
+    let half = |from: usize| {
+        let mut c = Canvas::new(tw, th);
+        for y in 0..th {
+            for x in 0..tw {
+                c.px[y * tw + x] = whole.px[y * whole.w + from + x];
+            }
+        }
+        c.png()
+    };
+    [half(0), half(tw)]
+}
+
+/// A screen again with its colours moved towards the page's by `t` (0: the page, 1: as it
+/// is), for the fades: DevHub sends a few of these one after the other (a dialog cannot
+/// fade by itself). The game tints pictures by their text's colour; the card's pieces
+/// (`CARD_TINT`) go only as dark as the page, the page's own pictures (`KEEP_TINT`) stay.
+pub fn faded(screen: &Value, t: f32) -> Value {
+    let page = rgb(PAGE);
+    let mut v = screen.clone();
+    fn walk(v: &mut Value, f: &dyn Fn(&str) -> String) {
+        match v {
+            Value::Object(m) => {
+                if let Some(Value::String(c)) = m.get_mut("color") {
+                    *c = f(c);
+                }
+                for (_, x) in m.iter_mut() {
+                    walk(x, f);
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| walk(x, f)),
+            _ => {}
+        }
+    }
+    let hex = |c: [f32; 3]| {
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            c[0].round() as u8,
+            c[1].round() as u8,
+            c[2].round() as u8
+        )
+    };
+    let t = t.clamp(0.0, 1.0);
+    walk(&mut v, &|c: &str| {
+        if c == KEEP_TINT {
+            return c.to_string();
+        }
+        if c == CARD_TINT {
+            let low = page[0] as f32 / rgb(SHEET_FILL)[0] as f32;
+            let k = 255.0 * (low + (1.0 - low) * t);
+            return hex([k; 3]);
+        }
+        let from = if c == "white" { [255; 3] } else { rgb(c) };
+        hex(std::array::from_fn(|i| {
+            page[i] as f32 + (from[i] as f32 - page[i] as f32) * t
+        }))
+    });
+    v
 }
 
 // ---------- The pack ----------
@@ -1473,10 +1668,12 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         BUSY_BUTTON,
         MASK,
         WHEEL,
-        WHEEL_ON_DARK,
         STEPS[0],
         STEPS[1],
         STEPS[2],
+        TRANSFER_L,
+        TRANSFER_R,
+        BAR_STILL,
     ] {
         let g = glyph(c).unwrap();
         providers.push(json!({
@@ -1492,6 +1689,20 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         include_bytes!("../../../../assets/minecraft/logo.png").to_vec(),
     );
     add("assets/devhub/textures/font/card.png", card_png());
+    let [tl, tr] = transfer_halves();
+    add("assets/devhub/textures/font/transfer_l.png", tl);
+    add("assets/devhub/textures/font/transfer_r.png", tr);
+    add("assets/devhub/textures/font/bar.png", bar_still_png());
+    for i in 0..BAR_TILES {
+        let base = format!("assets/devhub/textures/gui/sprites/bar{i}.png");
+        add(&base, bar_tile(i));
+        add(
+            &format!("{base}.mcmeta"),
+            json!({ "animation": { "frametime": 1, "interpolate": false } })
+                .to_string()
+                .into_bytes(),
+        );
+    }
     for p in sheet() {
         let g = glyph(p.c)?;
         providers.push(json!({
@@ -1546,25 +1757,20 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         "assets/devhub/textures/font/busy.png",
         panel_png(BUTTON, 20.0, BUSY, BUSY),
     );
-    for (name, ring, arc) in [
-        ("wheel", WHEEL_RING, WHEEL_ARC),
-        ("wheel_dark", "#3A3A3A", ORANGE),
-    ] {
-        add(
-            &format!("assets/devhub/textures/font/{name}.png"),
-            wheel_png(1, ring, arc),
-        );
-        add(
-            &format!("assets/devhub/textures/gui/sprites/{name}.png"),
-            wheel_png(WHEEL_FRAMES, ring, arc),
-        );
-        add(
-            &format!("assets/devhub/textures/gui/sprites/{name}.png.mcmeta"),
-            json!({ "animation": { "frametime": 1, "interpolate": false } })
-                .to_string()
-                .into_bytes(),
-        );
-    }
+    add(
+        "assets/devhub/textures/font/wheel.png",
+        wheel_png(1, WHEEL_RING, WHEEL_ARC),
+    );
+    add(
+        "assets/devhub/textures/gui/sprites/wheel.png",
+        wheel_png(WHEEL_FRAMES, WHEEL_RING, WHEEL_ARC),
+    );
+    add(
+        "assets/devhub/textures/gui/sprites/wheel.png.mcmeta",
+        json!({ "animation": { "frametime": 1, "interpolate": false } })
+            .to_string()
+            .into_bytes(),
+    );
     for (i, step) in [
         include_bytes!("../../../../assets/minecraft/step1.png").as_slice(),
         include_bytes!("../../../../assets/minecraft/step2.png"),
@@ -1585,7 +1791,7 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             add(&format!("{base}.mcmeta"), anim.to_string().into_bytes());
         }
     }
-    for font in [Font::Sans, Font::Title, Font::Mono] {
+    for font in [Font::Sans, Font::Title, Font::Heading, Font::Mono] {
         let mut p = providers.clone();
         if font != Font::Sans {
             p.truncate(1); // spaces only: the pictures are written in the sans font
@@ -1601,10 +1807,13 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             &format!("assets/devhub/font/{name}.json"),
             json!({ "providers": p }).to_string().into_bytes(),
         );
-        add(
-            &format!("assets/devhub/font/{}", font.file()),
-            font.bytes().to_vec(),
-        );
+        // The heading shares the title's file.
+        if font != Font::Heading {
+            add(
+                &format!("assets/devhub/font/{}", font.file()),
+                font.bytes().to_vec(),
+            );
+        }
     }
     // The game's screens behind the menu: plain dark, no panorama, no separators.
     for i in 0..6 {
@@ -1765,7 +1974,7 @@ mod tests {
                         *widths.last_mut().unwrap() += WHEEL_W;
                         continue;
                     }
-                    let font = [Font::Sans, Font::Title, Font::Mono]
+                    let font = [Font::Sans, Font::Title, Font::Heading, Font::Mono]
                         .into_iter()
                         .find(|f| part["font"] == f.id())
                         .unwrap();
@@ -1868,9 +2077,13 @@ mod tests {
         }
         // The first row's unseen button draws the QR code (up from its label, which takes
         // no room).
-        let card = a[2]["label"]["text"].as_str().unwrap();
+        let label = &a[2]["label"];
+        let sheet_part = label["text"].as_str().unwrap();
+        let card = label["extra"][0]["text"].as_str().unwrap();
         assert!(card.contains(QR_CARD));
         assert!(Font::Sans.width(card).abs() < 0.01);
+        assert!(Font::Sans.width(sheet_part).abs() < 0.01);
+        assert_eq!(label["color"], CARD_TINT);
         assert!(a[6].to_string().contains(FOOT_BG));
         assert!(a[6].to_string().contains("devhub.footer"));
         for french in [true, false] {
@@ -1956,7 +2169,7 @@ mod tests {
         };
         let d = dialog_timed(&r, Status::Waiting, true, Some(&t));
         let label = &d["actions"][2]["label"];
-        let parts = label["extra"][0]["extra"].as_array().unwrap();
+        let parts = label["extra"][1]["extra"].as_array().unwrap();
         let sprites: Vec<&str> = parts.iter().filter_map(|p| p["sprite"].as_str()).collect();
         assert_eq!(
             sprites,
@@ -2005,7 +2218,11 @@ mod tests {
         assert_eq!(d.matches("devhub:timer_m").count(), 1);
         assert!(d.contains("devhub:timer_m9"));
         // Without a countdown, nothing after the QR code.
-        assert!(dialog(&r, Status::Waiting, true)["actions"][2]["label"]["extra"].is_null());
+        assert!(
+            dialog(&r, Status::Waiting, true)["actions"][2]["label"]["extra"]
+                .as_array()
+                .is_some_and(|e| e.len() == 1)
+        );
         // Under the white square, inside the card: the text (6 high over its baseline,
         // its label's row) between the square and the card's bottom edge.
         assert!(ROW1_BASE - 6.5 > QR_Y + QR_WHITE + 3.0 && ROW1_BASE < SHEET_BOTTOM - 5.0);
@@ -2113,8 +2330,8 @@ mod tests {
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
             let label_w = Font::Sans.width(text_of("devhub.open", french));
-            let bg = lang[OPEN_BG].as_str().unwrap();
-            check(bg, BUTTON / 2.0 - label_w / 2.0, &[2, 3]);
+            let sheet = lang[OPEN_SHEET].as_str().unwrap();
+            check(sheet, BUTTON / 2.0 - label_w / 2.0, &[2, 3]);
         }
         // The upper part in the body's first row, as wide as every row.
         let body = grid(&r).to_string();
@@ -2211,5 +2428,83 @@ mod tests {
         assert!(!d.contains("exit_action"));
         assert!(!d.contains("wait_for_response"));
         assert!(d.contains("dev.example.com/a/K7F3QZ"));
+    }
+
+    #[test]
+    fn a_fade_moves_the_colours_from_the_page() {
+        let r = refusal();
+        let d = dialog_timed(&r, Status::Waiting, true, None);
+        let colors = |v: &Value| {
+            let mut out = Vec::new();
+            fn walk(v: &Value, out: &mut Vec<String>) {
+                match v {
+                    Value::Object(m) => {
+                        if let Some(Value::String(c)) = m.get("color") {
+                            out.push(c.clone());
+                        }
+                        m.values().for_each(|x| walk(x, out));
+                    }
+                    Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+                    _ => {}
+                }
+            }
+            walk(v, &mut out);
+            out
+        };
+        // Faded all the way: everything is the page, the card's pieces as dark as it.
+        let gone = faded(&d, 0.0);
+        let page = rgb(PAGE);
+        let card = (rgb(SHEET_FILL)[0] as f32
+            * rgb(&faded(&json!({"color": CARD_TINT}), 0.0)["color"]
+                .as_str()
+                .unwrap()
+                .to_string())[0] as f32
+            / 255.0)
+            .round() as u8;
+        assert!(card.abs_diff(page[0]) <= 1, "{card}");
+        for c in colors(&gone) {
+            // The card's pieces: a grey that makes their fill the page's.
+            assert!(c == "#121212" || c == KEEP_TINT || c == "#AAAAAA", "{c}");
+        }
+        // Not faded: as it was (named colours written out).
+        assert_eq!(faded(&json!({"color": "#E0844F"}), 1.0)["color"], "#E0844F");
+        assert_eq!(faded(&json!({"color": "white"}), 0.5)["color"], "#898989");
+        // The card's pieces, the transfer screen's too, carry their own colour.
+        assert!(colors(&d).iter().any(|c| c == CARD_TINT));
+        assert!(colors(&transfer(&r, true)).iter().any(|c| c == CARD_TINT));
+        assert!(colors(&d).iter().any(|c| c == KEEP_TINT));
+    }
+
+    #[test]
+    fn the_transfer_screen_is_a_card_with_a_sliding_bar() {
+        let r = refusal();
+        let t = transfer(&r, true);
+        let extra = t["body"][0]["contents"]["extra"].as_array().unwrap();
+        // The card takes no room and stays within its first line.
+        let card = extra[0]["text"].as_str().unwrap();
+        assert!(Font::Sans.width(card).abs() < 0.01);
+        assert!(card.contains(TRANSFER_L) && card.contains(TRANSFER_R));
+        let bar: Vec<&Value> = extra.iter().filter(|p| p["sprite"].is_string()).collect();
+        assert_eq!(bar.len(), BAR_TILES);
+        // As many lines as the card covers, the bar on its own.
+        let text: String = extra.iter().filter_map(|p| p["text"].as_str()).collect();
+        assert_eq!(text.matches('\n').count(), TRANSFER_ROWS - 1);
+        // The texts fit in the card, inside its margins (14, like Bedrock's).
+        for french in [true, false] {
+            for (key, font) in [
+                ("devhub.transfer.title", Font::Heading),
+                ("devhub.transfer.text", Font::Sans),
+            ] {
+                let w = font.width(text_of(key, french));
+                assert!(w <= TRANSFER_W - 28.0, "{key} {w}");
+            }
+        }
+        assert_eq!(BAR_TILES as f32 * 8.0, TRANSFER_W - 28.0);
+        // The bar goes from one end to the other and back.
+        assert_eq!(bar_at(0), 0.0);
+        assert!((bar_at(BAR_FRAMES / 2) - (TRANSFER_W - 28.0 - BAR_W)).abs() < 0.01);
+        assert!(bar_at(BAR_FRAMES - 1) < 2.0);
+        // Before 1.21.9: the still bar.
+        assert!(transfer(&r, false).to_string().contains(BAR_STILL));
     }
 }

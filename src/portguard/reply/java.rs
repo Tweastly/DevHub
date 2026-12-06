@@ -468,24 +468,24 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
         .saturating_sub(r.watch.as_ref().map_or(0, |w| w.age))
         .max(1);
     let elapsed = || loaded.elapsed().as_secs();
-    let show = |shown: &Refusal, status, end: u64| {
+    let view = |shown: &Refusal, status, end: u64| {
         let left = end.saturating_sub(elapsed()).max(1);
         let timer = screen::Timer {
             text,
             minutes: left / 60,
             phase: end % 60,
         };
-        nbt(&screen::dialog_timed(
-            shown,
-            status,
-            animated,
-            counts.then_some(&timer),
-        ))
+        screen::dialog_timed(shown, status, animated, counts.then_some(&timer))
     };
+    let show = |shown: &Refusal, status, end: u64| nbt(&view(shown, status, end));
     let mut status = screen::Status::Waiting;
-    if p.send(c_show_dialog(protocol), &show(&shown, status, end))
+    // It opens with a fade (Mathéo's choice).
+    if fade(p, protocol, &view(&shown, status, end), false)
         .await
-        .is_err()
+        .is_none()
+        || p.send(c_show_dialog(protocol), &show(&shown, status, end))
+            .await
+            .is_err()
     {
         return Portal::Gone;
     }
@@ -522,6 +522,7 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
                 }
                 Some(b"devhub:open") if is_open(r) => {
                     tracing::info!("porte Java : bouton « J'ai ouvert l'accès », accès ouvert");
+                    fade(p, protocol, &view(&shown, status, end), true).await;
                     return Portal::Open;
                 }
                 Some(b"devhub:open") => {
@@ -587,6 +588,7 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
                 if Instant::now() >= poll {
                     if is_open(r) {
                         tracing::info!("porte Java : accès ouvert pendant le menu");
+                        fade(p, protocol, &view(&shown, status, end), true).await;
                         return Portal::Open;
                     }
                     poll = Instant::now() + POLL;
@@ -596,6 +598,41 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
     }
 }
 
+/// A fade: the screen again with its colours moved from the page's (`screen::faded`), a
+/// frame every `FADE_STEP` (a dialog cannot fade by itself). In: the steps up to the
+/// screen, which the caller sends; out: down from it to the page. Like Bedrock's: the menu
+/// fades out only towards the transfer screen, which fades in.
+const FADE: [f32; 3] = [0.25, 0.5, 0.75];
+const FADE_STEP: Duration = Duration::from_millis(70);
+/// The exchanges of the tests below read screen by screen: there, no fades (`faded` is
+/// tested in `screen`).
+const FADES: bool = cfg!(not(test));
+
+async fn fade(p: &mut Packets, protocol: i32, screen: &serde_json::Value, out: bool) -> Option<()> {
+    if !FADES {
+        return Some(());
+    }
+    let steps: Vec<f32> = if out {
+        FADE.iter().rev().copied().chain([0.0]).collect()
+    } else {
+        FADE.to_vec()
+    };
+    for t in steps {
+        p.send(c_show_dialog(protocol), &nbt(&screen::faded(screen, t)))
+            .await
+            .ok()?;
+        tokio::time::sleep(FADE_STEP).await;
+    }
+    Some(())
+}
+
+/// The transfer screen, faded in.
+async fn show_transfer(p: &mut Packets, r: &Refusal, protocol: i32) -> Option<()> {
+    let screen = screen::transfer(r, protocol >= screen::OBJECTS);
+    fade(p, protocol, &screen, false).await?;
+    p.send(c_show_dialog(protocol), &nbt(&screen)).await.ok()
+}
+
 /// How long the transfer screen shows before the transfer (the game drops the pack, and the
 /// screen, as it leaves).
 const TRANSFER_SHOWN: Duration = Duration::from_millis(800);
@@ -603,8 +640,7 @@ const TRANSFER_SHOWN: Duration = Duration::from_millis(800);
 /// Access is open: the transfer screen (« Connexion au serveur… ») for a moment, then the game is sent back to the address
 /// the player typed, where DevHub relays them to the server.
 async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
-    let screen = screen::transfer(r, protocol >= screen::OBJECTS);
-    p.send(c_show_dialog(protocol), &nbt(&screen)).await.ok()?;
+    show_transfer(p, r, protocol).await?;
     tokio::time::sleep(TRANSFER_SHOWN).await;
     if let Some(w) = &r.watch {
         (w.transferring)();
