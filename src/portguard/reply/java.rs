@@ -397,7 +397,7 @@ fn is_open(r: &Refusal) -> bool {
 /// The full-screen menu, until access is open (then the game is sent back to the server),
 /// the player closes it, or `WAIT` is over.
 async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
-    let show = |status| nbt(&screen::dialog(r, status));
+    let show = |status| nbt(&screen::dialog(r, status, protocol >= screen::OBJECTS));
     let mut status = screen::Status::Waiting;
     p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
     let until = Instant::now() + WAIT;
@@ -731,13 +731,20 @@ mod tests {
                 "{piece}"
             );
         }
-        // « J'ai ouvert l'accès » too early: the menu again, saying so.
+        // « J'ai ouvert l'accès » too early: the menu again, the wheel turning in the button.
         let mut click = mc_string("devhub:open");
         click.push(0);
         p.send(S_CUSTOM_CLICK, &click).await.unwrap();
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, dialog);
-        assert!(body.windows(13).any(|w| w == b"devhub.notyet"));
+        let busy = "\u{E006}".as_bytes();
+        assert!(body.windows(busy.len()).any(|w| w == busy));
+        let wheel: &[u8] = if protocol >= screen::OBJECTS {
+            b"devhub:wheel"
+        } else {
+            "\u{E007}".as_bytes()
+        };
+        assert!(body.windows(wheel.len()).any(|w| w == wheel));
         // Opened from a phone: « Accès ouvert ! », then the transfer, without a click.
         open.store(true, Ordering::SeqCst);
         let (id, body) = p.next(soon()).await.unwrap();

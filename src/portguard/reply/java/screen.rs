@@ -47,6 +47,7 @@ const TEXT: &str = "#ECECEC";
 const DIM: &str = "#A9A9A9";
 const STEP: &str = "#C9C9C9";
 const DARK: &str = "#1A1A1A";
+const BUSY: &str = "#AE6A44";
 
 // Bitmap glyphs (in every font of the pack, before the TrueType one).
 const LOGO: char = '\u{E001}';
@@ -54,6 +55,17 @@ const QR_CARD: char = '\u{E002}';
 const LINK_BOX: char = '\u{E003}';
 const OPEN_BUTTON: char = '\u{E004}';
 const CLOSE_BUTTON: char = '\u{E005}';
+/// The open button while DevHub waits for access (darker, a wheel turning in it, no text,
+/// like the Bedrock gate's), and its wheel: drawn still before 1.21.9.
+const BUSY_BUTTON: char = '\u{E006}';
+const WHEEL: char = '\u{E007}';
+/// The turning wheel: a sprite of the game's interface atlas, animated by its `.mcmeta`,
+/// written in the text as an object (1.21.9, protocol 773, and later). 8 pixels wide.
+const WHEEL_SPRITE: &str = "devhub:wheel";
+const WHEEL_W: f32 = 8.0;
+const WHEEL_FRAMES: usize = 12;
+/// The first protocol whose texts can hold an object (1.21.9).
+pub const OBJECTS: i32 = 773;
 const STEPS: [char; 3] = ['\u{E011}', '\u{E012}', '\u{E013}'];
 
 /// A font of the pack: its id, its TrueType file and the size it is drawn at.
@@ -301,11 +313,22 @@ fn glyph(c: char) -> Option<Glyph> {
             ascent: 13,
         },
         // A whole button (20 high; its label's row starts 6 below its top).
-        OPEN_BUTTON | CLOSE_BUTTON => Glyph {
-            file: if c == OPEN_BUTTON { "open" } else { "close" },
+        OPEN_BUTTON | CLOSE_BUTTON | BUSY_BUTTON => Glyph {
+            file: match c {
+                OPEN_BUTTON => "open",
+                CLOSE_BUTTON => "close",
+                _ => "busy",
+            },
             w: BUTTON - 1.0,
             h: 20.0,
             ascent: 13,
+        },
+        // In the middle of the button: 8 high, rows' text sits on pixel 7 of 9.
+        WHEEL => Glyph {
+            file: "wheel",
+            w: WHEEL_W,
+            h: WHEEL_W,
+            ascent: 7,
         },
         c if STEPS.contains(&c) => Glyph {
             file: ["step1", "step2", "step3"][STEPS.iter().position(|&s| s == c).unwrap()],
@@ -458,6 +481,41 @@ fn panel_png(w: f32, h: f32, fill: &str, border: &str) -> Vec<u8> {
     bordered(tw, th, f, 3.0, fill, border).png()
 }
 
+/// The wheel: `frames` squares of 32 pixels one above the other (an animation strip), a
+/// faint ring with a darker quarter that turns by a frame's share each frame.
+fn wheel_png(frames: usize) -> Vec<u8> {
+    const S: usize = 32;
+    let mut c = Canvas::new(S, S * frames);
+    let (ring, arc) = (rgb("#6E4126"), rgb("#2B1A10"));
+    for f in 0..frames {
+        let turn = f as f32 / frames as f32 * std::f32::consts::TAU;
+        for y in 0..S {
+            for x in 0..S {
+                let mut n = [0u32; 2];
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let dx = x as f32 + (sx as f32 + 0.5) / 4.0 - S as f32 / 2.0;
+                        let dy = y as f32 + (sy as f32 + 0.5) / 4.0 - S as f32 / 2.0;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if !(10.5..=15.5).contains(&d) {
+                            continue;
+                        }
+                        let a = (dy.atan2(dx) - turn).rem_euclid(std::f32::consts::TAU);
+                        n[(a < std::f32::consts::FRAC_PI_2 * 1.5) as usize] += 1;
+                    }
+                }
+                if n[0] > 0 {
+                    c.blend(x, f * S + y, ring, n[0] as f32 / 16.0);
+                }
+                if n[1] > 0 {
+                    c.blend(x, f * S + y, arc, n[1] as f32 / 16.0);
+                }
+            }
+        }
+    }
+    c.png()
+}
+
 fn solid_png(w: usize, h: usize, color: Option<&str>) -> Vec<u8> {
     let mut c = Canvas::new(w, h);
     if let Some(color) = color {
@@ -490,7 +548,7 @@ impl Cell {
 }
 
 /// The texts, in French and in English: the game shows those of its language.
-pub const TEXTS: [(&str, &str, &str); 15] = [
+pub const TEXTS: [(&str, &str, &str); 14] = [
     ("devhub.title", "Serveur privé", "Private server"),
     (
         "devhub.intro1",
@@ -518,11 +576,6 @@ pub const TEXTS: [(&str, &str, &str); 15] = [
         "The game lets you in by itself",
     ),
     ("devhub.foot", "Protégé par DevHub", "Protected by DevHub"),
-    (
-        "devhub.notyet",
-        "L'accès n'est pas encore ouvert.",
-        "Access isn't open yet.",
-    ),
     ("devhub.open", "J'ai ouvert l'accès", "I've opened access"),
     ("devhub.close", "Fermer", "Close"),
     ("devhub.opened", "Accès ouvert !", "Access open!"),
@@ -586,7 +639,6 @@ fn cells() -> Vec<Cell> {
             span: (BUTTON + BUTTON_GAP, L - 1.0),
             centred: true,
         },
-        left("devhub.notyet", Font::Sans),
     ]
 }
 
@@ -657,6 +709,20 @@ impl Row {
         self.x = c.span.1;
         self
     }
+    /// The wheel, turning (an object of the interface atlas) or still (a glyph).
+    fn wheel(mut self, x: f32, animated: bool) -> Row {
+        if !animated {
+            return self.glyph(x, WHEEL, WHEEL_W);
+        }
+        self.to(x);
+        self.parts.push(json!({
+            "type": "object", "object": "atlas",
+            "atlas": "minecraft:gui", "sprite": WHEEL_SPRITE,
+            "font": Font::Sans.id(), "color": "white",
+        }));
+        self.x = x + WHEEL_W;
+        self
+    }
     /// Makes the last piece clickable: the game sends `id` back (custom click).
     fn on(mut self, id: &str) -> Row {
         if let Some(p) = self.parts.last_mut() {
@@ -673,13 +739,16 @@ impl Row {
         self.x = to;
         self.on(id)
     }
+    fn then(self, f: impl FnOnce(Row) -> Row) -> Row {
+        f(self)
+    }
     fn end(mut self) -> Vec<Value> {
         self.to(W);
         self.parts
     }
 }
 
-/// What the menu says at the bottom of the left column.
+/// The open button: ready, or busy (DevHub waits for access, the wheel turns).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Status {
     Waiting,
@@ -687,7 +756,8 @@ pub enum Status {
 }
 
 /// The menu's body: one text of `ROWS` rows.
-pub fn grid(r: &Refusal, status: Status) -> Value {
+/// `animated`: the game draws objects in texts (`OBJECTS`), so the wheel turns.
+pub fn grid(r: &Refusal, status: Status, animated: bool) -> Value {
     let link = r.short();
     const OPEN: &str = "devhub:open";
     const CLOSE: &str = "devhub:close";
@@ -727,22 +797,27 @@ pub fn grid(r: &Refusal, status: Status) -> Value {
             .end(),
         Row::new().end(),
         around().end(),
-        Row::new()
-            .glyph(0.0, OPEN_BUTTON, BUTTON - 1.0)
-            .on(OPEN)
-            .cell("devhub.open", DARK, r)
-            .on(OPEN)
-            .glyph(BUTTON + BUTTON_GAP, CLOSE_BUTTON, BUTTON - 1.0)
-            .on(CLOSE)
-            .cell("devhub.close", TEXT, r)
-            .on(CLOSE)
-            .end(),
-        around().glyph(L + G, QR_CARD, CARD).end(),
         match status {
-            Status::Waiting => Row::new(),
-            Status::NotYet => Row::new().cell("devhub.notyet", ORANGE, r),
+            Status::Waiting => Row::new()
+                .glyph(0.0, OPEN_BUTTON, BUTTON - 1.0)
+                .on(OPEN)
+                .cell("devhub.open", DARK, r)
+                .on(OPEN),
+            Status::NotYet => Row::new().glyph(0.0, BUSY_BUTTON, BUTTON - 1.0).on(OPEN),
         }
+        .glyph(BUTTON + BUTTON_GAP, CLOSE_BUTTON, BUTTON - 1.0)
+        .on(CLOSE)
+        .cell("devhub.close", TEXT, r)
+        .on(CLOSE)
+        // Last on its row, so that a width the game would give it otherwise moves nothing
+        // else on the row.
+        .then(|row| match status {
+            Status::NotYet => row.wheel(((BUTTON - 1.0 - WHEEL_W) / 2.0).round(), animated),
+            Status::Waiting => row,
+        })
         .end(),
+        around().glyph(L + G, QR_CARD, CARD).end(),
+        Row::new().end(),
     ];
     debug_assert_eq!(rows.len(), ROWS);
     let mut extra = Vec::new();
@@ -758,7 +833,7 @@ pub fn grid(r: &Refusal, status: Status) -> Value {
 /// The menu: no title (the whole screen is the body); its buttons are in the body, and
 /// the dialog's own button, drawn without a box, is the « Protégé par DevHub » line at the
 /// bottom (`devhub:menu`: the menu is shown again).
-pub fn dialog(r: &Refusal, status: Status) -> Value {
+pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
     let mut foot = tr("devhub.foot", r);
     foot["font"] = Font::Sans.id().into();
     foot["color"] = DIM.into();
@@ -767,7 +842,7 @@ pub fn dialog(r: &Refusal, status: Status) -> Value {
         "title": "",
         // Wider than the rows: the widget keeps a margin on each side and wraps a row
         // that reaches it (seen in 26.3); the rows stay centred.
-        "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 40, "contents": grid(r, status) }],
+        "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 40, "contents": grid(r, status, animated) }],
         "can_close_with_escape": false,
         "pause": false,
         "after_action": "wait_for_response",
@@ -822,6 +897,8 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
         LINK_BOX,
         OPEN_BUTTON,
         CLOSE_BUTTON,
+        BUSY_BUTTON,
+        WHEEL,
         STEPS[0],
         STEPS[1],
         STEPS[2],
@@ -847,6 +924,21 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
     add(
         "assets/devhub/textures/font/open.png",
         panel_png(BUTTON - 1.0, 20.0, ORANGE, ORANGE),
+    );
+    add(
+        "assets/devhub/textures/font/busy.png",
+        panel_png(BUTTON - 1.0, 20.0, BUSY, BUSY),
+    );
+    add("assets/devhub/textures/font/wheel.png", wheel_png(1));
+    add(
+        "assets/devhub/textures/gui/sprites/wheel.png",
+        wheel_png(WHEEL_FRAMES),
+    );
+    add(
+        "assets/devhub/textures/gui/sprites/wheel.png.mcmeta",
+        json!({ "animation": { "frametime": 1, "interpolate": false } })
+            .to_string()
+            .into_bytes(),
     );
     add(
         "assets/devhub/textures/font/close.png",
@@ -999,12 +1091,20 @@ mod tests {
         let r = refusal();
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
-            for status in [Status::Waiting, Status::NotYet] {
-                let g = grid(&r, status);
+            for (status, animated) in [
+                (Status::Waiting, true),
+                (Status::NotYet, true),
+                (Status::NotYet, false),
+            ] {
+                let g = grid(&r, status, animated);
                 let mut widths = vec![0.0f32];
                 for part in g["extra"].as_array().unwrap() {
                     if part["text"] == "\n" {
                         widths.push(0.0);
+                        continue;
+                    }
+                    if part["sprite"] == WHEEL_SPRITE {
+                        *widths.last_mut().unwrap() += WHEEL_W;
                         continue;
                     }
                     let font = [Font::Sans, Font::Title, Font::Mono]
@@ -1035,6 +1135,13 @@ mod tests {
     fn hit(row: &[Value], lang: &Value, x: f32) -> Option<String> {
         let mut left = x;
         for part in row {
+            if part["sprite"] == WHEEL_SPRITE {
+                left -= WHEEL_W;
+                if left < 0.0 {
+                    return part["click_event"]["id"].as_str().map(String::from);
+                }
+                continue;
+            }
             let font = [Font::Sans, Font::Title, Font::Mono]
                 .into_iter()
                 .find(|f| part["font"] == f.id())?;
@@ -1059,7 +1166,7 @@ mod tests {
         let r = refusal();
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
-            let g = grid(&r, Status::NotYet);
+            let g = grid(&r, Status::NotYet, true);
             let mut rows: Vec<Vec<Value>> = vec![Vec::new()];
             for part in g["extra"].as_array().unwrap() {
                 if part["text"] == "\n" {
@@ -1109,7 +1216,7 @@ mod tests {
         let p = sans["providers"].as_array().unwrap();
         assert_eq!(p[0]["type"], "space");
         assert_eq!(p.last().unwrap()["type"], "ttf");
-        let d = dialog(&refusal(), Status::Waiting).to_string();
+        let d = dialog(&refusal(), Status::Waiting, true).to_string();
         assert!(d.contains("devhub:open") && d.contains("devhub:close") && d.contains(QR_CARD));
         assert!(d.contains("devhub:menu") && d.contains("devhub.foot"));
         assert!(d.contains("dev.example.com/a/K7F3QZ"));
