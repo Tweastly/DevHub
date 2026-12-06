@@ -453,10 +453,9 @@ func formButtons(message string) []map[string]any {
 	other := map[string]any{"type": "path", "data": "textures/devhub/btn2"}
 	if len(qrModules(message)) > 0 {
 		// The pack's texts, in the game's language.
-		// « Fermer » is the pack's own button, bound to the game's quit (the pause menu's): a
-		// form button can only answer the gate, which can't send the game back to the menu
-		// without its error screen.
-		return []map[string]any{{"text": tr("devhub.open"), "image": first}}
+		// The game's own quit can't be bound to a form button (tried: `button.menu_quit` does
+		// nothing in a server form): « Fermer » answers the gate, which sends the player away.
+		return []map[string]any{{"text": tr("devhub.open"), "image": first}, {"text": tr("devhub.close"), "image": other}}
 	}
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
