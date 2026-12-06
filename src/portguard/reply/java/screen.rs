@@ -867,6 +867,11 @@ fn panel_png(w: f32, h: f32, fill: &str, border: &str) -> Vec<u8> {
 /// The wheel: `frames` squares of 32 pixels one above the other (an animation strip), a
 /// faint ring with a darker quarter that turns by a frame's share each frame.
 fn wheel_png(frames: usize, ring: &str, arc: &str) -> Vec<u8> {
+    wheel_png_alpha(frames, ring, arc, 1.0)
+}
+
+/// The wheel, `alpha` opaque (its fade in).
+fn wheel_png_alpha(frames: usize, ring: &str, arc: &str, alpha: f32) -> Vec<u8> {
     const S: usize = 32;
     let mut c = Canvas::new(S, S * frames);
     let (ring, arc) = (rgb(ring), rgb(arc));
@@ -895,6 +900,9 @@ fn wheel_png(frames: usize, ring: &str, arc: &str) -> Vec<u8> {
                 }
             }
         }
+    }
+    for p in &mut c.px {
+        p[3] = (p[3] as f32 * alpha).round() as u8;
     }
     c.png()
 }
@@ -1026,7 +1034,7 @@ pub fn lang_file(french: bool) -> Vec<u8> {
     m.insert(OPEN_BG.into(), open_bg(label).into());
     m.insert(OPEN_SHEET.into(), open_sheet(label).into());
     let foot = Font::Sans.width(text_of("devhub.footer", french));
-    m.insert(FOOT_BG.into(), behind(MASK, MASK_W, foot).into());
+    m.insert(FOOT_BG.into(), behind(MASK, MASK_W, FOOT_W, foot).into());
     // The game's tooltip on the hidden ⚠ button: empty (language files of every namespace
     // are merged, ours come after the game's).
     m.insert("menu.custom_screen_info.tooltip".into(), "".into());
@@ -1111,6 +1119,20 @@ impl Row {
 pub enum Status {
     Waiting,
     NotYet,
+    /// Busy, the wheel appearing: step 1 to `WHEEL_IN` (more and more opaque), then `NotYet`.
+    Appearing(u8),
+}
+
+/// The steps of the wheel's fade in (the menu itself does not move, Mathéo).
+pub const WHEEL_IN: u8 = 3;
+
+/// Where the game starts a button's label `label_w` wide, from the button's left edge:
+/// centred in whole pixels (`AbstractWidget::renderScrollingString`: the middle of the
+/// button, less half the label's width rounded up, both rounded down). Laid out with
+/// halves, the card's pieces drawn by a label were a pixel off (the line between the
+/// columns, seen in 26.3).
+fn label_start(button: f32, label_w: f32) -> f32 {
+    (button / 2.0).floor() - (label_w.ceil() / 2.0).floor()
 }
 
 /// The menu's body: one text of `ROWS` rows.
@@ -1186,7 +1208,7 @@ fn qr_label(qr: &str) -> String {
 /// The QR label's two parts, each ending where it started: the card's pieces, and the
 /// white square with the code (tinted apart in a fade).
 fn qr_parts(qr: &str) -> (String, String) {
-    let start = L + BUTTON_GAP + SPACER_W / 2.0;
+    let start = L + BUTTON_GAP + label_start(SPACER_W, 0.0);
     let sheet = place(start, &[at(4), at(10), at(5), at(6)]);
     let mut out = String::new();
     let mut x = start;
@@ -1236,7 +1258,7 @@ fn digit_max() -> f32 {
 /// The countdown, centred on the card under the QR code's white square, after the card's
 /// label (which ends where it started, the button's middle): it takes no room either.
 fn countdown(t: &Timer) -> Value {
-    let start = L + BUTTON_GAP + SPACER_W / 2.0;
+    let start = L + BUTTON_GAP + label_start(SPACER_W, 0.0);
     let sans = Font::Sans.id();
     // A sprite, then the spaces that make its advance `adv` (a sprite's is 8).
     let digit = |s: String, adv: f32| {
@@ -1345,32 +1367,37 @@ const OPEN_BG: &str = "devhub.open_bg";
 const OPEN_SHEET: &str = "devhub.open_sheet";
 
 fn open_bg(label_w: f32) -> String {
-    place(BUTTON / 2.0 - label_w / 2.0, &[(0.0, OPEN_BUTTON)])
+    place(label_start(BUTTON, label_w), &[(0.0, OPEN_BUTTON)])
 }
 
 fn open_sheet(label_w: f32) -> String {
-    place(BUTTON / 2.0 - label_w / 2.0, &[at(2), at(3)])
+    place(label_start(BUTTON, label_w), &[at(2), at(3)])
 }
 
 /// The mask behind the foot's label: the menu's background over the whole button.
 const FOOT_BG: &str = "devhub.foot_bg";
 
-/// A picture as wide as its button (`w`), drawn behind a centred label `label_w` wide.
-fn behind(c: char, w: f32, label_w: f32) -> String {
-    let before = -(w - label_w) / 2.0;
+/// A picture `w` wide centred on its button `button` wide, drawn behind the button's
+/// label `label_w` wide.
+fn behind(c: char, w: f32, button: f32, label_w: f32) -> String {
+    let before = -label_start(button, label_w) - (w - button) / 2.0;
     format!("{}{c}{}", pad(before), pad(-(w + 1.0) - before))
 }
 
 /// The busy button's label: its darker picture, and the wheel in its middle; no text, so
 /// nothing in it depends on the language. `animated`: the wheel turns (`OBJECTS`).
-fn busy_label(animated: bool) -> Value {
+fn busy_label(animated: bool, step: Option<u8>) -> Value {
     let wheel_w = if animated { WHEEL_W } else { WHEEL_W + 1.0 };
     // The label is centred by its width: a width of 0 puts its start in the middle.
-    let start = BUTTON / 2.0;
+    let start = label_start(BUTTON, 0.0);
+    let sprite = match step {
+        Some(k) => format!("{WHEEL_SPRITE}_in{k}"),
+        None => WHEEL_SPRITE.to_string(),
+    };
     let to_wheel = (BUTTON - WHEEL_W) / 2.0 - start;
     let sans = Font::Sans.id();
     let wheel = if animated {
-        json!({ "type": "object", "object": "atlas", "atlas": "minecraft:gui", "sprite": WHEEL_SPRITE, "font": sans, "color": "white" })
+        json!({ "type": "object", "object": "atlas", "atlas": "minecraft:gui", "sprite": sprite, "font": sans, "color": "white" })
     } else {
         json!({ "text": WHEEL.to_string(), "font": sans, "color": "white" })
     };
@@ -1416,7 +1443,8 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
             bg["color"] = "white".into();
             json!({ "text": "", "extra": [sheet, bg, label("devhub.open", DARK)], "shadow_color": 0 })
         }
-        Status::NotYet => busy_label(animated),
+        Status::NotYet => busy_label(animated, None),
+        Status::Appearing(k) => busy_label(animated, Some(k)),
     };
     // The second row: each unseen button draws the card's part over itself.
     let unseen = |i: usize, start: f32, w: f32| {
@@ -1453,9 +1481,9 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
             { "label": qr, "width": SPACER_W as i32 },
-            unseen(7, BUTTON / 2.0, BUTTON),
-            unseen(8, BUTTON + BUTTON_GAP + BUTTON / 2.0, BUTTON),
-            unseen(9, L + BUTTON_GAP + SPACER_W / 2.0, SPACER_W),
+            unseen(7, label_start(BUTTON, 0.0), BUTTON),
+            unseen(8, BUTTON + BUTTON_GAP + label_start(BUTTON, 0.0), BUTTON),
+            unseen(9, L + BUTTON_GAP + label_start(SPACER_W, 0.0), SPACER_W),
             {
                 "label": { "text": "", "extra": [foot_bg, label("devhub.footer", DIM)], "shadow_color": 0 },
                 "width": FOOT_W as i32,
@@ -1771,6 +1799,21 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             .to_string()
             .into_bytes(),
     );
+    // Its fade in: the same wheel, turning in step, less opaque.
+    for k in 1..=WHEEL_IN {
+        let base = format!("assets/devhub/textures/gui/sprites/wheel_in{k}.png");
+        let alpha = k as f32 / (WHEEL_IN + 1) as f32;
+        add(
+            &base,
+            wheel_png_alpha(WHEEL_FRAMES, WHEEL_RING, WHEEL_ARC, alpha),
+        );
+        add(
+            &format!("{base}.mcmeta"),
+            json!({ "animation": { "frametime": 1, "interpolate": false } })
+                .to_string()
+                .into_bytes(),
+        );
+    }
     for (i, step) in [
         include_bytes!("../../../../assets/minecraft/step1.png").as_slice(),
         include_bytes!("../../../../assets/minecraft/step2.png"),
@@ -1868,14 +1911,6 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         add(
             &format!("assets/minecraft/textures/gui/sprites/dialog/{name}.png"),
             solid_png(20, 20, None),
-        );
-    }
-    // Its tooltip on hover (« Ceci est un écran personnalisé… »): no text (the language
-    // files below) and no box, Mathéo wants it gone; no other tooltip shows at the gate.
-    for name in ["background", "frame"] {
-        add(
-            &format!("assets/minecraft/textures/gui/sprites/tooltip/{name}.png"),
-            solid_png(100, 100, None),
         );
     }
     let (fr, en) = (lang_file(true), lang_file(false));
@@ -2032,7 +2067,7 @@ mod tests {
             assert!(bg.contains(OPEN_BUTTON));
         }
         for animated in [true, false] {
-            let busy = busy_label(animated);
+            let busy = busy_label(animated, None);
             let w: f32 = busy["extra"]
                 .as_array()
                 .unwrap()
@@ -2190,7 +2225,7 @@ mod tests {
         let first = parts[0]["text"].as_str().unwrap();
         let lead: String = first.chars().take_while(|c| space(*c).is_some()).collect();
         let w = total - parts.last().map(width).unwrap() - Font::Sans.width(&lead);
-        let start = L + BUTTON_GAP + SPACER_W / 2.0;
+        let start = L + BUTTON_GAP + label_start(SPACER_W, 0.0);
         let middle = start + Font::Sans.width(&lead) + w / 2.0;
         assert!((middle - (QR_X + QR_WHITE / 2.0)).abs() <= 0.25, "{middle}");
         // Spaced like the font's own text: « dans », a space, then each digit at its own
@@ -2325,13 +2360,13 @@ mod tests {
                 assert!((at - p.x).abs() < 0.01, "{} {at}", p.file);
             }
         };
-        let start = L + BUTTON_GAP + SPACER_W / 2.0;
+        let start = L + BUTTON_GAP + label_start(SPACER_W, 0.0);
         check(&qr_label(&r.qr), start, &[4, 10, 5, 6]);
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
             let label_w = Font::Sans.width(text_of("devhub.open", french));
             let sheet = lang[OPEN_SHEET].as_str().unwrap();
-            check(sheet, BUTTON / 2.0 - label_w / 2.0, &[2, 3]);
+            check(sheet, label_start(BUTTON, label_w), &[2, 3]);
         }
         // The upper part in the body's first row, as wide as every row.
         let body = grid(&r).to_string();
@@ -2406,8 +2441,6 @@ mod tests {
             "assets/minecraft/textures/gui/sprites/widget/button.png.mcmeta",
             "assets/minecraft/textures/gui/sprites/dialog/warning_button.png",
             "assets/minecraft/textures/gui/sprites/dialog/warning_button_highlighted.png",
-            "assets/minecraft/textures/gui/sprites/tooltip/background.png",
-            "assets/minecraft/textures/gui/sprites/tooltip/frame.png",
             "assets/devhub/lang/fr_fr.json",
         ] {
             assert!(names.contains(&n), "{n}");
@@ -2506,5 +2539,31 @@ mod tests {
         assert!(bar_at(BAR_FRAMES - 1) < 2.0);
         // Before 1.21.9: the still bar.
         assert!(transfer(&r, false).to_string().contains(BAR_STILL));
+    }
+
+    #[test]
+    fn labels_start_where_the_game_puts_them() {
+        // Whole pixels: half the button rounded down, less half the label rounded up then
+        // down.
+        assert_eq!(label_start(117.0, 0.0), 58.0);
+        assert_eq!(label_start(190.0, 0.0), 95.0);
+        assert_eq!(label_start(117.0, 84.25), 58.0 - 42.0);
+        assert_eq!(label_start(117.0, 85.0), 58.0 - 42.0);
+        // The wheel fades in on its own: the button and the card do not change.
+        let r = refusal();
+        let busy = dialog(&r, Status::NotYet, true);
+        for k in 1..=WHEEL_IN {
+            let step = dialog(&r, Status::Appearing(k), true);
+            let name = format!("{WHEEL_SPRITE}_in{k}");
+            assert!(step.to_string().contains(&name));
+            assert_eq!(
+                step.to_string().replace(&name, WHEEL_SPRITE),
+                busy.to_string()
+            );
+        }
+        let names: Vec<String> = files().unwrap().into_iter().map(|f| f.0).collect();
+        assert!(
+            names.contains(&"assets/devhub/textures/gui/sprites/wheel_in1.png.mcmeta".to_string())
+        );
     }
 }

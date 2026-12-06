@@ -529,6 +529,19 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
                     tracing::info!(
                         "porte Java : bouton « J'ai ouvert l'accès », accès pas encore ouvert"
                     );
+                    // Only the wheel fades in, the menu stays as it is (Mathéo).
+                    if FADES {
+                        for k in 1..=screen::WHEEL_IN {
+                            let step = screen::Status::Appearing(k);
+                            if p.send(c_show_dialog(protocol), &show(&shown, step, end))
+                                .await
+                                .is_err()
+                            {
+                                return Portal::Gone;
+                            }
+                            tokio::time::sleep(FADE_STEP).await;
+                        }
+                    }
                     status = screen::Status::NotYet;
                     busy = Some(Instant::now() + BUSY);
                     if p.send(c_show_dialog(protocol), &show(&shown, status, end))
