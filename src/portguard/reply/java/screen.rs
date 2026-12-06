@@ -934,25 +934,18 @@ fn countdown(text: &str) -> Value {
 
 /// The animation of one of the countdown's sprites (`place`: 0 minutes, 1 tens, 2 units),
 /// over `period` seconds: the time left, from `period` down to 1, one frame a second (the
-/// digit's picture), equal frames merged.
+/// digit's picture). Frames as plain numbers with one `frametime` (the oldest form, as the
+/// game's own textures): the pack with `{index, time}` frames failed to load in 26.3.
 fn timer_mcmeta(place: usize, period: u64) -> Value {
-    let mut frames: Vec<(u64, u64)> = Vec::new();
-    for left in (1..=period).rev() {
-        let digit = match place {
+    let frames: Vec<u64> = (1..=period)
+        .rev()
+        .map(|left| match place {
             0 => (left / 60) % 10,
             1 => (left % 60) / 10,
             _ => left % 10,
-        };
-        match frames.last_mut() {
-            Some((d, t)) if *d == digit => *t += 20,
-            _ => frames.push((digit, 20)),
-        }
-    }
-    let frames: Vec<Value> = frames
-        .iter()
-        .map(|(d, t)| json!({ "index": d, "time": t }))
+        })
         .collect();
-    json!({ "animation": { "interpolate": false, "frames": frames } })
+    json!({ "animation": { "frametime": 20, "interpolate": false, "frames": frames } })
 }
 
 /// The open button's orange picture behind its label: centred on the button whatever the
@@ -1601,17 +1594,15 @@ mod tests {
         assert!(baseline - 6.5 > QR_TOP + QR_WHITE + 8.0 && baseline < CARD - 5.0);
         // The sprites count down from `QR_EVERY` to 1, a frame a second (20 ticks).
         let period = 75;
-        let frames = |place| {
-            let mut out = Vec::new();
-            for f in timer_mcmeta(place, period)["animation"]["frames"]
+        let frames = |place| -> Vec<u64> {
+            let a = &timer_mcmeta(place, period)["animation"];
+            assert_eq!(a["frametime"], 20);
+            a["frames"]
                 .as_array()
                 .unwrap()
-            {
-                for _ in 0..f["time"].as_u64().unwrap() / 20 {
-                    out.push(f["index"].as_u64().unwrap());
-                }
-            }
-            out
+                .iter()
+                .map(|f| f.as_u64().unwrap())
+                .collect()
         };
         let (m, t, o) = (frames(0), frames(1), frames(2));
         assert_eq!(m.len(), 75);
