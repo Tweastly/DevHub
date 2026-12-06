@@ -71,7 +71,12 @@ type joined struct {
 	name, xuid string
 	spawned    bool
 	selfSigned string // the self-signed ID: an offline server finds the player's data by it
+	// released: when the game server spawned the player, after the terrain around them.
+	released time.Time
 }
+
+// spawnDelay is how long the fake game server takes, after the terrain, to spawn a player.
+const spawnDelay = 300 * time.Millisecond
 
 // fakeGame is a game server in offline mode (gophertunnel, NetherNet), as BDS with
 // online-mode=false: it takes the name and XUID it is given, and sends, once the player is
@@ -111,11 +116,26 @@ func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
 			go func(conn *minecraft.Conn) {
 				defer conn.Close()
 				id := conn.IdentityData()
-				if err := conn.StartGameTimeout(gameData, 10*time.Second); err != nil {
-					ch <- joined{id.DisplayName, id.XUID, false, conn.ClientData().SelfSignedID}
+				// As BDS: the terrain around the player first, then the spawn.
+				fail := func() { ch <- joined{id.DisplayName, id.XUID, false, conn.ClientData().SelfSignedID, time.Time{}} }
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if err := conn.StartGameHeld(ctx, gameData); err != nil {
+					fail()
 					return
 				}
-				ch <- joined{id.DisplayName, id.XUID, true, conn.ClientData().SelfSignedID}
+				_ = conn.WritePacket(&packet.LevelChunk{Position: protocol.ChunkPos{0, 0}, SubChunkCount: 0, RawPayload: []byte{0}})
+				_ = conn.Flush()
+				time.Sleep(spawnDelay)
+				released := time.Now()
+				conn.ReleaseSpawn()
+				select {
+				case <-conn.Spawned():
+				case <-ctx.Done():
+					fail()
+					return
+				}
+				ch <- joined{id.DisplayName, id.XUID, true, conn.ClientData().SelfSignedID, released}
 				_ = conn.WritePacket(&packet.AvailableCommands{})
 				_ = conn.WritePacket(&packet.SetActorData{EntityRuntimeID: gameData.EntityRuntimeID, Tick: 1})
 				_ = conn.WritePacket(&packet.LevelChunk{Position: protocol.ChunkPos{0, 1}, SubChunkCount: 0, RawPayload: []byte{0}})
@@ -304,6 +324,7 @@ func TestAnOpenPlayerPlaysThroughTheGate(t *testing.T) {
 	d.reset(true, game)
 	gate := startGate(t)
 	conn := player(t, gate)
+	in := time.Now()
 	// The gate's pack comes for the portal that « /logout » brings back, and it leaves the
 	// game server alone: no font, its forms untouched (only the gate's are restyled).
 	for _, p := range conn.ResourcePacks() {
@@ -320,6 +341,11 @@ func TestAnOpenPlayerPlaysThroughTheGate(t *testing.T) {
 	case j := <-seen:
 		if j.name != "Steve" || j.xuid != "2535400000000001" {
 			t.Fatalf("the game server saw %q (XUID %q), not the player", j.name, j.xuid)
+		}
+		// The player's game leaves its loading screen once the game server spawned them, after
+		// the terrain: earlier, it said « Le chunk est toujours en cours de chargement ».
+		if !j.spawned || in.Before(j.released) {
+			t.Fatal("the player's game opened the world before the game server spawned them")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the game server saw nobody")

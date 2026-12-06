@@ -89,6 +89,8 @@ type Conn struct {
 	authEnabled bool
 	// gameDataOnly: Dialer.GameDataOnly (DevHub's patch).
 	gameDataOnly bool
+	// held: StartGameHeld (DevHub's patch). The client's PlayStatus spawn waits for ReleaseSpawn.
+	held *heldSpawn
 
 	proto                Protocol
 	acceptedProto        []Protocol
@@ -315,6 +317,62 @@ func (conn *Conn) StartGameTimeout(data GameData, timeout time.Duration) error {
 // be used to spawn the player in the world of the server. To spawn a Conn obtained from a call to
 // minecraft.Dial(), use Conn.DoSpawn().
 func (conn *Conn) StartGameContext(ctx context.Context, data GameData) error {
+	return conn.startGameUntil(ctx, data, nil)
+}
+
+// heldSpawn is the state of StartGameHeld (DevHub's patch).
+type heldSpawn struct {
+	mu       sync.Mutex
+	asked    bool // the client asked its chunk radius
+	released bool // ReleaseSpawn was called
+	sent     bool
+	radius   chan struct{}
+}
+
+// StartGameHeld (DevHub's patch) starts the game like StartGameContext but holds back the
+// PlayStatus spawn, which closes the client's loading screen, until ReleaseSpawn: a proxy
+// gives it once the server it relays has sent its own, after the chunks around the player
+// (with gophertunnel's spawn right after the chunk radius, the client opened the world
+// before any chunk and said « the chunk is still loading »). It returns once the client asked
+// its chunk radius, so that the server's packets can be relayed meanwhile.
+func (conn *Conn) StartGameHeld(ctx context.Context, data GameData) error {
+	h := &heldSpawn{radius: make(chan struct{})}
+	conn.held = h
+	return conn.startGameUntil(ctx, data, h.radius)
+}
+
+// ReleaseSpawn (DevHub's patch) sends the PlayStatus spawn StartGameHeld held back, now or as
+// soon as the client asked its chunk radius. Only once.
+func (conn *Conn) ReleaseSpawn() {
+	h := conn.held
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.released = true
+	if h.asked {
+		conn.sendHeldSpawn(h)
+	}
+}
+
+// Spawned (DevHub's patch) is closed once the client said it is initialised, the end of its spawn.
+func (conn *Conn) Spawned() <-chan struct{} {
+	return conn.spawn
+}
+
+// sendHeldSpawn writes the spawn once (h.mu held).
+func (conn *Conn) sendHeldSpawn(h *heldSpawn) {
+	if h.sent {
+		return
+	}
+	h.sent = true
+	_ = conn.WritePacket(&packet.PlayStatus{Status: packet.PlayStatusPlayerSpawn})
+	_ = conn.WritePacket(&packet.CreativeContent{})
+	_ = conn.Flush()
+}
+
+func (conn *Conn) startGameUntil(ctx context.Context, data GameData, until <-chan struct{}) error {
 	if conn.gameDataReceived.Load() {
 		panic("(*Conn).StartGame must only be called on Listener connections")
 	}
@@ -338,6 +396,9 @@ func (conn *Conn) StartGameContext(ctx context.Context, data GameData) error {
 		return conn.wrap(ctx.Err(), "start game")
 	case <-conn.spawn:
 		// Conn was spawned successfully.
+		return nil
+	case <-until:
+		// StartGameHeld: the client asked its chunk radius, its spawn waits for ReleaseSpawn.
 		return nil
 	}
 }
@@ -1492,6 +1553,19 @@ func (conn *Conn) handleRequestChunkRadius(pk *packet.RequestChunkRadius) error 
 	}
 	_ = conn.WritePacket(&packet.ChunkRadiusUpdated{ChunkRadius: radius})
 	conn.gameData.ChunkRadius = pk.ChunkRadius
+	if h := conn.held; h != nil {
+		// StartGameHeld: the spawn waits for ReleaseSpawn.
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if !h.asked {
+			h.asked = true
+			close(h.radius)
+		}
+		if h.released {
+			conn.sendHeldSpawn(h)
+		}
+		return nil
+	}
 	_ = conn.WritePacket(&packet.PlayStatus{Status: packet.PlayStatusPlayerSpawn})
 	_ = conn.WritePacket(&packet.CreativeContent{})
 	return nil
