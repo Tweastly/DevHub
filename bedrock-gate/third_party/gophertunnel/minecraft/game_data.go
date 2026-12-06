@@ -83,6 +83,9 @@ type GameData struct {
 	// DayCycleLockTime is the time at which the day cycle was locked when the doDaylightCycle game rule is
 	// disabled.
 	DayCycleLockTime int32
+	// RainLevel and LightningLevel are the world's weather when the game starts (0: none). Added for
+	// the DevHub gate, see ../../README.md.
+	RainLevel, LightningLevel float32
 	// ServerBlockStateChecksum is a checksum to ensure block states between the server and client match.
 	// This can simply be left empty, and the client will avoid trying to verify it.
 	ServerBlockStateChecksum uint64
