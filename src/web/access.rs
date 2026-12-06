@@ -56,7 +56,9 @@ pub async fn java_pack(State(st): State<AppState>, Path(code): Path<String>) -> 
         return StatusCode::NOT_FOUND.into_response();
     };
     let origin = st.cfg.origin.trim_end_matches('/');
-    match portguard::reply::java::pack(&portguard::qr_text(origin, &code)) {
+    let link = format!("{origin}/a/{code}");
+    let link = link.split_once("://").map_or(link.as_str(), |x| x.1);
+    match portguard::reply::java::pack(&portguard::qr_text(origin, &code), link) {
         Some(zip) => (
             [
                 (axum::http::header::CONTENT_TYPE, "application/zip"),
