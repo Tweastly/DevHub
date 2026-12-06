@@ -410,10 +410,13 @@ pub fn bedrock_disconnect(r: &Refusal) -> String {
 pub struct Handoff {
     pub stream: TcpStream,
     pub first: Vec<u8>,
+    /// A Java game for the menu (`java::serve`), which lasts up to `java::WAIT`: served
+    /// by the caller, out of the few seconds a refusal's answer is given.
+    pub java: bool,
 }
 
 /// Answers a refused TCP connection, then closes it; a Bedrock join (`POST /v1/join/…`) is
-/// handed back instead, for `gate`.
+/// handed back instead, for `gate`, and a Java game that gets the menu, for `java::serve`.
 pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<Option<Handoff>> {
     let mut buf = vec![0u8; 2048];
     let wait = if r.mysql {
@@ -443,13 +446,16 @@ pub async fn tcp_after(
         return Ok(Some(Handoff {
             stream: s,
             first: first.to_vec(),
+            java: false,
         }));
     }
     if let Proto::MinecraftLogin { protocol } = sniff(first) {
         if protocol >= java::FIRST && java::pack_url(r).is_some() {
-            let first = first.to_vec();
-            java::serve(s, &first, r).await;
-            return Ok(None);
+            return Ok(Some(Handoff {
+                stream: s,
+                first: first.to_vec(),
+                java: true,
+            }));
         }
     }
     let out: Vec<u8> = if n == 0 {
@@ -682,6 +688,25 @@ mod tests {
         assert_eq!(Lang::of(None), Lang::Fr);
         assert_eq!(Lang::of(Some("both")), Lang::Both);
         assert_eq!(Lang::of(Some("xx")), Lang::Fr);
+    }
+
+    /// A Java game that gets the menu is handed back to the caller (it lasts minutes, out
+    /// of the few seconds a refusal's answer is given); an older one gets its disconnect.
+    #[tokio::test]
+    async fn a_java_game_for_the_menu_is_handed_back() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        for (protocol, handed) in [(777, true), (767, false)] {
+            let mut hs = Vec::new();
+            varint(&mut hs, protocol);
+            hs.extend(mc_string("play.example.com"));
+            hs.extend(25565u16.to_be_bytes());
+            varint(&mut hs, 2);
+            let _client = TcpStream::connect(addr).await.unwrap();
+            let (s, _) = l.accept().await.unwrap();
+            let h = tcp_after(s, packet(0, &hs), &refusal()).await.unwrap();
+            assert_eq!(h.map(|h| h.java), handed.then_some(true), "{protocol}");
+        }
     }
 
     #[test]

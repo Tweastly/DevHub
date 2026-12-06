@@ -292,9 +292,7 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                     return relay_tcp(st, s, ip, t, first).await;
                 }
                 let r = refusal(&st, ip, &t);
-                let _ =
-                    tokio::time::timeout(Duration::from_secs(10), reply::tcp_after(s, first, &r))
-                        .await;
+                answer_after(s, first, &r).await;
                 return;
             }
             // A Java server behind the Java gate (offline, reachable only through it):
@@ -316,9 +314,7 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                     return;
                 };
                 let r = refusal(&st, ip, &t);
-                let _ =
-                    tokio::time::timeout(Duration::from_secs(10), reply::tcp_after(s, first, &r))
-                        .await;
+                answer_after(s, first, &r).await;
                 return;
             }
             let fronted = gate::fronts(&st, &t.container).await;
@@ -367,6 +363,12 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 if let Ok(Ok(Some(h))) =
                     tokio::time::timeout(Duration::from_secs(10), reply::tcp(s, &r)).await
                 {
+                    if h.java {
+                        // The menu, out of the refusal's 10 s (up to `java::WAIT`).
+                        drop(_permit);
+                        reply::java::serve(h.stream, &h.first, &r).await;
+                        return;
+                    }
                     // A Bedrock join: the gate lets the player in, then shows the message (and,
                     // for a server behind it, switches them to its world once they're open).
                     let ticket = fronted.then(|| gate::ticket(ip, &t));
@@ -375,6 +377,18 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 }
             }
         });
+    }
+}
+
+/// Answers a refused connection whose first bytes were read: in 10 s at most, but a Java
+/// game that gets the menu keeps it until `java::WAIT` (it was cut after 10 s).
+async fn answer_after(s: TcpStream, first: Vec<u8>, r: &reply::Refusal) {
+    if let Ok(Ok(Some(h))) =
+        tokio::time::timeout(Duration::from_secs(10), reply::tcp_after(s, first, r)).await
+    {
+        if h.java {
+            reply::java::serve(h.stream, &h.first, r).await;
+        }
     }
 }
 
