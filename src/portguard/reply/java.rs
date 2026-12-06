@@ -23,6 +23,9 @@ use tokio::time::{timeout, Instant};
 pub const FIRST: i32 = 771;
 /// How long the menu stays before the player is sent away anyway.
 const WAIT: Duration = Duration::from_secs(300);
+/// How long the wheel turns in the open button, access still closed, before the button
+/// comes back (Mathéo's choice, same as the Bedrock gate).
+const BUSY: Duration = Duration::from_secs(3);
 /// How often DevHub checks whether the address was opened, while the menu is shown.
 const POLL: Duration = Duration::from_secs(1);
 
@@ -430,8 +433,9 @@ async fn menu(
     let until = Instant::now() + WAIT;
     let mut ping = Instant::now() + Duration::from_secs(10);
     let mut poll = Instant::now() + POLL;
+    let mut busy: Option<Instant> = None;
     loop {
-        let wake = ping.min(poll).min(until);
+        let wake = ping.min(poll).min(until).min(busy.unwrap_or(until));
         match p.next(wake).await {
             // The click is known by what it says (`devhub:…`), not by its packet's number:
             // a version that moves the serverbound packets still reaches the menu.
@@ -449,6 +453,7 @@ async fn menu(
                         "porte Java : bouton « J'ai ouvert l'accès », accès pas encore ouvert"
                     );
                     status = screen::Status::NotYet;
+                    busy = Some(Instant::now() + BUSY);
                     p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
                 }
                 _ if id == S_CUSTOM_CLICK => {
@@ -462,6 +467,12 @@ async fn menu(
             }
             None if Instant::now() >= until => break,
             None => {
+                // The wheel has turned long enough: the button is back (like Bedrock's).
+                if busy.is_some_and(|b| Instant::now() >= b) {
+                    busy = None;
+                    status = screen::Status::Waiting;
+                    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
+                }
                 if Instant::now() >= ping {
                     p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
                     ping = Instant::now() + Duration::from_secs(10);
@@ -777,6 +788,16 @@ mod tests {
             "\u{E007}".as_bytes()
         };
         assert!(body.windows(wheel.len()).any(|w| w == wheel));
+        // Three seconds later, the button is back.
+        let started = Instant::now();
+        let (id, body) = p
+            .next(Instant::now() + Duration::from_secs(6))
+            .await
+            .unwrap();
+        assert_eq!(id, dialog);
+        assert!(started.elapsed() >= Duration::from_millis(2500));
+        assert!(!body.windows(busy.len()).any(|w| w == busy));
+        assert!(body.windows(11).any(|w| w == b"devhub.open"));
         // Opened from a phone: « Accès ouvert ! », then the transfer, without a click.
         open.store(true, Ordering::SeqCst);
         let (id, body) = p.next(soon()).await.unwrap();
