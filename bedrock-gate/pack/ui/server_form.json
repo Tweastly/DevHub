@@ -1,5 +1,12 @@
 {
   "namespace": "server_form",
+  "devhub_spin_anim": {
+    "anim_type": "aseprite_flip_book",
+    "initial_uv": [
+      0,
+      0
+    ]
+  },
   "third_party_server_screen@common.base_screen": {
     "$screen_animations": []
   },
@@ -751,7 +758,12 @@
                         {
                           "devhub_t_spin": {
                             "type": "image",
-                            "texture": "textures/devhub/spin",
+                            "texture": "textures/devhub/spin_anim",
+                            "uv_size": [
+                              64,
+                              64
+                            ],
+                            "uv": "@server_form.devhub_spin_anim",
                             "size": [
                               20,
                               20

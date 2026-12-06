@@ -190,8 +190,14 @@ func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecra
 	hideWorld(player)
 	log.Info("joueur dans le monde de la porte, formulaire envoyé")
 	for {
-		answered := showForm(player, message, formWait)
-		if answered != opened {
+		// Opened from the phone while the form is up: in without pressing anything.
+		answered := showFormUntil(player, message, formWait, func() bool {
+			_, open, _ := check(token)
+			return open
+		})
+		if answered == autoOpened {
+			log.Info("accès ouvert pendant le formulaire : entrée automatique")
+		} else if answered != opened {
 			log.Info("joueur renvoyé au menu", "formulaire", answered)
 			goodbye(player, "")
 			return
