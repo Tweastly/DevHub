@@ -105,7 +105,11 @@ async fn ready(st: &AppState) -> Option<SocketAddr> {
                 }
                 Err(e) => tracing::warn!("porte Bedrock : {CONTROL} indisponible ({e})"),
             }
-            tokio::spawn(supervise(ip, key));
+            // The width of DevHub's QR codes (quiet zone included): the gate's pack draws
+            // that size only (`bedrock-gate/drawn.go`). Every code has the same length.
+            let qr = super::qr::Qr::new(&super::qr_text(st.cfg.origin.trim_end_matches('/'), "K7F3QZ"), 2)
+                .map_or(0, |q| q.width);
+            tokio::spawn(supervise(ip, key, qr));
             true
         })
         .await;
@@ -132,7 +136,7 @@ fn which(name: &str) -> Option<std::path::PathBuf> {
     })
 }
 
-async fn supervise(ip: IpAddr, key: String) {
+async fn supervise(ip: IpAddr, key: String, qr: usize) {
     let mut wait = 1;
     loop {
         let started = std::time::Instant::now();
@@ -148,6 +152,8 @@ async fn supervise(ip: IpAddr, key: String) {
                 &key,
                 "-devhub",
                 CONTROL,
+                "-qr",
+                &qr.to_string(),
             ])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

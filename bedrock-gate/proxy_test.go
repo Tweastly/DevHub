@@ -5,10 +5,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/aes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
@@ -519,7 +521,7 @@ func TestTheProxiedPackLeavesTheGameServersFormsAlone(t *testing.T) {
 		t.Fatal("the game's font would change for the whole game")
 	}
 	ui := string(files["ui/server_form.json"])
-	for _, want := range []string{"devhub_or_long_form", "game@server_form.long_form", "(#title_text = 'devhub.title')", "(#title_text = 'devhub.transfer.title')", `"custom_form": "@server_form.custom_form"`} {
+	for _, want := range []string{"devhub_or_long_form", "game@server_form.long_form", "(#title_text = 'devhub.title')", "(#title_text = 'devhub.transfer.title')", `"custom_form":"@server_form.custom_form"`} {
 		if !strings.Contains(ui, want) {
 			t.Fatalf("server_form.json lacks %q", want)
 		}
@@ -546,7 +548,71 @@ func packContents(t *testing.T, p *resource.Pack) map[string][]byte {
 		files[f.Name], _ = io.ReadAll(r)
 		_ = r.Close()
 	}
-	return files
+	return decryptPack(t, p.ContentKey(), files)
+}
+
+// decryptPack reads an encrypted pack as the game does: contents.json, after its 256-byte
+// header, decrypted with the pack's key, then each file with its own key.
+func decryptPack(t *testing.T, key string, files map[string][]byte) map[string][]byte {
+	t.Helper()
+	contents, ok := files["contents.json"]
+	if !ok || len(key) != 32 || len(contents) < 256 {
+		t.Fatalf("not an encrypted pack (key %q)", key)
+	}
+	var list struct {
+		Content []struct{ Path, Key string }
+	}
+	if err := json.Unmarshal(uncfb8(key, contents[256:]), &list); err != nil {
+		t.Fatalf("contents.json: %v", err)
+	}
+	out := map[string][]byte{"manifest.json": files["manifest.json"]}
+	for _, e := range list.Content {
+		data, ok := files[e.Path]
+		if !ok {
+			t.Fatalf("%s listed but not in the pack", e.Path)
+		}
+		out[e.Path] = uncfb8(e.Key, data)
+	}
+	if len(out) != len(files)-1 {
+		t.Fatalf("%d files, %d listed", len(files), len(out))
+	}
+	return out
+}
+
+// uncfb8 decrypts AES-256-CFB8, the IV being the key's first 16 bytes.
+func uncfb8(key string, data []byte) []byte {
+	block, err := aes.NewCipher([]byte(key))
+	if err != nil {
+		panic(err)
+	}
+	reg := []byte(key[:16])
+	out := make([]byte, len(data))
+	stream := make([]byte, aes.BlockSize)
+	for i, c := range data {
+		block.Encrypt(stream, reg)
+		out[i] = c ^ stream[0]
+		copy(reg, reg[1:])
+		reg[len(reg)-1] = c
+	}
+	return out
+}
+
+// packZip is the pack's files, decrypted, as a zip to open by name.
+func packZip(t *testing.T, p *resource.Pack) *zip.Reader {
+	t.Helper()
+	files := packContents(t, p)
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, data := range files {
+		f, _ := w.Create(name)
+		_, _ = f.Write(data)
+	}
+	_ = w.Close()
+	z, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return z
 }
 
 // « /logout » in game closes the player's access and sends them back to the portal; the
@@ -727,7 +793,7 @@ func TestTheQRCodeRenewsWhileTheFormIsUp(t *testing.T) {
 		return first != nil
 	})
 	if strings.Contains(string(first.FormData), "devhub:timer") {
-		t.Fatal("a countdown without a link: no QR code to renew")
+		t.Fatal("a picture of the countdown: the pack draws it")
 	}
 	start := time.Now()
 	closed := false
@@ -751,7 +817,7 @@ func TestTheQRCodeRenewsWhileTheFormIsUp(t *testing.T) {
 	if e := time.Since(start); e > 3*qrEvery {
 		t.Fatalf("renewed after %v", e)
 	}
-	for _, want := range []string{"https://dev.example.com/a/NEW001/b/qr.png", "https://dev.example.com/a/NEW001/b/link.png", `"devhub:timer"`, "https://dev.example.com/a/NEW001/b/timer.png?r=0", "button_open"} {
+	for _, want := range []string{"https://dev.example.com/a/NEW001/b/qr.png", "https://dev.example.com/a/NEW001/b/link.png", "button_open"} {
 		if !strings.Contains(string(next.FormData), want) {
 			t.Fatalf("the new form has no %s: %s", want, next.FormData)
 		}

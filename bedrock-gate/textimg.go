@@ -16,7 +16,6 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,7 +138,7 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 		case map[string]any:
 			for name, child := range v {
 				if l, ok := child.(map[string]any); ok && l["type"] == "label" {
-					img, err := labelImage(name, l, texts, files)
+					img, err := labelImage(name, l, texts, files, ui)
 					if err != nil && fail == nil {
 						fail = err
 					}
@@ -161,7 +160,7 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 		return nil, fail
 	}
 	// The countdown drawn by the pack, with nothing to download (`drawnCountdown`).
-	timerDrawn, err := drawnCountdown(texts, files, int(qrEvery/time.Second))
+	timerDrawn, err := drawnCountdown(texts, files, ui, int(qrEvery/time.Second))
 	if err != nil {
 		return nil, err
 	}
@@ -175,18 +174,21 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 				if c, ok := child.(map[string]any); ok {
 					if n, ok := c["devhub_carrier"].(string); ok {
 						box := carried(n, c["size"].([]any))
-						if n == "qr" || n == "timer" {
-							// Or drawn by the pack from the form's text (`drawnQR`,
-							// `drawnCountdown`).
-							drawn := []any{map[string]any{"drawn": timerDrawn}}
-							if n == "qr" {
-								drawn = drawnQR(files)
-							}
+						if n == "qr" {
+							// Or drawn by the pack from the form's text (`drawnQR`).
 							box["size"] = []any{"100%", "100%"}
 							box = map[string]any{
 								"type":     "panel",
 								"size":     c["size"],
-								"controls": append([]any{map[string]any{"carried": box}}, drawn...),
+								"controls": append([]any{map[string]any{"carried": box}}, drawnQR(ui, files)...),
+							}
+						}
+						if n == "timer" {
+							// Drawn by the pack only (`drawnCountdown`).
+							box = map[string]any{
+								"type":     "panel",
+								"size":     c["size"],
+								"controls": []any{map[string]any{"drawn": timerDrawn}},
 							}
 						}
 						for _, k := range []string{"layer", "anchor_from", "anchor_to", "offset"} {
@@ -232,12 +234,7 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 	for _, n := range []string{"qr", "link", "addr"} {
 		ui["devhub_carried_"+n] = carriedItem(n, loading[n])
 	}
-	timer, err := countdown(texts, files, ui, int(qrEvery/time.Second))
-	if err != nil {
-		return nil, err
-	}
-	ui["devhub_carried_timer"] = timer
-	return json.MarshalIndent(ui, "", "  ")
+	return json.Marshal(ui)
 }
 
 // countdownColor is the countdown's grey (the steps' text).
@@ -248,142 +245,6 @@ const timerScale = 0.9
 
 // clock is a countdown's time: « m:ss ».
 func clock(r int) string { return fmt.Sprintf("%d:%02d", r/60, r%60) }
-
-// timerGrid is how the countdown's picture (`timerPicture`) lays out its frames, one per
-// second: each fw × fh units (the widest time), cols to a row, period+1 frames.
-func timerGrid(period int) (fw, fh, cols, rows int, err error) {
-	widest, ww := "0", 0
-	for d := 0; d <= 9; d++ {
-		_, w, _, err := textImage(fmt.Sprint(d), false, timerScale, 0, false)
-		if err != nil {
-			return 0, 0, 0, 0, err
-		}
-		if w > ww {
-			widest, ww = fmt.Sprint(d), w
-		}
-	}
-	text := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return rune(widest[0])
-		}
-		return r
-	}, clock(period))
-	if _, fw, fh, err = textImage(text, false, timerScale, 0, false); err != nil {
-		return 0, 0, 0, 0, err
-	}
-	fw++
-	cols = max(1, min(period+1, 4000/(fw*textScale)))
-	rows = (period + cols) / cols
-	return fw, fh, cols, rows, nil
-}
-
-// timerPictures keeps the countdown's pictures already drawn, by time left.
-var timerPictures sync.Map
-
-// timerPicture is the countdown's picture for a form shown r seconds before its QR code
-// renews: frame k (`timerGrid`) reads r-k seconds, then 0:00. The pack shows one frame at a
-// time, one more each second (`countdown`).
-func timerPicture(r, period int) ([]byte, error) {
-	r = min(max(r, 0), period)
-	if b, ok := timerPictures.Load(r); ok {
-		return b.([]byte), nil
-	}
-	fw, fh, cols, rows, err := timerGrid(period)
-	if err != nil {
-		return nil, err
-	}
-	loadFonts()
-	if fonts[0] == nil {
-		return nil, fmt.Errorf("no font")
-	}
-	size := bodyEm * timerScale * textScale
-	face, err := opentype.NewFace(fonts[0], &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
-	if err != nil {
-		return nil, err
-	}
-	defer face.Close()
-	img := image.NewNRGBA(image.Rect(0, 0, cols*fw*textScale, rows*fh*textScale))
-	d := &font.Drawer{Dst: img, Src: image.NewUniform(color.NRGBA{255, 255, 255, 255}), Face: face}
-	m := face.Metrics()
-	lineH := int(math.Ceil(size * 1.3))
-	pad := (lineH - (m.Ascent + m.Descent).Ceil()) / 2
-	for k := 0; k <= period; k++ {
-		x, y := k%cols*fw*textScale, k/cols*fh*textScale
-		d.Dot = fixed.Point26_6{X: fixed.I(x), Y: fixed.I(y+pad) + m.Ascent}
-		d.DrawString(clock(max(r-k, 0)))
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return nil, err
-	}
-	timerPictures.Store(r, buf.Bytes())
-	return buf.Bytes(), nil
-}
-
-// countdown is the item of the countdown under the QR code (`devhub:timer`, a form whose QR
-// code renews itself, `showFormUntil`): « Nouveau code dans m:ss », down to 0:00, in the
-// game itself (a form can't change once shown; a new one each second would blink). The
-// time left when the form opens is the player's own: the picture DevHub serves for it
-// (`timerPicture`, the button's image) holds every second's frame, and the pack moves it
-// one frame each second behind a window one frame large (offset animations, added to ui).
-func countdown(texts map[string]string, files map[string][]byte, ui map[string]any, period int) (map[string]any, error) {
-	period = max(period, 1)
-	data, pw, h, err := textImage(texts["devhub.renew"]+" ", false, timerScale, 0, false)
-	if err != nil {
-		return nil, err
-	}
-	files["textures/devhub/t/renew.png"] = data
-	fw, fh, cols, rows, err := timerGrid(period)
-	if err != nil {
-		return nil, err
-	}
-	for k := 0; k <= period; k++ {
-		at := []any{-(k % cols) * fw, -(k / cols) * fh}
-		anim := map[string]any{"anim_type": "offset", "from": at, "to": at, "duration": 1.0}
-		if k < period {
-			anim["next"] = fmt.Sprintf("@server_form.devhub_cd_%d", k+1)
-		} else {
-			anim["duration"] = 86400.0 // 0:00 until the form goes
-		}
-		ui[fmt.Sprintf("devhub_cd_%d", k)] = anim
-	}
-	strip := map[string]any{
-		"type":        "image",
-		"size":        []any{cols * fw, rows * fh},
-		"anchor_from": "top_left",
-		"anchor_to":   "top_left",
-		"offset":      "@server_form.devhub_cd_0",
-		"color":       countdownColor,
-		"bindings":    carriedImage(),
-	}
-	return map[string]any{
-		"type": "panel",
-		"size": []any{"100%", "100%"},
-		"bindings": []any{
-			map[string]any{"binding_type": "collection_details", "binding_collection_name": "form_buttons"},
-			map[string]any{"binding_name": "#form_button_text", "binding_type": "collection", "binding_collection_name": "form_buttons"},
-			map[string]any{"binding_type": "view", "source_property_name": "(#form_button_text = 'devhub:timer')", "target_property_name": "#visible"},
-		},
-		"controls": []any{map[string]any{"devhub_cd_row": map[string]any{
-			"type":        "stack_panel",
-			"orientation": "horizontal",
-			"size":        []any{pw + fw, max(h, fh)},
-			"anchor_from": "center",
-			"anchor_to":   "center",
-			"controls": []any{
-				map[string]any{"devhub_cd_prefix": map[string]any{
-					"type": "image", "texture": "textures/devhub/t/renew", "size": []any{pw, h}, "color": countdownColor,
-				}},
-				map[string]any{"devhub_cd_window": map[string]any{
-					"type":           "panel",
-					"size":           []any{fw, fh},
-					"clips_children": true,
-					"controls":       []any{map[string]any{"devhub_cd_strip": strip}},
-				}},
-			},
-		}}},
-	}, nil
-}
 
 // recolor draws a white text image in c (its alpha kept).
 func recolor(data []byte, c color.NRGBA) ([]byte, error) {
@@ -411,7 +272,7 @@ var buttonImages = map[string]string{"open": "devhub.open", "close": "devhub.clo
 
 func buttonText(name string) string { return "textures/devhub/t/button_" + name }
 
-func labelImage(name string, l map[string]any, texts map[string]string, files map[string][]byte) (map[string]any, error) {
+func labelImage(name string, l map[string]any, texts map[string]string, files map[string][]byte, ui map[string]any) (map[string]any, error) {
 	text, _ := l["text"].(string)
 	keep := func(img map[string]any, keys ...string) map[string]any {
 		for _, k := range keys {
@@ -475,7 +336,7 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 		if u.kind == "link" {
 			// Or drawn by the pack from the form's text (`drawnLink`), with nothing to
 			// download.
-			drawn, err := drawnLink(u.width, h, l["color"], files)
+			drawn, err := drawnLink(ui, u.width, h, l["color"], files)
 			if err != nil {
 				return nil, err
 			}
@@ -620,13 +481,6 @@ func carriedImage() []any {
 // picture draws a player's own text (kind "link" or "addr") as the pack's box expects it:
 // as wide as the box, the text at the left (or centered), made smaller if it doesn't fit.
 func picture(kind, text string) ([]byte, error) {
-	if kind == "timer" {
-		r, err := strconv.Atoi(text)
-		if err != nil {
-			return nil, err
-		}
-		return timerPicture(r, int(qrEvery/time.Second))
-	}
 	for _, u := range pictures {
 		if u.kind != kind {
 			continue
