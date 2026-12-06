@@ -434,6 +434,7 @@ async fn java_proxy(
         }),
         forward,
         session: proxy::MOJANG.to_string(),
+        pack: gate::java_pack(&st, &t.container).await,
     };
     tracing::info!(
         "porte Java (proxy) : connexion sur le port {}",

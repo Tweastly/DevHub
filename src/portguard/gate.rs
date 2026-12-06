@@ -335,6 +335,22 @@ pub async fn java_front(st: &AppState, container: &str) -> Option<bool> {
     v
 }
 
+/// The pack a Java server behind the gate declares in its `server.properties`, which the
+/// portal offers with its own (one reload in the game, Mathéo).
+pub async fn java_pack(
+    st: &AppState,
+    container: &str,
+) -> Option<crate::portguard::reply::java::proxy::ServerPack> {
+    let b = tokio::time::timeout(
+        Duration::from_secs(3),
+        docker::read_file(&st.docker, container, "/data/server.properties"),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    crate::portguard::reply::java::proxy::ServerPack::from_properties(&String::from_utf8_lossy(&b))
+}
+
 /// `bungeecord: true` under `settings:` of a `spigot.yml`.
 pub fn bungeecord_forwarding(yml: &str) -> bool {
     yml.lines().any(|l| {
