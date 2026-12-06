@@ -56,6 +56,11 @@ const WHEEL_ARC: &str = "#2B1A10";
 const LOGO: char = '\u{E001}';
 const QR_CARD: char = '\u{E002}';
 const LINK_BOX: char = '\u{E003}';
+/// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
+/// opens the link (`open_url` click in the text; the dialog's own button stays below).
+const OPEN_PILL: char = '\u{E009}';
+const PILL_W: f32 = 46.0;
+const PILL_X: f32 = L - 1.0 - 3.0 - PILL_W;
 const OPEN_BUTTON: char = '\u{E004}';
 /// The open button while DevHub waits for access (darker, a wheel turning in it, no text,
 /// like the Bedrock gate's), and its wheel: drawn still before 1.21.9.
@@ -317,6 +322,13 @@ fn glyph(c: char) -> Option<Glyph> {
             h: 19.0,
             ascent: 13,
         },
+        // Inside the link box: 3 from its top and bottom.
+        OPEN_PILL => Glyph {
+            file: "pill",
+            w: PILL_W,
+            h: 13.0,
+            ascent: 10,
+        },
         // A whole button (20 high; its label's row starts 6 below its top).
         // Behind a button's label: the whole button.
         OPEN_BUTTON | BUSY_BUTTON => Glyph {
@@ -547,7 +559,7 @@ impl Cell {
 }
 
 /// The texts, in French and in English: the game shows those of its language.
-pub const TEXTS: [(&str, &str, &str); 11] = [
+pub const TEXTS: [(&str, &str, &str); 12] = [
     ("devhub.title", "Serveur privé", "Private server"),
     (
         "devhub.intro1",
@@ -575,6 +587,7 @@ pub const TEXTS: [(&str, &str, &str); 11] = [
         "The game lets you in by itself",
     ),
     ("devhub.link", "Ouvrir le lien", "Open the link"),
+    ("devhub.open_short", "Ouvrir ›", "Open ›"),
     ("devhub.open", "J'ai ouvert l'accès", "I've opened access"),
     ("devhub.close", "Fermer", "Close"),
     (
@@ -619,6 +632,12 @@ fn cells() -> Vec<Cell> {
         step("devhub.step1"),
         step("devhub.step2"),
         step("devhub.step3"),
+        Cell {
+            key: "devhub.open_short",
+            font: Font::Sans,
+            span: (PILL_X, PILL_X + PILL_W),
+            centred: true,
+        },
     ]
 }
 
@@ -691,6 +710,13 @@ impl Row {
         self.x = c.span.1;
         self
     }
+    /// Clicking the pieces from `from` on opens `url`.
+    fn opens(mut self, from: usize, url: &str) -> Row {
+        for p in &mut self.parts[from..] {
+            p["click_event"] = json!({ "action": "open_url", "url": url });
+        }
+        self
+    }
     fn end(mut self) -> Vec<Value> {
         self.to(W);
         self.parts
@@ -718,10 +744,18 @@ pub fn grid(r: &Refusal) -> Value {
         Row::new().cell("devhub.intro1", DIM, r).end(),
         Row::new().cell("devhub.intro2", DIM, r).end(),
         Row::new().end(),
-        Row::new()
-            .glyph(0.0, LINK_BOX, L - 1.0)
-            .text(LINK_PAD, link, Font::Sans, "white")
-            .end(),
+        {
+            let mut row =
+                Row::new()
+                    .glyph(0.0, LINK_BOX, L - 1.0)
+                    .text(LINK_PAD, link, Font::Sans, "white");
+            row.to(PILL_X);
+            let from = row.parts.len();
+            row.glyph(PILL_X, OPEN_PILL, PILL_W)
+                .cell("devhub.open_short", TEXT, r)
+                .opens(from, &r.link)
+                .end()
+        },
         Row::new().end(),
         Row::new()
             .glyph(0.0, STEPS[0], 11.0)
@@ -886,6 +920,7 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
         LOGO,
         QR_CARD,
         LINK_BOX,
+        OPEN_PILL,
         OPEN_BUTTON,
         BUSY_BUTTON,
         WHEEL,
@@ -911,6 +946,10 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
     add(
         "assets/devhub/textures/font/box.png",
         panel_png(L - 1.0, 19.0, "#1B1B1B", "#2E2E2E"),
+    );
+    add(
+        "assets/devhub/textures/font/pill.png",
+        panel_png(PILL_W, 13.0, "#2A2A2A", "#444444"),
     );
     add(
         "assets/devhub/textures/font/open.png",
@@ -1127,6 +1166,28 @@ mod tests {
     /// The buttons: the dialog's own, side by side, orange behind « J'ai ouvert l'accès »
     /// (as wide as the button, label centred) or the wheel, the link opened by the game,
     /// and nothing at the bottom.
+    #[test]
+    fn the_link_box_ends_with_an_open_button() {
+        let r = refusal();
+        let g = grid(&r);
+        let parts = g["extra"].as_array().unwrap();
+        let clicks: Vec<&Value> = parts
+            .iter()
+            .filter(|p| p.get("click_event").is_some())
+            .collect();
+        // The picture, the step back to its start, and its label.
+        assert_eq!(clicks.len(), 3);
+        assert_eq!(clicks[0]["text"], OPEN_PILL.to_string());
+        assert_eq!(clicks[2]["translate"], "devhub.open_short");
+        for c in clicks {
+            assert_eq!(c["click_event"]["action"], "open_url");
+            assert_eq!(c["click_event"]["url"], r.link.as_str());
+        }
+        // Inside the box, after the link.
+        assert!(PILL_X > LINK_PAD + Font::Sans.width(r.short()) + 4.0);
+        assert!(PILL_X + PILL_W < L - 1.0);
+    }
+
     #[test]
     fn the_buttons_are_the_dialogs_own() {
         let r = refusal();
