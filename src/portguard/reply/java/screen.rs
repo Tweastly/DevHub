@@ -1,0 +1,1050 @@
+//! The gate's full-screen menu for a refused Java player, like the Bedrock gate's: the
+//! dialog of the configuration phase (no world: the whole screen is DevHub's), in two
+//! columns, with the texts on the left and the QR code on a card on the right.
+//!
+//! A dialog stacks its texts and centres each line, so the two columns are laid out by
+//! hand, on the 9-pixel rows of one text: every row is exactly `W` wide, made of the pack's
+//! own fonts (Instrument Sans and JetBrains Mono as TrueType, DevHub's pictures as bitmap
+//! glyphs) and of space characters of known widths (`pad`) that put each piece at its place.
+//! A text in the game's language comes from the pack's language files, padded there for
+//! that language (`Cell`), so the row keeps its width whatever the language. Widths are
+//! those the game computes: each font's advances (`Ttf`), rounded to the pixel at the
+//! size it draws at (`SIZE` × `OVERSAMPLE`).
+
+use super::super::Refusal;
+use crate::portguard::qr::{rgba_png, Qr};
+use serde_json::{json, Value};
+use std::sync::LazyLock;
+
+/// Width of the left column, the gap, the card (GUI pixels), and of every row.
+const L: f32 = 236.0;
+const G: f32 = 20.0;
+const CARD: f32 = 144.0;
+const W: f32 = L + G + CARD;
+/// Where the steps' texts start (after their numbered circle) and the link (in its box).
+const STEP_TEXT: f32 = 17.0;
+const LINK_PAD: f32 = 8.0;
+/// The pictures are drawn at 4 texture pixels per GUI pixel: 1:1 at GUI scale 4 (1080p).
+const TEX: usize = 4;
+const OVERSAMPLE: f32 = 4.0;
+
+pub const ORANGE: &str = "#E0844F";
+const TEXT: &str = "#ECECEC";
+const DIM: &str = "#A9A9A9";
+const STEP: &str = "#C9C9C9";
+const DARK: &str = "#1A1A1A";
+
+// Bitmap glyphs (in every font of the pack, before the TrueType one).
+const LOGO: char = '\u{E001}';
+const QR_CARD: char = '\u{E002}';
+const LINK_BOX: char = '\u{E003}';
+const OPEN_BUTTON: char = '\u{E004}';
+const STEPS: [char; 3] = ['\u{E011}', '\u{E012}', '\u{E013}'];
+
+/// A font of the pack: its id, its TrueType file and the size it is drawn at.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Font {
+    Sans,
+    Title,
+    Mono,
+}
+
+impl Font {
+    fn id(self) -> &'static str {
+        match self {
+            Font::Sans => "devhub:sans",
+            Font::Title => "devhub:title",
+            Font::Mono => "devhub:mono",
+        }
+    }
+    fn size(self) -> f32 {
+        match self {
+            Font::Sans => 9.0,
+            Font::Title => 22.0,
+            Font::Mono => 10.0,
+        }
+    }
+    fn file(self) -> &'static str {
+        match self {
+            Font::Sans => "instrument-sans.ttf",
+            Font::Title => "instrument-sans-bold.ttf",
+            Font::Mono => "jetbrains-mono.ttf",
+        }
+    }
+    fn ttf(self) -> &'static Ttf {
+        static SANS: LazyLock<Ttf> = LazyLock::new(|| {
+            Ttf::new(include_bytes!(
+                "../../../../assets/minecraft/instrument-sans.ttf"
+            ))
+        });
+        static BOLD: LazyLock<Ttf> = LazyLock::new(|| {
+            Ttf::new(include_bytes!(
+                "../../../../assets/minecraft/instrument-sans-bold.ttf"
+            ))
+        });
+        static MONO: LazyLock<Ttf> = LazyLock::new(|| {
+            Ttf::new(include_bytes!(
+                "../../../../assets/minecraft/jetbrains-mono.ttf"
+            ))
+        });
+        match self {
+            Font::Sans => &SANS,
+            Font::Title => &BOLD,
+            Font::Mono => &MONO,
+        }
+    }
+    fn bytes(self) -> &'static [u8] {
+        self.ttf().data
+    }
+
+    /// The width the game gives a text in this font (GUI pixels): pads count for theirs.
+    pub fn width(self, s: &str) -> f32 {
+        let px = (self.size() * OVERSAMPLE).round();
+        s.chars()
+            .map(|c| match space(c) {
+                Some(w) => w,
+                None => match glyph(c) {
+                    Some(g) => g.advance(),
+                    None => {
+                        let t = self.ttf();
+                        (t.advance(c) as f32 * px / t.upem as f32).round() / OVERSAMPLE
+                    }
+                },
+            })
+            .sum()
+    }
+}
+
+// ---------- TrueType: just enough to read advances ----------
+
+/// A TrueType font's advances: `cmap` (format 4) and `hmtx`.
+pub struct Ttf {
+    data: &'static [u8],
+    upem: u16,
+    hmetrics: u16,
+    hmtx: usize,
+    cmap: usize,
+}
+
+impl Ttf {
+    fn new(data: &'static [u8]) -> Ttf {
+        let u16_at = |o: usize| u16::from_be_bytes([data[o], data[o + 1]]);
+        let u32_at =
+            |o: usize| u32::from_be_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+        let table = |tag: &[u8; 4]| {
+            (0..u16_at(4) as usize)
+                .map(|i| 12 + 16 * i)
+                .find(|&r| &data[r..r + 4] == tag)
+                .map(|r| u32_at(r + 8) as usize)
+                .expect("a TrueType table")
+        };
+        let cmap = table(b"cmap");
+        let sub = (0..u16_at(cmap + 2) as usize)
+            .map(|i| cmap + 4 + 8 * i)
+            .find(|&r| u16_at(r) == 3 && u16_at(r + 2) == 1)
+            .map(|r| cmap + u32_at(r + 4) as usize)
+            .expect("a Unicode cmap");
+        Ttf {
+            data,
+            upem: u16_at(table(b"head") + 18),
+            hmetrics: u16_at(table(b"hhea") + 34),
+            hmtx: table(b"hmtx"),
+            cmap: sub,
+        }
+    }
+
+    fn u16(&self, o: usize) -> u16 {
+        u16::from_be_bytes([self.data[o], self.data[o + 1]])
+    }
+
+    fn glyph_id(&self, c: char) -> u16 {
+        let c = c as u32;
+        if c > 0xffff {
+            return 0;
+        }
+        let c = c as u16;
+        let t = self.cmap;
+        let segs = self.u16(t + 6) as usize / 2;
+        let ends = t + 14;
+        let starts = ends + 2 * segs + 2;
+        let deltas = starts + 2 * segs;
+        let ranges = deltas + 2 * segs;
+        for i in 0..segs {
+            if self.u16(ends + 2 * i) < c {
+                continue;
+            }
+            let start = self.u16(starts + 2 * i);
+            if start > c {
+                return 0;
+            }
+            let delta = self.u16(deltas + 2 * i);
+            let range = self.u16(ranges + 2 * i) as usize;
+            if range == 0 {
+                return c.wrapping_add(delta);
+            }
+            let at = ranges + 2 * i + range + 2 * (c - start) as usize;
+            let g = self.u16(at);
+            return if g == 0 { 0 } else { g.wrapping_add(delta) };
+        }
+        0
+    }
+
+    /// Advance of a character, in font units.
+    pub fn advance(&self, c: char) -> u16 {
+        let g = self.glyph_id(c).min(self.hmetrics - 1);
+        self.u16(self.hmtx + 4 * g as usize)
+    }
+
+    /// Whether the font draws this character.
+    pub fn has(&self, c: char) -> bool {
+        self.glyph_id(c) != 0
+    }
+}
+
+// ---------- Space characters ----------
+
+/// The pack's space characters: U+F800… move right by 2^(k−2) (¼ to 256 pixels), U+F810…
+/// move left by as much.
+const SPACE_STEPS: u32 = 11;
+
+fn space(c: char) -> Option<f32> {
+    let c = c as u32;
+    let step = |k: u32| 2f32.powi(k as i32 - 2);
+    match c {
+        0xF800..=0xF80A => Some(step(c - 0xF800)),
+        0xF810..=0xF81A => Some(-step(c - 0xF810)),
+        _ => None,
+    }
+}
+
+/// Characters that move by `w` pixels (rounded to the quarter).
+pub fn pad(w: f32) -> String {
+    let mut q = (w * 4.0).round() as i64;
+    let base = if q < 0 { 0xF810 } else { 0xF800 };
+    q = q.abs();
+    let mut out = String::new();
+    for k in (0..SPACE_STEPS).rev() {
+        let n = 1i64 << k;
+        while q >= n {
+            out.push(char::from_u32(base + k).unwrap());
+            q -= n;
+        }
+    }
+    out
+}
+
+fn space_provider() -> Value {
+    let mut advances = serde_json::Map::new();
+    for k in 0..SPACE_STEPS {
+        for (base, sign) in [(0xF800u32, 1.0f32), (0xF810, -1.0)] {
+            let c = char::from_u32(base + k).unwrap();
+            advances.insert(c.to_string(), json!(sign * 2f32.powi(k as i32 - 2)));
+        }
+    }
+    json!({ "type": "space", "advances": advances })
+}
+
+// ---------- Pictures ----------
+
+/// A bitmap glyph: its picture's file, its size on screen and how far it rises above the
+/// baseline (a line's text sits on pixel 7 of its 9).
+struct Glyph {
+    file: &'static str,
+    w: f32,
+    h: f32,
+    ascent: i32,
+}
+
+impl Glyph {
+    /// The game moves on by the picture's width, plus one pixel.
+    fn advance(&self) -> f32 {
+        self.w + 1.0
+    }
+}
+
+fn glyph(c: char) -> Option<Glyph> {
+    Some(match c {
+        // Over rows 0 and 1, on row 1.
+        LOGO => Glyph {
+            file: "logo",
+            w: 18.0,
+            h: 18.0,
+            ascent: 16,
+        },
+        // From row 0 down to its row (15): its bottom on the row's bottom.
+        QR_CARD => Glyph {
+            file: "card",
+            w: CARD,
+            h: CARD,
+            ascent: CARD as i32 - 2,
+        },
+        // Centred on the text of its row. Its width is the link's (`link_box`): the rows
+        // use that one.
+        LINK_BOX => Glyph {
+            file: "box",
+            w: 0.0,
+            h: 17.0,
+            ascent: 12,
+        },
+        // The whole button (20 high; its label's row starts 6 below its top).
+        OPEN_BUTTON => Glyph {
+            file: "open",
+            w: BUTTON,
+            h: 20.0,
+            ascent: 13,
+        },
+        c if STEPS.contains(&c) => Glyph {
+            file: ["step1", "step2", "step3"][STEPS.iter().position(|&s| s == c).unwrap()],
+            w: 11.0,
+            h: 11.0,
+            ascent: 9,
+        },
+        _ => return None,
+    })
+}
+
+const BUTTON: f32 = 150.0;
+
+/// The width of the link's box.
+fn link_box(link: &str) -> f32 {
+    (Font::Mono.width(link) + 2.0 * LINK_PAD).round()
+}
+
+/// RGBA pixels, painted with rounded rectangles.
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<[u8; 4]>,
+}
+
+fn rgb(hex: &str) -> [u8; 3] {
+    let h = hex.trim_start_matches('#');
+    let v = u32::from_str_radix(h, 16).unwrap_or(0);
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize) -> Canvas {
+        Canvas {
+            w,
+            h,
+            px: vec![[0; 4]; w * h],
+        }
+    }
+
+    /// A rounded rectangle (texture pixels), edges smoothed (4×4 samples a pixel).
+    fn round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: [u8; 3]) {
+        let inside = |px: f32, py: f32| {
+            let cx = px.clamp(x + r, x + w - r);
+            let cy = py.clamp(y + r, y + h - r);
+            (px - cx).powi(2) + (py - cy).powi(2) <= r * r
+                && px >= x
+                && px <= x + w
+                && py >= y
+                && py <= y + h
+        };
+        let (x0, y0) = (x.floor().max(0.0) as usize, y.floor().max(0.0) as usize);
+        let (x1, y1) = (
+            ((x + w).ceil() as usize).min(self.w),
+            ((y + h).ceil() as usize).min(self.h),
+        );
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let mut n = 0;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        n += inside(
+                            px as f32 + (sx as f32 + 0.5) / 4.0,
+                            py as f32 + (sy as f32 + 0.5) / 4.0,
+                        ) as u32;
+                    }
+                }
+                if n > 0 {
+                    self.blend(px, py, color, n as f32 / 16.0);
+                }
+            }
+        }
+    }
+
+    fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: [u8; 3]) {
+        for py in y..(y + h).min(self.h) {
+            for px in x..(x + w).min(self.w) {
+                self.blend(px, py, color, 1.0);
+            }
+        }
+    }
+
+    fn blend(&mut self, x: usize, y: usize, c: [u8; 3], a: f32) {
+        let d = &mut self.px[y * self.w + x];
+        let da = d[3] as f32 / 255.0;
+        let oa = a + da * (1.0 - a);
+        if oa <= 0.0 {
+            return;
+        }
+        for i in 0..3 {
+            d[i] = ((c[i] as f32 * a + d[i] as f32 * da * (1.0 - a)) / oa).round() as u8;
+        }
+        d[3] = (oa * 255.0).round() as u8;
+    }
+
+    fn png(&self) -> Vec<u8> {
+        rgba_png(self.w as u32, self.h as u32, &self.px.concat())
+    }
+}
+
+/// A box with a border: `border` color around, `fill` inside (texture pixels).
+fn bordered(c: &mut Canvas, w: f32, h: f32, r: f32, fill: &str, border: &str) {
+    let b = TEX as f32;
+    c.round_rect(0.0, 0.0, w, h, r, rgb(border));
+    c.round_rect(b, b, w - 2.0 * b, h - 2.0 * b, r - b, rgb(fill));
+}
+
+/// The QR code on a white square, on a dark card.
+fn card_png(qr_text: &str) -> Option<Vec<u8>> {
+    let q = Qr::new(qr_text, 0)?;
+    let s = CARD as usize * TEX;
+    let mut c = Canvas::new(s, s);
+    bordered(
+        &mut c,
+        s as f32,
+        s as f32,
+        15.0 * TEX as f32 / 2.0,
+        "#1B1B1B",
+        "#2A2A2A",
+    );
+    let inset = 12 * TEX;
+    let white = s - 2 * inset;
+    c.round_rect(
+        inset as f32,
+        inset as f32,
+        white as f32,
+        white as f32,
+        3.0 * TEX as f32,
+        [255; 3],
+    );
+    // Modules as large as fit with a margin of two on each side, centred.
+    let m = white / (q.width + 4);
+    let at = inset + (white - m * q.width) / 2;
+    for y in 0..q.width {
+        for x in 0..q.width {
+            if q.dark(x, y) {
+                c.rect(at + x * m, at + y * m, m, m, [0; 3]);
+            }
+        }
+    }
+    Some(c.png())
+}
+
+fn box_png(width: f32) -> Vec<u8> {
+    let (w, h) = (width as usize * TEX, 17 * TEX);
+    let mut c = Canvas::new(w, h);
+    bordered(
+        &mut c,
+        w as f32,
+        h as f32,
+        3.0 * TEX as f32,
+        "#1B1B1B",
+        "#2E2E2E",
+    );
+    c.png()
+}
+
+fn button_png(fill: &str, border: &str, w: usize, h: usize) -> Vec<u8> {
+    let mut c = Canvas::new(w * TEX, h * TEX);
+    bordered(
+        &mut c,
+        (w * TEX) as f32,
+        (h * TEX) as f32,
+        3.0 * TEX as f32,
+        fill,
+        border,
+    );
+    c.png()
+}
+
+fn solid_png(w: usize, h: usize, color: Option<&str>) -> Vec<u8> {
+    let mut c = Canvas::new(w, h);
+    if let Some(color) = color {
+        c.rect(0, 0, w, h, rgb(color));
+    }
+    c.png()
+}
+
+// ---------- Rows ----------
+
+/// A text of the pack's language files, laid out in a span of its row: padded so that it
+/// fills it (left-aligned, or centred), whatever its language.
+struct Cell {
+    key: &'static str,
+    font: Font,
+    span: (f32, f32),
+    centred: bool,
+}
+
+impl Cell {
+    fn value(&self, text: &str) -> String {
+        let room = self.span.1 - self.span.0 - self.font.width(text);
+        if self.centred {
+            let before = (room / 2.0 * 4.0).round() / 4.0;
+            format!("{}{text}{}", pad(before), pad(room - before))
+        } else {
+            format!("{text}{}", pad(room))
+        }
+    }
+}
+
+/// The texts, in French and in English: the game shows those of its language.
+pub const TEXTS: [(&str, &str, &str); 16] = [
+    ("devhub.title", "Serveur privé", "Private server"),
+    (
+        "devhub.intro1",
+        "Ce serveur est protégé par DevHub.",
+        "This server is protected by DevHub.",
+    ),
+    (
+        "devhub.intro2",
+        "Connecte-toi pour y entrer.",
+        "Sign in to join it.",
+    ),
+    (
+        "devhub.step1",
+        "Ouvre ce lien, ou scanne le QR code",
+        "Open this link, or scan the QR code",
+    ),
+    (
+        "devhub.step2",
+        "Connecte-toi et ouvre l'accès",
+        "Sign in and open access",
+    ),
+    (
+        "devhub.step3",
+        "Le jeu te fait entrer tout seul",
+        "The game lets you in by itself",
+    ),
+    (
+        "devhub.scan",
+        "Scanne avec ton téléphone",
+        "Scan with your phone",
+    ),
+    (
+        "devhub.wait",
+        "En attente de l'ouverture de l'accès…",
+        "Waiting for access to open…",
+    ),
+    (
+        "devhub.notyet",
+        "L'accès n'est pas encore ouvert.",
+        "Access isn't open yet.",
+    ),
+    ("devhub.open", "J'ai ouvert l'accès", "I've opened access"),
+    ("devhub.close", "Fermer", "Close"),
+    ("devhub.opened", "Accès ouvert !", "Access open!"),
+    (
+        "devhub.joining",
+        "Connexion au serveur… tu entres dans un instant.",
+        "Connecting to the server… you'll be in shortly.",
+    ),
+    ("devhub.connecting", "Connexion…", "Connecting…"),
+    (
+        "devhub.bye",
+        "Connecte-toi à DevHub :",
+        "Sign in to DevHub:",
+    ),
+    (
+        "devhub.back",
+        "Puis reviens et rejoins le serveur.",
+        "Then come back and join the server.",
+    ),
+];
+
+fn text_of(key: &str, french: bool) -> &'static str {
+    let t = TEXTS.iter().find(|t| t.0 == key).expect("a known text");
+    if french {
+        t.1
+    } else {
+        t.2
+    }
+}
+
+/// The open button's orange picture behind its label: centred on the button whatever the
+/// label's width (the label is centred, by its width).
+const OPEN_BG: Cell = Cell {
+    key: "devhub.open_bg",
+    font: Font::Sans,
+    span: (0.0, 0.0),
+    centred: false,
+};
+
+fn open_bg(label_w: f32) -> String {
+    let before = -(BUTTON - label_w) / 2.0;
+    format!(
+        "{}{OPEN_BUTTON}{}",
+        pad(before),
+        pad(-(BUTTON + 1.0) - before)
+    )
+}
+
+/// The cells of the menu.
+fn cells() -> Vec<Cell> {
+    let left = |key, font| Cell {
+        key,
+        font,
+        span: (0.0, L),
+        centred: false,
+    };
+    let step = |key| Cell {
+        key,
+        font: Font::Sans,
+        span: (STEP_TEXT, L),
+        centred: false,
+    };
+    vec![
+        left("devhub.title", Font::Title),
+        left("devhub.intro1", Font::Sans),
+        left("devhub.intro2", Font::Sans),
+        step("devhub.step1"),
+        step("devhub.step2"),
+        step("devhub.step3"),
+        Cell {
+            key: "devhub.scan",
+            font: Font::Sans,
+            span: (L + G, W),
+            centred: true,
+        },
+        left("devhub.wait", Font::Sans),
+        left("devhub.notyet", Font::Sans),
+    ]
+}
+
+/// The pack's language file: the texts, padded to their place.
+pub fn lang_file(french: bool) -> Vec<u8> {
+    let mut m = serde_json::Map::new();
+    for (key, f, e) in TEXTS {
+        m.insert(key.into(), (if french { f } else { e }).into());
+    }
+    for c in cells() {
+        m.insert(c.key.into(), c.value(text_of(c.key, french)).into());
+    }
+    let label = text_of("devhub.open", french);
+    m.insert(OPEN_BG.key.into(), open_bg(Font::Sans.width(label)).into());
+    Value::Object(m).to_string().into_bytes()
+}
+
+/// A text of the language files; `fallback`: the project's language, padded the same way.
+fn tr(key: &str, r: &Refusal) -> Value {
+    let fr = text_of(key, true);
+    let en = text_of(key, false);
+    let value = |t: &str| match cells().into_iter().find(|c| c.key == key) {
+        Some(c) => c.value(t),
+        None => t.to_string(),
+    };
+    json!({ "translate": key, "fallback": value(&r.say(fr, en)) })
+}
+
+/// One row of the menu: pieces put at their place, then padded to `W`.
+struct Row {
+    parts: Vec<Value>,
+    x: f32,
+}
+
+impl Row {
+    fn new() -> Row {
+        Row {
+            parts: Vec::new(),
+            x: 0.0,
+        }
+    }
+    fn to(&mut self, x: f32) {
+        if (x - self.x).abs() > 0.01 {
+            self.parts
+                .push(json!({ "text": pad(x - self.x), "font": Font::Sans.id() }));
+        }
+        self.x = x;
+    }
+    fn glyph(mut self, x: f32, c: char, width: f32) -> Row {
+        self.to(x);
+        self.parts
+            .push(json!({ "text": c.to_string(), "font": Font::Sans.id(), "color": "white" }));
+        self.x = x + width + 1.0;
+        self
+    }
+    fn text(mut self, x: f32, s: &str, font: Font, color: &str) -> Row {
+        self.to(x);
+        self.parts
+            .push(json!({ "text": s, "font": font.id(), "color": color }));
+        self.x = x + font.width(s);
+        self
+    }
+    fn cell(mut self, key: &str, color: &str, r: &Refusal) -> Row {
+        let c = cells().into_iter().find(|c| c.key == key).expect("a cell");
+        self.to(c.span.0);
+        let mut t = tr(key, r);
+        t["font"] = c.font.id().into();
+        t["color"] = color.into();
+        self.parts.push(t);
+        self.x = c.span.1;
+        self
+    }
+    fn end(mut self) -> Vec<Value> {
+        self.to(W);
+        self.parts
+    }
+}
+
+/// What the menu says at the bottom of the left column.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Status {
+    Waiting,
+    NotYet,
+}
+
+/// The menu's body: one text of 18 rows.
+pub fn grid(r: &Refusal, status: Status) -> Value {
+    let link = r.short();
+    let card = |row: Row| row.glyph(L + G, QR_CARD, CARD);
+    let rows: Vec<Vec<Value>> = vec![
+        Row::new().end(),
+        Row::new().glyph(0.0, LOGO, 18.0).end(),
+        Row::new().end(),
+        Row::new().end(),
+        Row::new().cell("devhub.title", TEXT, r).end(),
+        Row::new().end(),
+        Row::new().cell("devhub.intro1", DIM, r).end(),
+        Row::new().cell("devhub.intro2", DIM, r).end(),
+        Row::new().end(),
+        Row::new()
+            .glyph(0.0, LINK_BOX, link_box(link))
+            .text(LINK_PAD, link, Font::Mono, "white")
+            .end(),
+        Row::new().end(),
+        Row::new()
+            .glyph(0.0, STEPS[0], 11.0)
+            .cell("devhub.step1", STEP, r)
+            .end(),
+        Row::new().end(),
+        Row::new()
+            .glyph(0.0, STEPS[1], 11.0)
+            .cell("devhub.step2", STEP, r)
+            .end(),
+        Row::new().end(),
+        card(
+            Row::new()
+                .glyph(0.0, STEPS[2], 11.0)
+                .cell("devhub.step3", STEP, r),
+        )
+        .end(),
+        Row::new().end(),
+        match status {
+            Status::Waiting => Row::new().cell("devhub.wait", DIM, r),
+            Status::NotYet => Row::new().cell("devhub.notyet", ORANGE, r),
+        }
+        .cell("devhub.scan", DIM, r)
+        .end(),
+    ];
+    let mut extra = Vec::new();
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            extra.push(json!({ "text": "\n" }));
+        }
+        extra.extend(row);
+    }
+    json!({ "text": "", "extra": extra, "shadow_color": 0 })
+}
+
+/// The menu: no title (the whole screen is the body), the open button (orange) and Close.
+pub fn dialog(r: &Refusal, status: Status) -> Value {
+    let label = |key: &str, color: &str| {
+        let mut t = tr(key, r);
+        t["font"] = Font::Sans.id().into();
+        t["color"] = color.into();
+        t
+    };
+    let mut bg = json!({ "translate": OPEN_BG.key, "fallback": "" });
+    bg["font"] = Font::Sans.id().into();
+    bg["color"] = "white".into();
+    json!({
+        "type": "minecraft:confirmation",
+        "title": "",
+        "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 8, "contents": grid(r, status) }],
+        "can_close_with_escape": false,
+        "pause": false,
+        "after_action": "wait_for_response",
+        "yes": {
+            "label": { "text": "", "extra": [bg, label("devhub.open", DARK)], "shadow_color": 0 },
+            "width": BUTTON as i32,
+            "action": { "type": "minecraft:custom", "id": "devhub:open" },
+        },
+        "no": {
+            "label": { "text": "", "extra": [label("devhub.close", TEXT)], "shadow_color": 0 },
+            "width": BUTTON as i32,
+            "action": { "type": "minecraft:custom", "id": "devhub:close" },
+        },
+    })
+}
+
+/// Access is open: the player is sent to the server in a moment.
+pub fn opened(r: &Refusal) -> Value {
+    let line = |key: &str, font: Font, color: &str| {
+        let mut t = tr(key, r);
+        t["font"] = font.id().into();
+        t["color"] = color.into();
+        t
+    };
+    json!({
+        "type": "minecraft:notice",
+        "title": "",
+        "body": [{ "type": "minecraft:plain_message", "width": 300, "contents": { "text": "", "shadow_color": 0, "extra": [
+            { "text": format!("\n{LOGO}\n\n\n"), "font": Font::Sans.id(), "color": "white" },
+            line("devhub.opened", Font::Title, TEXT),
+            { "text": "\n\n" },
+            line("devhub.joining", Font::Sans, DIM),
+        ]}}],
+        "can_close_with_escape": false,
+        "pause": false,
+        "after_action": "wait_for_response",
+        "action": {
+            "label": { "text": "", "extra": [line("devhub.connecting", Font::Sans, TEXT)], "shadow_color": 0 },
+            "width": BUTTON as i32,
+            "action": { "type": "minecraft:custom", "id": "devhub:wait" },
+        },
+    })
+}
+
+// ---------- The pack ----------
+
+/// The pack's files: fonts, pictures, the game's own backgrounds and buttons made dark
+/// (only while the player is at the gate: the game drops the pack when they leave), and
+/// the language files.
+pub fn files(qr_text: &str, link: &str) -> Option<Vec<(String, Vec<u8>)>> {
+    let mut providers = vec![space_provider()];
+    let box_w = link_box(link);
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut add = |name: &str, data: Vec<u8>| out.push((name.to_string(), data));
+    for c in [
+        LOGO,
+        QR_CARD,
+        LINK_BOX,
+        OPEN_BUTTON,
+        STEPS[0],
+        STEPS[1],
+        STEPS[2],
+    ] {
+        let g = glyph(c).unwrap();
+        providers.push(json!({
+            "type": "bitmap",
+            "file": format!("devhub:font/{}.png", g.file),
+            "height": g.h as i32,
+            "ascent": g.ascent,
+            "chars": [c.to_string()],
+        }));
+    }
+    add(
+        "assets/devhub/textures/font/logo.png",
+        include_bytes!("../../../../assets/minecraft/logo.png").to_vec(),
+    );
+    add("assets/devhub/textures/font/card.png", card_png(qr_text)?);
+    add("assets/devhub/textures/font/box.png", box_png(box_w));
+    add(
+        "assets/devhub/textures/font/open.png",
+        button_png(ORANGE, ORANGE, BUTTON as usize, 20),
+    );
+    for (i, step) in [
+        include_bytes!("../../../../assets/minecraft/step1.png").as_slice(),
+        include_bytes!("../../../../assets/minecraft/step2.png"),
+        include_bytes!("../../../../assets/minecraft/step3.png"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add(
+            &format!("assets/devhub/textures/font/step{}.png", i + 1),
+            step.to_vec(),
+        );
+    }
+    for font in [Font::Sans, Font::Title, Font::Mono] {
+        let mut p = providers.clone();
+        if font != Font::Sans {
+            p.truncate(1); // spaces only: the pictures are written in the sans font
+        }
+        p.push(json!({
+            "type": "ttf",
+            "file": format!("devhub:{}", font.file()),
+            "size": font.size(),
+            "oversample": OVERSAMPLE,
+            "shift": [0, 0],
+        }));
+        let name = font.id().trim_start_matches("devhub:");
+        add(
+            &format!("assets/devhub/font/{name}.json"),
+            json!({ "providers": p }).to_string().into_bytes(),
+        );
+        add(
+            &format!("assets/devhub/font/{}", font.file()),
+            font.bytes().to_vec(),
+        );
+    }
+    // The game's screens behind the menu: plain dark, no panorama, no separators.
+    for i in 0..6 {
+        add(
+            &format!("assets/minecraft/textures/gui/title/background/panorama_{i}.png"),
+            solid_png(16, 16, Some("#121212")),
+        );
+    }
+    for name in [
+        "menu_background",
+        "menu_list_background",
+        "inworld_menu_background",
+        "inworld_menu_list_background",
+    ] {
+        add(
+            &format!("assets/minecraft/textures/gui/{name}.png"),
+            solid_png(16, 16, Some("#121212")),
+        );
+    }
+    for name in [
+        "header_separator",
+        "footer_separator",
+        "inworld_header_separator",
+        "inworld_footer_separator",
+    ] {
+        add(
+            &format!("assets/minecraft/textures/gui/{name}.png"),
+            solid_png(32, 2, None),
+        );
+    }
+    // Buttons: dark and rounded, outlined in orange under the pointer.
+    let meta = json!({ "gui": { "scaling": { "type": "nine_slice", "width": 200, "height": 20, "border": 4 } } })
+        .to_string()
+        .into_bytes();
+    for (name, fill, border) in [
+        ("button", "#1D1D1D", "#2E2E2E"),
+        ("button_highlighted", "#262626", ORANGE),
+        ("button_disabled", "#161616", "#232323"),
+    ] {
+        let base = format!("assets/minecraft/textures/gui/sprites/widget/{name}.png");
+        add(&base, button_png(fill, border, 200, 20));
+        add(&format!("{base}.mcmeta"), meta.clone());
+    }
+    let (fr, en) = (lang_file(true), lang_file(false));
+    add("assets/devhub/lang/en_us.json", en);
+    for l in ["fr_fr", "fr_ca", "fr_be", "fr_ch"] {
+        add(&format!("assets/devhub/lang/{l}.json"), fr.clone());
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal() -> Refusal {
+        Refusal {
+            link: "https://dev.example.com/a/K7F3QZ".into(),
+            qr: "DEV.EXAMPLE.COM/A/K7F3QZ".into(),
+            mysql: false,
+            lang: super::super::super::Lang::Fr,
+            watch: None,
+        }
+    }
+
+    #[test]
+    fn fonts_give_their_advances() {
+        assert_eq!(Font::Sans.ttf().advance('a'), 533);
+        assert_eq!(Font::Mono.ttf().advance('a'), 600);
+        // 600 units of 1000 at 10 × 4 pixels: 24 pixels, 6 on the GUI.
+        assert_eq!(Font::Mono.width("dev.example.com/a/K7F3QZ"), 24.0 * 6.0);
+        for t in TEXTS {
+            for s in [t.1, t.2] {
+                for c in s.chars() {
+                    assert!(Font::Sans.ttf().has(c), "{c:?} in {s}");
+                }
+            }
+        }
+        assert!(Font::Title.ttf().has('é'));
+    }
+
+    #[test]
+    fn pads_move_by_their_width() {
+        for w in [0.0, 0.25, 7.5, 17.0, -3.75, 236.0, -151.0, 399.0] {
+            assert_eq!(Font::Sans.width(&pad(w)), w, "{w}");
+        }
+    }
+
+    /// Every row is exactly `W` wide in both languages: the columns line up.
+    #[test]
+    fn every_row_is_as_wide_as_the_menu() {
+        let r = refusal();
+        for french in [true, false] {
+            let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
+            for status in [Status::Waiting, Status::NotYet] {
+                let g = grid(&r, status);
+                let mut widths = vec![0.0f32];
+                for part in g["extra"].as_array().unwrap() {
+                    if part["text"] == "\n" {
+                        widths.push(0.0);
+                        continue;
+                    }
+                    let font = [Font::Sans, Font::Title, Font::Mono]
+                        .into_iter()
+                        .find(|f| part["font"] == f.id())
+                        .unwrap();
+                    let s = match part["translate"].as_str() {
+                        Some(k) => lang[k].as_str().unwrap().to_string(),
+                        None => part["text"].as_str().unwrap().to_string(),
+                    };
+                    // The link's box is as wide as the link.
+                    let w = if s == LINK_BOX.to_string() {
+                        link_box(r.short()) + 1.0
+                    } else {
+                        font.width(&s)
+                    };
+                    *widths.last_mut().unwrap() += w;
+                }
+                assert_eq!(widths.len(), 18);
+                for (i, w) in widths.iter().enumerate() {
+                    assert!((w - W).abs() < 0.01, "row {i}: {w} ({french})");
+                }
+            }
+            // Each text fits in its span (no negative padding at its end).
+            for c in cells() {
+                let room = c.span.1 - c.span.0 - c.font.width(text_of(c.key, french));
+                assert!(room >= 0.0, "{} too wide by {}", c.key, -room);
+            }
+            // The orange picture is the button's width and the label stays centred.
+            let label = Font::Sans.width(text_of("devhub.open", french));
+            let bg = lang[OPEN_BG.key].as_str().unwrap();
+            assert!((Font::Sans.width(bg) + label - label).abs() < 0.3);
+            assert!(Font::Sans.width(bg).abs() < 0.3);
+        }
+    }
+
+    #[test]
+    fn the_pack_has_its_fonts_pictures_and_texts() {
+        let files = files("DEV.EXAMPLE.COM/A/K7F3QZ", "dev.example.com/a/K7F3QZ").unwrap();
+        let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
+        for n in [
+            "assets/devhub/font/sans.json",
+            "assets/devhub/font/instrument-sans.ttf",
+            "assets/devhub/textures/font/card.png",
+            "assets/minecraft/textures/gui/menu_background.png",
+            "assets/minecraft/textures/gui/sprites/widget/button.png.mcmeta",
+            "assets/devhub/lang/fr_fr.json",
+        ] {
+            assert!(names.contains(&n), "{n}");
+        }
+        let sans: Value = serde_json::from_slice(
+            &files
+                .iter()
+                .find(|f| f.0 == "assets/devhub/font/sans.json")
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        let p = sans["providers"].as_array().unwrap();
+        assert_eq!(p[0]["type"], "space");
+        assert_eq!(p.last().unwrap()["type"], "ttf");
+        let d = dialog(&refusal(), Status::Waiting).to_string();
+        assert!(d.contains("devhub:open") && d.contains("devhub:close") && d.contains(QR_CARD));
+        assert!(d.contains("dev.example.com/a/K7F3QZ"));
+    }
+}

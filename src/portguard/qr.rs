@@ -90,33 +90,23 @@ impl Qr {
     }
 }
 
-impl Qr {
-    /// The code as an RGBA PNG, `scale` pixels per module, black on white (a glyph of the
-    /// Java font pack, `reply::java`).
-    pub fn png_rgba(&self, scale: usize) -> Vec<u8> {
-        let size = self.width * scale;
-        let mut raw = Vec::with_capacity(size * (size * 4 + 1));
-        for y in 0..size {
-            raw.push(0); // filter: none
-            for x in 0..size {
-                let v = if self.dark(x / scale, y / scale) {
-                    0
-                } else {
-                    255
-                };
-                raw.extend([v, v, v, 255]);
-            }
-        }
-        png_of(size as u32, size as u32, 6, &raw)
+/// An RGBA PNG of `w` × `h` pixels (4 bytes each, row after row).
+pub(crate) fn rgba_png(w: u32, h: u32, px: &[u8]) -> Vec<u8> {
+    let row = w as usize * 4;
+    let mut raw = Vec::with_capacity((row + 1) * h as usize);
+    for r in px.chunks(row) {
+        raw.push(0); // filter: none
+        raw.extend_from_slice(r);
     }
+    png_of(w, h, 6, &raw)
 }
 
-/// A greyscale 8-bit PNG of already filtered rows, stored without compression (a few KB).
+/// A greyscale 8-bit PNG of already filtered rows.
 fn png(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
     png_of(w, h, 0, raw)
 }
 
-/// A PNG of already filtered rows (`color`: 0 greyscale, 6 RGBA, 8 bits), stored.
+/// A PNG of already filtered rows (`color`: 0 greyscale, 6 RGBA, 8 bits), deflated.
 fn png_of(w: u32, h: u32, color: u8, raw: &[u8]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::new();
@@ -124,22 +114,9 @@ fn png_of(w: u32, h: u32, color: u8, raw: &[u8]) -> Vec<u8> {
     ihdr.extend(h.to_be_bytes());
     ihdr.extend([8, color, 0, 0, 0]); // depth 8, colour type, deflate, no filter method, no interlace
     chunk(&mut out, b"IHDR", &ihdr);
-    // zlib: header, stored deflate blocks (at most 65535 bytes each), Adler-32.
-    let mut z = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
-    for (i, b) in blocks.iter().enumerate() {
-        z.push((i + 1 == blocks.len()) as u8);
-        let n = b.len() as u16;
-        z.extend(n.to_le_bytes());
-        z.extend((!n).to_le_bytes());
-        z.extend_from_slice(b);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &x in raw {
-        a = (a + x as u32) % 65521;
-        b = (b + a) % 65521;
-    }
-    z.extend(((b << 16) | a).to_be_bytes());
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, raw).expect("in memory");
+    let z = z.finish().expect("in memory");
     chunk(&mut out, b"IDAT", &z);
     chunk(&mut out, b"IEND", &[]);
     out

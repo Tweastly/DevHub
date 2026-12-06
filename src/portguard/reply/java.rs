@@ -1,12 +1,19 @@
 //! A refused Minecraft Java player, from 1.21.6 (protocol 771): instead of refusing at the
-//! login, DevHub takes them into the configuration phase, sends a small resource pack whose
-//! font has one character drawn as the QR code (served by DevHub, `pack`), then shows the
-//! message and that character in a dialog (the pack is loaded while connected; the game
-//! drops it once disconnected). Closing the dialog ends with the text on the disconnect
-//! screen. A refused or failed pack ends with the QR code in squares (`minecraft_disconnect`).
+//! login, DevHub acts as a server of its own. It takes them into the configuration phase,
+//! sends a resource pack made for them (served by DevHub, `pack`: DevHub's fonts, its
+//! pictures, the QR code, the game's backgrounds made dark), then shows a full-screen menu
+//! in two columns, like the Bedrock gate's (`screen`). While it is shown, DevHub watches
+//! the address: once it is opened (from a phone, by the QR code), or when the player says
+//! so, the game is sent back to the address they typed (Transfer packet), where DevHub now
+//! relays them to the server (`portguard`, the transfer marked as a plain login there, so the
+//! server needs no setting). The game drops the pack when it leaves. Closing the menu ends
+//! with the text on the disconnect screen. A refused or failed pack ends with the QR code in
+//! squares (`minecraft_disconnect`).
+
+mod screen;
 
 use super::{mc_string, minecraft_disconnect, packet, varint, Reader, Refusal};
-use crate::portguard::qr::{crc32, Qr};
+use crate::portguard::qr::crc32;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -14,25 +21,28 @@ use tokio::time::{timeout, Instant};
 
 /// First protocol with dialogs (1.21.6), and the configuration packets below.
 pub const FIRST: i32 = 771;
-/// The character of the pack's font drawn as the QR code.
-pub const GLYPH: char = '\u{E000}';
-/// Its height on screen (GUI pixels): two per module of a 25-module code.
-const HEIGHT: usize = 50;
-/// How long the dialog stays before the player is sent away anyway.
+/// How long the menu stays before the player is sent away anyway.
 const WAIT: Duration = Duration::from_secs(300);
+/// How often DevHub checks whether the address was opened, while the menu is shown.
+const POLL: Duration = Duration::from_secs(1);
 
 // Configuration phase (1.21.6 to 26.1).
 const C_DISCONNECT: i32 = 0x02;
 const C_KEEP_ALIVE: i32 = 0x04;
 const C_PACK_PUSH: i32 = 0x09;
-/// Show Dialog: 0x13 from 26.3 (protocol 777), where `post_effects` (0x0A) moved the
-/// packets after it by one.
-fn c_show_dialog(protocol: i32) -> i32 {
+/// From 26.3 (protocol 777), `post_effects` (0x0A) moved the packets after it by one.
+fn shifted(protocol: i32, id: i32) -> i32 {
     if protocol >= 777 {
-        0x13
+        id + 1
     } else {
-        0x12
+        id
     }
+}
+fn c_transfer(protocol: i32) -> i32 {
+    shifted(protocol, 0x0B)
+}
+fn c_show_dialog(protocol: i32) -> i32 {
+    shifted(protocol, 0x12)
 }
 const S_PACK_RESPONSE: i32 = 0x06;
 const S_CUSTOM_CLICK: i32 = 0x08;
@@ -44,81 +54,27 @@ pub fn pack_url(r: &Refusal) -> Option<String> {
         .then(|| format!("{}/pack.zip", r.link))
 }
 
-/// The resource pack: `pack.mcmeta`, a bitmap font `devhub:qr` whose only character is the
-/// QR code of `qr_text`, and its texture. A zip of stored files.
-pub fn pack(qr_text: &str) -> Option<Vec<u8>> {
-    let q = Qr::new(qr_text, 2)?;
-    let scale = (200 / q.width).max(1);
-    let font = serde_json::json!({ "providers": [{
-        "type": "bitmap",
-        "file": "devhub:font/qr.png",
-        "height": HEIGHT,
-        "ascent": HEIGHT - 2,
-        "chars": [GLYPH.to_string()],
-    }]});
+/// The resource pack of a refusal: `qr_text` for its QR code, `link` as the menu writes it
+/// ("dev.example.com/a/K7F3QZ"). A zip of stored files.
+pub fn pack(qr_text: &str, link: &str) -> Option<Vec<u8>> {
     let meta = serde_json::json!({ "pack": {
-        "description": "DevHub: QR code",
+        "description": "DevHub",
         "pack_format": 63,
         "supported_formats": [15, 1000],
         "min_format": 15,
         "max_format": 1000,
     }});
-    let (fr, en) = (lang_file(true), lang_file(false));
-    Some(zip(&[
-        ("pack.mcmeta", meta.to_string().into_bytes()),
-        ("assets/devhub/font/qr.json", font.to_string().into_bytes()),
-        ("assets/devhub/textures/font/qr.png", q.png_rgba(scale)),
-        // The game reads the dialog's texts in its own language: French for French, English
-        // (the game's fallback) for the others.
-        ("assets/devhub/lang/en_us.json", en),
-        ("assets/devhub/lang/fr_fr.json", fr.clone()),
-        ("assets/devhub/lang/fr_ca.json", fr.clone()),
-        ("assets/devhub/lang/fr_be.json", fr.clone()),
-        ("assets/devhub/lang/fr_ch.json", fr),
-    ]))
-}
-
-/// The dialog's texts (`devhub.*`), in French or in English.
-const TEXTS: [(&str, &str, &str); 5] = [
-    ("devhub.title", "Serveur privé", "Private server"),
-    (
-        "devhub.sign_in",
-        "Connecte-toi à DevHub :",
-        "Sign in to DevHub:",
-    ),
-    (
-        "devhub.scan",
-        "ou scanne ce QR code avec ton téléphone :",
-        "or scan this QR code with your phone:",
-    ),
-    ("devhub.close", "Fermer", "Close"),
-    (
-        "devhub.back",
-        "Puis reviens et rejoins le serveur.",
-        "Then come back and join the server.",
-    ),
-];
-
-fn lang_file(french: bool) -> Vec<u8> {
-    let m: serde_json::Map<String, serde_json::Value> = TEXTS
-        .iter()
-        .map(|(k, f, e)| (k.to_string(), (if french { *f } else { *e }).into()))
-        .collect();
-    serde_json::Value::Object(m).to_string().into_bytes()
-}
-
-/// A text of the pack's language files, in the game's language; the project's language
-/// (`fallback`) when the pack isn't loaded.
-fn tr(key: &str, r: &Refusal) -> serde_json::Value {
-    let (_, f, e) = TEXTS.iter().find(|t| t.0 == key).expect("a known text");
-    serde_json::json!({ "translate": key, "fallback": r.say(f, e) })
+    let mut files = vec![("pack.mcmeta".to_string(), meta.to_string().into_bytes())];
+    files.extend(screen::files(qr_text, link)?);
+    Some(zip(&files))
 }
 
 /// A zip of stored (uncompressed) files.
-fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+fn zip<N: AsRef<str>>(files: &[(N, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in files {
+        let name = name.as_ref();
         let crc = crc32(data);
         let offset = out.len() as u32;
         let head = |sig: u32, central: bool| {
@@ -232,39 +188,14 @@ fn mutf8(out: &mut Vec<u8>, s: &str) {
     out.extend(b);
 }
 
-/// The dialog: title, the message with the link, then the QR code character.
-pub fn dialog(r: &Refusal) -> serde_json::Value {
-    serde_json::json!({
-        "type": "minecraft:notice",
-        "title": { "text": "", "extra": [tr("devhub.title", r)], "color": "gold", "bold": true },
-        "body": [
-            { "type": "minecraft:plain_message", "width": 300, "contents": { "text": "", "extra": [
-                { "text": "", "extra": [tr("devhub.sign_in", r), { "text": "\n" }], "color": "white" },
-                { "text": r.short(), "color": "aqua" },
-                { "text": "\n\n", "extra": [tr("devhub.scan", r)], "color": "gray" },
-            ]}},
-            // The character rises from its baseline: blank lines above make room for it.
-            { "type": "minecraft:plain_message", "width": 300, "contents": {
-                "text": format!("{}{GLYPH}", "\n".repeat(HEIGHT / 9)), "font": "devhub:qr",
-                "color": "white", "shadow_color": 0,
-            }},
-        ],
-        "can_close_with_escape": false,
-        "pause": false,
-        "action": {
-            "label": { "text": "", "extra": [tr("devhub.close", r)] },
-            "action": { "type": "minecraft:custom", "id": "devhub:close" },
-        },
-    })
-}
-
-/// The disconnect screen after the dialog: the text and the link, without the QR code.
+/// The disconnect screen after the menu: the text and the link, without the QR code (the
+/// project's language: the game may have dropped the pack by then).
 pub fn farewell(r: &Refusal) -> serde_json::Value {
     serde_json::json!({ "text": "", "extra": [
-        { "text": "", "extra": [tr("devhub.title", r), { "text": "\n" }], "color": "gold", "bold": true },
-        { "text": "", "extra": [tr("devhub.sign_in", r), { "text": " " }], "color": "white" },
+        { "text": format!("{}\n", r.say("Serveur privé", "Private server")), "color": "gold", "bold": true },
+        { "text": format!("{} ", r.say("Connecte-toi à DevHub :", "Sign in to DevHub:")), "color": "white" },
         { "text": format!("{}\n", r.short()), "color": "aqua" },
-        { "text": "", "extra": [tr("devhub.back", r)], "color": "gray" },
+        { "text": r.say("Puis reviens et rejoins le serveur.", "Then come back and join the server."), "color": "gray" },
     ]})
 }
 
@@ -329,7 +260,14 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     if id != 0 {
         return None;
     }
-    let protocol = Reader { b: &hello, at: 0 }.varint()?;
+    let mut h = Reader { b: &hello, at: 0 };
+    let protocol = h.varint()?;
+    // The address the player typed, where the game is sent back once access is open.
+    let host_len = h.varint()? as usize;
+    let host = String::from_utf8_lossy(hello.get(h.at..h.at + host_len)?).into_owned();
+    let host = host.split('\0').next().unwrap_or_default().to_string(); // Forge's marker
+    let at = h.at + host_len;
+    let port = u16::from_be_bytes([*hello.get(at)?, *hello.get(at + 1)?]);
     // Login start: name, UUID. Answered with a success (offline: nothing checked).
     let (id, body) = p.next(soon()).await?;
     if id != 0 {
@@ -387,7 +325,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             })
             .varint()?
             {
-                0 => return dialog_then_end(p, r, protocol).await,
+                0 => return menu(p, r, protocol, &host, port).await,
                 3 | 4 => continue, // accepted, downloaded
                 _ => break,
             }
@@ -396,25 +334,96 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await
 }
 
-async fn dialog_then_end(p: &mut Packets, r: &Refusal, protocol: i32) -> Option<()> {
-    p.send(c_show_dialog(protocol), &nbt(&dialog(r)))
+/// A transfer's handshake (intent 3) made a plain login's (2), for the game the menu sent
+/// back: a server takes transfers only with `accepts-transfers=true`, and DevHub leaves the
+/// server's settings alone. Anything else is left as it is.
+pub fn as_login(mut first: Vec<u8>) -> Vec<u8> {
+    let at = (|| {
+        let mut r = Reader { b: &first, at: 0 };
+        let len = r.varint()? as usize;
+        let body = first.get(r.at..r.at + len)?;
+        let mut b = Reader { b: body, at: 0 };
+        if b.varint()? != 0 {
+            return None;
+        }
+        b.varint()?; // protocol
+        let host = b.varint()? as usize;
+        let intent = b.at + host + 2;
+        (body.len() == intent + 1 && body[intent] == 3).then_some(r.at + intent)
+    })();
+    if let Some(at) = at {
+        first[at] = 2;
+    }
+    first
+}
+
+/// Whether the refused address has been opened since.
+fn is_open(r: &Refusal) -> bool {
+    r.watch.as_ref().is_some_and(|w| (w.open)())
+}
+
+/// The full-screen menu, until access is open (then the game is sent back to the server),
+/// the player closes it, or `WAIT` is over.
+async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
+    let show = |status| nbt(&screen::dialog(r, status));
+    p.send(c_show_dialog(protocol), &show(screen::Status::Waiting))
         .await
         .ok()?;
     let until = Instant::now() + WAIT;
     let mut ping = Instant::now() + Duration::from_secs(10);
+    let mut poll = Instant::now() + POLL;
     loop {
-        match p.next(ping.min(until)).await {
-            Some((S_CUSTOM_CLICK, _)) => break,
-            Some(_) => {}
-            None if Instant::now() >= until => break,
-            None if Instant::now() >= ping => {
-                p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
-                ping = Instant::now() + Duration::from_secs(10);
+        let wake = ping.min(poll).min(until);
+        match p.next(wake).await {
+            Some((S_CUSTOM_CLICK, body)) => {
+                let mut b = Reader { b: &body, at: 0 };
+                let n = b.varint()? as usize;
+                match body.get(b.at..b.at + n)? {
+                    b"devhub:close" => break,
+                    b"devhub:open" if is_open(r) => return join(p, r, protocol, host, port).await,
+                    b"devhub:open" => {
+                        p.send(c_show_dialog(protocol), &show(screen::Status::NotYet))
+                            .await
+                            .ok()?;
+                    }
+                    _ => {}
+                }
             }
-            None => return None,
+            Some(_) => {}
+            None if Instant::now() < wake => return None, // the game left
+            None if Instant::now() >= until => break,
+            None => {
+                if Instant::now() >= ping {
+                    p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
+                    ping = Instant::now() + Duration::from_secs(10);
+                }
+                if Instant::now() >= poll {
+                    if is_open(r) {
+                        return join(p, r, protocol, host, port).await;
+                    }
+                    poll = Instant::now() + POLL;
+                }
+            }
         }
     }
     end(p, &farewell(r)).await
+}
+
+/// Access is open: « Accès ouvert ! » for a moment, then the game is sent back to the address
+/// the player typed, where DevHub relays them to the server.
+async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
+    p.send(c_show_dialog(protocol), &nbt(&screen::opened(r)))
+        .await
+        .ok()?;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    if let Some(w) = &r.watch {
+        (w.transferring)();
+    }
+    let mut t = mc_string(host);
+    varint(&mut t, port as i32);
+    p.send(c_transfer(protocol), &t).await.ok()?;
+    let _ = timeout(Duration::from_secs(5), p.s.read(&mut [0u8; 256])).await;
+    Some(())
 }
 
 async fn end(p: &mut Packets, text: &serde_json::Value) -> Option<()> {
@@ -445,95 +454,117 @@ mod tests {
         assert_eq!(s, [0, 5, 0xee, 0x80, 0x80, 0xc0, 0x80]);
     }
 
+    fn refusal(watch: Option<super::super::Watch>) -> Refusal {
+        Refusal {
+            link: "https://dev.example.com/a/K7F3QZ".into(),
+            qr: "DEV.EXAMPLE.COM/A/K7F3QZ".into(),
+            mysql: false,
+            lang: super::super::Lang::Fr,
+            watch,
+        }
+    }
+
     #[test]
-    fn the_pack_is_a_zip_with_the_font() {
-        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+    fn the_pack_is_a_zip_with_the_menu() {
+        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ", "dev.example.com/a/K7F3QZ").unwrap();
         assert_eq!(&z[..4], b"PK\x03\x04");
         for name in [
             "pack.mcmeta",
-            "assets/devhub/font/qr.json",
-            "assets/devhub/textures/font/qr.png",
+            "assets/devhub/font/sans.json",
+            "assets/devhub/textures/font/card.png",
+            "assets/devhub/lang/fr_fr.json",
         ] {
             assert!(
                 z.windows(name.len()).any(|w| w == name.as_bytes()),
                 "{name}"
             );
         }
-        assert!(z.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"));
-        // End of central directory: the font, its texture, the meta and five language files.
         let end = z.len() - 22;
         assert_eq!(&z[end..end + 4], b"PK\x05\x06");
-        assert_eq!(z[end + 10], 8);
-    }
-
-    #[test]
-    fn the_dialog_carries_the_link_and_the_glyph() {
-        let r = Refusal {
-            link: "https://dev.example.com/a/K7F3QZ".into(),
-            qr: "DEV.EXAMPLE.COM/A/K7F3QZ".into(),
-            mysql: false,
-            lang: super::super::Lang::Fr,
-        };
-        let d = dialog(&r).to_string();
-        assert!(
-            d.contains("dev.example.com/a/K7F3QZ")
-                && d.contains('\u{E000}')
-                && d.contains("devhub:qr")
-        );
+        let r = refusal(None);
         assert_eq!(
             pack_url(&r).unwrap(),
             "https://dev.example.com/a/K7F3QZ/pack.zip"
         );
-        assert!(!farewell(&r).to_string().contains('\u{E000}'));
-        // Texts in the game's language, from the pack, with the project's as fallback.
-        assert!(
-            d.contains(r#""translate":"devhub.title""#)
-                && d.contains(r#""fallback":"Serveur privé""#)
-        );
-        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
-        for (name, text) in [
-            ("assets/devhub/lang/fr_fr.json", "Serveur privé"),
-            ("assets/devhub/lang/en_us.json", "Private server"),
-        ] {
-            let at = z
-                .windows(name.len())
-                .position(|w| w == name.as_bytes())
-                .expect(name);
-            let rest = &z[at..(at + 600).min(z.len())];
-            assert!(
-                rest.windows(text.len()).any(|w| w == text.as_bytes()),
-                "{name}"
-            );
-        }
+        let bye = farewell(&r).to_string();
+        assert!(bye.contains("dev.example.com/a/K7F3QZ") && bye.contains("Serveur privé"));
     }
 
-    /// A game client's side of the whole exchange, packet by packet: login, pack, dialog,
-    /// then the disconnect screen once the dialog is closed.
+    /// A game client's side of the whole exchange, packet by packet: login, pack, menu; the
+    /// open button while access is still closed, then access opened from elsewhere: the
+    /// game is sent back to the address it typed.
     #[tokio::test]
-    async fn a_player_gets_the_pack_then_the_dialog() {
+    async fn a_player_gets_the_menu_then_joins() {
         player_exchange(772).await; // 1.21.7
     }
 
-    /// 26.3: the login success ends with the session's ID, and Show Dialog is 0x13.
+    /// 26.3: the login success ends with the session's ID, and the packets moved by one.
     #[tokio::test]
-    async fn a_26_3_player_gets_the_pack_then_the_dialog() {
+    async fn a_26_3_player_gets_the_menu_then_joins() {
         player_exchange(777).await;
     }
 
-    async fn player_exchange(protocol: i32) {
+    #[tokio::test]
+    async fn closing_the_menu_ends_with_the_link() {
+        let (mut p, _open, _sent, server) = start(772).await;
+        let (id, _) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, 0x12);
+        let mut click = mc_string("devhub:close");
+        click.push(0);
+        p.send(S_CUSTOM_CLICK, &click).await.unwrap();
+        let (id, body) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, C_DISCONNECT);
+        assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        drop(p);
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn a_transfer_reaches_the_server_as_a_login() {
+        let hello = |intent| {
+            let mut h = Vec::new();
+            varint(&mut h, 777);
+            h.extend(mc_string("play.example.com"));
+            h.extend(25565u16.to_be_bytes());
+            varint(&mut h, intent);
+            let mut first = packet(0, &h);
+            first.extend(packet(0, &mc_string("Steve")));
+            first
+        };
+        assert_eq!(as_login(hello(3)), hello(2));
+        assert_eq!(as_login(hello(1)), hello(1));
+        assert_eq!(
+            as_login(b"GET / HTTP/1.1\r\n".to_vec()),
+            b"GET / HTTP/1.1\r\n"
+        );
+    }
+
+    type Flag = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
+    /// Connects a game, goes through the login and the pack: the menu comes next.
+    async fn start(protocol: i32) -> (Packets, Flag, Flag, tokio::task::JoinHandle<()>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
-        let r = Refusal {
-            link: "https://dev.example.com/a/K7F3QZ".into(),
-            qr: "DEV.EXAMPLE.COM/A/K7F3QZ".into(),
-            mysql: false,
-            lang: super::super::Lang::Fr,
-        };
-        // Handshake (protocol 772, next state login) and login start, in one read.
+        let open: Flag = Arc::new(AtomicBool::new(false));
+        let sent: Flag = Arc::new(AtomicBool::new(false));
+        let (o, t) = (open.clone(), sent.clone());
+        let r = refusal(Some(super::super::Watch {
+            open: Arc::new(move || o.load(Ordering::SeqCst)),
+            transferring: Arc::new(move || t.store(true, Ordering::SeqCst)),
+        }));
+        // Handshake (next state login) and login start, in one read.
         let mut hello = Vec::new();
         varint(&mut hello, protocol);
-        hello.extend(mc_string("play.example.com"));
-        hello.extend(25565u16.to_be_bytes());
+        hello.extend(mc_string("play.example.com\0FML3\0"));
+        hello.extend(25570u16.to_be_bytes());
         varint(&mut hello, 2);
         let mut first = packet(0, &hello);
         let mut start = mc_string("Steve");
@@ -552,7 +583,6 @@ mod tests {
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, 0x02, "login success");
         assert_eq!(&body[..16], &[7u8; 16]);
-        // UUID, "Steve", no properties, then (26.2+) the session's ID.
         let session = if protocol >= 776 { 16 } else { 0 };
         assert_eq!(body.len(), 16 + 1 + 5 + 1 + session, "login success size");
         p.send(0x03, &[]).await.unwrap(); // login acknowledged
@@ -574,18 +604,45 @@ mod tests {
             varint(&mut answer, result);
             p.send(S_PACK_RESPONSE, &answer).await.unwrap();
         }
+        (p, open, sent, server)
+    }
+
+    async fn player_exchange(protocol: i32) {
+        use std::sync::atomic::Ordering;
+        let (mut p, open, sent, server) = start(protocol).await;
+        let soon = || Instant::now() + Duration::from_secs(5);
+        let dialog = if protocol >= 777 { 0x13 } else { 0x12 };
         let (id, body) = p.next(soon()).await.unwrap();
-        assert_eq!(id, if protocol >= 777 { 0x13 } else { 0x12 }, "show dialog");
-        assert!(
-            body.windows(3).any(|w| w == "\u{E000}".as_bytes()),
-            "the QR code character"
-        );
-        let mut click = mc_string("devhub:close");
-        click.push(0); // no payload
+        assert_eq!(id, dialog, "the menu");
+        for piece in [
+            "devhub:open",
+            "devhub:close",
+            "\u{E002}",
+            "dev.example.com/a/K7F3QZ",
+        ] {
+            assert!(
+                body.windows(piece.len()).any(|w| w == piece.as_bytes()),
+                "{piece}"
+            );
+        }
+        // « J'ai ouvert l'accès » too early: the menu again, saying so.
+        let mut click = mc_string("devhub:open");
+        click.push(0);
         p.send(S_CUSTOM_CLICK, &click).await.unwrap();
         let (id, body) = p.next(soon()).await.unwrap();
-        assert_eq!(id, C_DISCONNECT);
-        assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        assert_eq!(id, dialog);
+        assert!(body.windows(13).any(|w| w == b"devhub.notyet"));
+        // Opened from a phone: « Accès ouvert ! », then the transfer, without a click.
+        open.store(true, Ordering::SeqCst);
+        let (id, body) = p.next(soon()).await.unwrap();
+        assert_eq!(id, dialog);
+        assert!(body.windows(13).any(|w| w == b"devhub.opened"));
+        let (id, body) = p.next(soon()).await.unwrap();
+        assert_eq!(id, if protocol >= 777 { 0x0C } else { 0x0B }, "transfer");
+        let mut t = mc_string("play.example.com");
+        varint(&mut t, 25570);
+        assert_eq!(body, t);
+        assert!(sent.load(Ordering::SeqCst));
         drop(p);
         server.await.unwrap();
     }

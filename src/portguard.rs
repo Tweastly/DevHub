@@ -251,6 +251,12 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
             let ip = peer.ip().to_canonical();
             let fronted = gate::fronts(&st, &t.container).await;
             if allowed(&st, ip, &t.unit) {
+                if !fronted && sent_back(ip, &t.unit) {
+                    // A Java game sent back by the menu: its transfer, as a plain login.
+                    let (s, first) = first_bytes(s).await;
+                    let first = reply::java::as_login(first);
+                    return relay_tcp(st, s, ip, t, first).await;
+                }
                 if !fronted {
                     return relay_tcp(st, s, ip, t, Vec::new()).await;
                 }
@@ -496,15 +502,42 @@ pub fn lookup(code: &str) -> Option<Code> {
         .cloned()
 }
 
+/// Java games the menu sent back to the server, by address and project, until when.
+static SENT_BACK: LazyLock<Mutex<HashMap<(IpAddr, String), i64>>> = LazyLock::new(Default::default);
+
+fn sent_back(ip: IpAddr, unit: &str) -> bool {
+    let mut all = SENT_BACK.lock().unwrap();
+    all.retain(|_, until| *until > db::now());
+    all.contains_key(&(ip, unit.to_string()))
+}
+
+/// What the Java menu checks while the player waits: whether the address was opened, and
+/// it marks the game it sends back (its transfer comes within a minute).
+fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
+    let (st, u) = (st.clone(), unit.to_string());
+    let unit = unit.to_string();
+    reply::Watch {
+        open: Arc::new(move || allowed(&st, ip, &u)),
+        transferring: Arc::new(move || {
+            SENT_BACK
+                .lock()
+                .unwrap()
+                .insert((ip, unit.clone()), db::now() + 60);
+        }),
+    }
+}
+
 fn refusal(st: &AppState, ip: IpAddr, t: &Target) -> reply::Refusal {
     let origin = st.cfg.origin.trim_end_matches('/');
     let lang = lang_of(st, &t.unit);
+    let watch = Some(watch(st, ip, &t.unit));
     match code_for(ip, &t.unit) {
         Some(code) => reply::Refusal {
             link: format!("{origin}/a/{code}"),
             qr: qr_text(origin, &code),
             mysql: t.mysql,
             lang,
+            watch,
         },
         None => {
             let link = format!("{origin}/access?project={}", t.unit);
@@ -513,6 +546,7 @@ fn refusal(st: &AppState, ip: IpAddr, t: &Target) -> reply::Refusal {
                 link,
                 mysql: t.mysql,
                 lang,
+                watch,
             }
         }
     }
