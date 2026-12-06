@@ -382,6 +382,14 @@ fn pack_status(n: i32) -> &'static str {
     }
 }
 
+/// The `devhub:…` action of a click on the menu (a string at the start of the packet).
+fn click(body: &[u8]) -> Option<&[u8]> {
+    let mut b = Reader { b: body, at: 0 };
+    let n = b.varint()? as usize;
+    let id = body.get(b.at..b.at + n)?;
+    id.starts_with(b"devhub:").then_some(id)
+}
+
 /// Whether the refused address has been opened since.
 fn is_open(r: &Refusal) -> bool {
     r.watch.as_ref().is_some_and(|w| (w.open)())
@@ -400,31 +408,34 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
     loop {
         let wake = ping.min(poll).min(until);
         match p.next(wake).await {
-            Some((S_CUSTOM_CLICK, body)) => {
-                let mut b = Reader { b: &body, at: 0 };
-                let n = b.varint()? as usize;
-                match body.get(b.at..b.at + n)? {
-                    b"devhub:close" => {
-                        tracing::info!("porte Java : menu fermé par le joueur");
-                        break;
-                    }
-                    b"devhub:open" if is_open(r) => {
-                        tracing::info!("porte Java : bouton « J'ai ouvert l'accès », accès ouvert");
-                        return join(p, r, protocol, host, port).await;
-                    }
-                    b"devhub:open" => {
-                        tracing::info!(
-                            "porte Java : bouton « J'ai ouvert l'accès », accès pas encore ouvert"
-                        );
-                        p.send(c_show_dialog(protocol), &show(screen::Status::NotYet))
-                            .await
-                            .ok()?;
-                    }
-                    _ => {}
+            // The click is known by what it says (`devhub:…`), not by its packet's number:
+            // a version that moves the serverbound packets still reaches the menu.
+            Some((id, body)) => match click(&body) {
+                Some(b"devhub:close") => {
+                    tracing::info!("porte Java : menu fermé par le joueur");
+                    break;
                 }
+                Some(b"devhub:open") if is_open(r) => {
+                    tracing::info!("porte Java : bouton « J'ai ouvert l'accès », accès ouvert");
+                    return join(p, r, protocol, host, port).await;
+                }
+                Some(b"devhub:open") => {
+                    tracing::info!(
+                        "porte Java : bouton « J'ai ouvert l'accès », accès pas encore ouvert"
+                    );
+                    p.send(c_show_dialog(protocol), &show(screen::Status::NotYet))
+                        .await
+                        .ok()?;
+                }
+                _ if id == S_CUSTOM_CLICK => {
+                    tracing::info!("porte Java : clic inconnu ({} octets)", body.len())
+                }
+                _ => {}
+            },
+            None if Instant::now() < wake => {
+                tracing::info!("porte Java : le jeu a quitté le menu");
+                return None;
             }
-            Some(_) => {}
-            None if Instant::now() < wake => return None, // the game left
             None if Instant::now() >= until => break,
             None => {
                 if Instant::now() >= ping {
@@ -596,6 +607,23 @@ mod tests {
             .unwrap();
         assert_eq!(id, C_DISCONNECT);
         assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        drop(p);
+        server.await.unwrap();
+    }
+
+    /// A click still reaches the menu if a version moves its packet.
+    #[tokio::test]
+    async fn a_click_is_known_by_what_it_says() {
+        let (mut p, _open, _sent, server) = start(777).await;
+        p.next(Instant::now() + Duration::from_secs(5)).await.unwrap();
+        let mut click = mc_string("devhub:close");
+        click.push(0);
+        p.send(S_CUSTOM_CLICK + 1, &click).await.unwrap();
+        let (id, _) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, C_DISCONNECT);
         drop(p);
         server.await.unwrap();
     }
