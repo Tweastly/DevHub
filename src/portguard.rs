@@ -618,9 +618,11 @@ fn new_code(ip: IpAddr, unit: &str, reuse: bool) -> Option<String> {
     let key = ip_key(ip);
     let now = db::now();
     let mut codes = CODES.lock().unwrap();
+    // The last one given (the Java menu renews its QR code: the newest is the one shown).
     if let Some((c, _)) = codes
         .iter()
-        .find(|(_, c)| reuse && c.ip == key && c.unit == unit && now - c.at < CODE_TTL / 2)
+        .filter(|(_, c)| reuse && c.ip == key && c.unit == unit && now - c.at < CODE_TTL / 2)
+        .max_by_key(|(_, c)| c.at)
     {
         return Some(c.clone());
     }
@@ -672,6 +674,12 @@ pub fn renew_code(code: &str, ip: IpAddr, unit: &str) {
         }
         _ => {}
     }
+}
+
+/// How long ago (seconds) a link was given, while it is valid: a game that comes back
+/// shows the same QR code with the time it has left.
+pub fn code_age(code: &str) -> Option<u64> {
+    lookup(code).map(|c| (db::now() - c.at).max(0) as u64)
 }
 
 /// The link's address, and what it opens, while it is valid.
@@ -730,6 +738,7 @@ fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
             let code = new_code(ip, &fresh, false)?;
             Some((format!("{origin}/a/{code}"), qr_text(&origin, &code)))
         })),
+        age: 0,
     }
 }
 
@@ -747,7 +756,9 @@ fn fresh_message(st: &AppState, ip: IpAddr, t: &Target) -> String {
 fn refusal_with(st: &AppState, ip: IpAddr, t: &Target, code: Option<String>) -> reply::Refusal {
     let origin = st.cfg.origin.trim_end_matches('/');
     let lang = lang_of(st, &t.unit);
-    let watch = Some(watch(st, ip, &t.unit));
+    let mut watch = watch(st, ip, &t.unit);
+    watch.age = code.as_deref().and_then(code_age).unwrap_or(0);
+    let watch = Some(watch);
     match code {
         Some(code) => reply::Refusal {
             link: format!("{origin}/a/{code}"),

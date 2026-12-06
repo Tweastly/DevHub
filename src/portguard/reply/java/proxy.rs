@@ -935,6 +935,7 @@ mod tests {
                         transferring: Arc::new(|| {}),
                         leaving: Arc::new(|_| {}),
                         renew: None,
+                        age: 0,
                     }),
                 }
             }),
