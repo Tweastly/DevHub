@@ -38,6 +38,10 @@ pub struct Watch {
     /// in the login phase (« Connexion au serveur » screen); in the configuration phase,
     /// with the menu, it stayed on it (seen in 26.3, even with the menu cleared first).
     pub leaving: std::sync::Arc<dyn Fn(String) + Send + Sync>,
+    /// A new link and its QR code text for the menu (the former link stays valid until its
+    /// own end: a phone may have it open), None when DevHub has none to give; no renewal
+    /// at all (and no countdown) without it.
+    pub renew: Option<std::sync::Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>>,
 }
 
 /// Language of the refusals: the game doesn't say the player's before DevHub answers, so the

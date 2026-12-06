@@ -934,6 +934,7 @@ mod tests {
                         open: Arc::new(move || o.load(Ordering::SeqCst)),
                         transferring: Arc::new(|| {}),
                         leaving: Arc::new(|_| {}),
+                        renew: None,
                     }),
                 }
             }),

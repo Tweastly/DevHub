@@ -710,6 +710,8 @@ fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
     let (st, u) = (st.clone(), unit.to_string());
     let unit = unit.to_string();
     let left = unit.clone();
+    let fresh = unit.clone();
+    let origin = st.cfg.origin.trim_end_matches('/').to_string();
     reply::Watch {
         open: Arc::new(move || allowed(&st, ip, &u)),
         transferring: Arc::new(move || {
@@ -724,6 +726,10 @@ fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
                 .unwrap()
                 .insert((ip, left.clone()), (text, db::now() + 30));
         }),
+        renew: Some(Arc::new(move || {
+            let code = new_code(ip, &fresh, false)?;
+            Some((format!("{origin}/a/{code}"), qr_text(&origin, &code)))
+        })),
     }
 }
 
