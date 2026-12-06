@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"image/png"
@@ -42,9 +43,32 @@ func TestTheMessageComesFromDevHubsHeader(t *testing.T) {
 	}
 }
 
-type testWriter struct{ t *testing.T }
+// testWriter writes the gate's log in the test's, until the test ends: the gate keeps
+// running in the background, and a log after the end makes the test binary panic.
+type testWriter struct {
+	t     *testing.T
+	mu    *sync.Mutex
+	ended *bool
+}
 
-func (w testWriter) Write(b []byte) (int, error) { w.t.Log(string(b)); return len(b), nil }
+func newTestWriter(t *testing.T) testWriter {
+	w := testWriter{t, new(sync.Mutex), new(bool)}
+	t.Cleanup(func() {
+		w.mu.Lock()
+		*w.ended = true
+		w.mu.Unlock()
+	})
+	return w
+}
+
+func (w testWriter) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !*w.ended {
+		w.t.Log(string(b))
+	}
+	return len(b), nil
+}
 
 // A message with a QR code as DevHub writes it (`Qr::glyphs`): a 3×3 code, two rows per line.
 const qrMessage = "Serveur privé\nlien\n\nOu scanne ce QR code :\n\uE903\uE900\uE902\n\uE902\uE900\uE900"

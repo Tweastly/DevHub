@@ -90,7 +90,7 @@ func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
 			return nethernet.ServerIdentity(key, "self")
 		},
 	}}
-	l, err := minecraft.ListenConfig{AuthenticationDisabled: true}.ListenNetwork(network, "")
+	l, err := minecraft.ListenConfig{AuthenticationDisabled: true, DisableReaderLimits: true}.ListenNetwork(network, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func (w withHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
 // startGate runs the gate (asking the tests' DevHub), and gives its signaling address.
 func startGate(t *testing.T) string {
 	t.Helper()
-	log := slog.New(slog.NewTextHandler(testWriter{t}, nil))
+	log := slog.New(slog.NewTextHandler(newTestWriter(t), nil))
 	ready := make(chan string, 1)
 	go func() {
 		_ = run(log, "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1", filepath.Join(t.TempDir(), "k.pem"), ready)
@@ -216,10 +216,10 @@ func startGate(t *testing.T) string {
 	return ""
 }
 
-// player joins the gate as the game does, with their name and XUID.
 // deviceID is the test player's game's own self-signed ID.
 const deviceID = "6f1b3a52-9c1e-4d2a-8b7e-3f0c5d9a1e24"
 
+// player joins the gate as the game does, with their name and XUID.
 func player(t *testing.T, gate string) *minecraft.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -299,6 +299,9 @@ func TestAnOpenPlayerPlaysThroughTheGate(t *testing.T) {
 		t.Fatal("the game server saw nobody")
 	}
 	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+	// A real game in a big world asks for more than gophertunnel's 1024 sub-chunks at once:
+	// the gate dropped the player for it.
+	_ = conn.WritePacket(&packet.SubChunkRequest{Offsets: make([]protocol.SubChunkOffset, 1157)})
 	_ = conn.WritePacket(&packet.Animate{EntityRuntimeID: conn.GameData().EntityRuntimeID})
 	readUntil(t, conn, "the game server's answer", text("identifiant du jeu"))
 }

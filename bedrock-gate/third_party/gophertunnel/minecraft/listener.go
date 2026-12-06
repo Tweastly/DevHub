@@ -65,6 +65,11 @@ type ListenConfig struct {
 	// disables it; around ten seconds suits most servers.
 	LoginTimeout time.Duration
 
+	// DisableReaderLimits turns off the cap on slice lengths in the packets clients send (1024
+	// entries; a slice still can't be longer than its packet). A real game asks for more than
+	// 1024 sub-chunks at once in a big world (DevHub's change, see third_party/README.md).
+	DisableReaderLimits bool
+
 	// AllowUnknownPackets specifies if connections of this Listener are allowed to send packets not present
 	// in the packet pool. If false (by default), such packets lead to the connection being closed immediately.
 	// If set to true, the packets will be returned as a packet.Unknown.
@@ -457,6 +462,7 @@ func (listener *Listener) createConn(netConn net.Conn) {
 	listener.packsMu.RUnlock()
 
 	conn := newConn(netConn, listener.key, listener.cfg.ErrorLog, proto{}, listener.cfg.FlushRate, true)
+	conn.readerLimits = !listener.cfg.DisableReaderLimits
 	conn.disableEncryption = conn.disableEncryption || listener.cfg.DisablePacketEncryption
 	conn.acceptedProto = append(slices.Clone(listener.cfg.AcceptedProtocols), proto{})
 	conn.compression = listener.cfg.Compression
