@@ -160,6 +160,11 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 	if fail != nil {
 		return nil, fail
 	}
+	// The countdown drawn by the pack, with nothing to download (`drawnCountdown`).
+	timerDrawn, err := drawnCountdown(texts, files, int(qrEvery/time.Second))
+	if err != nil {
+		return nil, err
+	}
 	// The QR code's place (`"devhub_carrier": "qr"` in the screen) and the items of every
 	// carried picture.
 	var mark func(v any)
@@ -170,13 +175,18 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 				if c, ok := child.(map[string]any); ok {
 					if n, ok := c["devhub_carrier"].(string); ok {
 						box := carried(n, c["size"].([]any))
-						if n == "qr" {
-							// Or drawn by the pack from the form's text (`drawnQR`).
+						if n == "qr" || n == "timer" {
+							// Or drawn by the pack from the form's text (`drawnQR`,
+							// `drawnCountdown`).
+							drawn := []any{map[string]any{"drawn": timerDrawn}}
+							if n == "qr" {
+								drawn = drawnQR(files)
+							}
 							box["size"] = []any{"100%", "100%"}
 							box = map[string]any{
 								"type":     "panel",
 								"size":     c["size"],
-								"controls": append([]any{map[string]any{"carried": box}}, drawnQR(files)...),
+								"controls": append([]any{map[string]any{"carried": box}}, drawn...),
 							}
 						}
 						for _, k := range []string{"layer", "anchor_from", "anchor_to", "offset"} {

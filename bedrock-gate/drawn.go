@@ -266,3 +266,78 @@ func drawnLink(width, h int, tint any, files map[string][]byte) ([]any, error) {
 	}
 	return rows, nil
 }
+
+// timerMark is the end of the form's text that tells the pack's countdown the time left
+// (`drawnCountdown`): minutes and seconds, each found nowhere else in the text.
+func timerMark(left int) string {
+	left = max(left, 0)
+	return fmt.Sprintf("|M%d|S%d|", left/60, left%60)
+}
+
+// drawnCountdown is « Nouveau code dans m:ss » under the QR code with nothing to download:
+// the pack holds the picture of every second from the period down to 0:00
+// (`textures/devhub/t/timer`, `timerPicture`), and one copy of it for each time left, which
+// starts the countdown's chain of animations (`countdown`) at that second; only the copy of
+// the time left the form's text names (`timerMark`) shows, found by its minute then its
+// second (a few checks a frame, not one per second of the period).
+func drawnCountdown(texts map[string]string, files map[string][]byte, period int) (map[string]any, error) {
+	period = max(period, 1)
+	_, pw, h, err := textImage(texts["devhub.renew"]+" ", false, timerScale, 0, false)
+	if err != nil {
+		return nil, err
+	}
+	fw, fh, cols, rows, err := timerGrid(period)
+	if err != nil {
+		return nil, err
+	}
+	strip, err := timerPicture(period, period)
+	if err != nil {
+		return nil, err
+	}
+	files["textures/devhub/t/timer.png"] = strip
+	minutes := map[int][]any{}
+	for left := 0; left <= period; left++ {
+		minutes[left/60] = append(minutes[left/60], map[string]any{fmt.Sprintf("devhub_cd_at_%d", left): map[string]any{
+			"type":        "image",
+			"texture":     "textures/devhub/t/timer",
+			"size":        []any{cols * fw, rows * fh},
+			"anchor_from": "top_left",
+			"anchor_to":   "top_left",
+			"offset":      fmt.Sprintf("@server_form.devhub_cd_%d", period-left),
+			"color":       countdownColor,
+			"bindings":    shownFor(fmt.Sprintf("|S%d|", left%60)),
+		}})
+	}
+	var window []any
+	for m := 0; m <= period/60; m++ {
+		window = append(window, map[string]any{fmt.Sprintf("devhub_cd_min_%d", m): map[string]any{
+			"type":     "panel",
+			"size":     []any{"100%", "100%"},
+			"bindings": shownFor(fmt.Sprintf("|M%d|", m)),
+			"controls": minutes[m],
+		}})
+	}
+	return map[string]any{
+		"type":     "panel",
+		"size":     []any{"100%", "100%"},
+		"bindings": shownFor("devhub|"),
+		"controls": []any{map[string]any{"devhub_cd_drawn_row": map[string]any{
+			"type":        "stack_panel",
+			"orientation": "horizontal",
+			"size":        []any{pw + fw, max(h, fh)},
+			"anchor_from": "center",
+			"anchor_to":   "center",
+			"controls": []any{
+				map[string]any{"devhub_cd_drawn_prefix": map[string]any{
+					"type": "image", "texture": "textures/devhub/t/renew", "size": []any{pw, h}, "color": countdownColor,
+				}},
+				map[string]any{"devhub_cd_drawn_window": map[string]any{
+					"type":           "panel",
+					"size":           []any{fw, fh},
+					"clips_children": true,
+					"controls":       window,
+				}},
+			},
+		}}},
+	}, nil
+}
