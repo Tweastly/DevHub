@@ -20,10 +20,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha512"
 	"errors"
 	"fmt"
 	"image/color"
 	"log/slog"
+	"math/big"
 	"net"
 	"reflect"
 	"strings"
@@ -102,14 +104,42 @@ func ask(verb, token string) (upstream string, open bool, err error) {
 // player: their name and XUID, signed by the gate (the game server, in offline mode, takes
 // them as they are; the gate checked them).
 func dialServer(ctx context.Context, upstream string, player *minecraft.Conn) (*minecraft.Conn, error) {
-	return dialAs(ctx, upstream, player.IdentityData(), player.ClientData())
+	return dialAs(ctx, upstream, player.IdentityData(), player.ClientData(), playerKey(player.IdentityData()))
 }
 
-// dialAs logs in to the game server with this identity.
-func dialAs(ctx context.Context, upstream string, identity login.IdentityData, client login.ClientData) (*minecraft.Conn, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	if err != nil {
-		return nil, err
+// gateKey is the gate's own lasting key (its NetherNet identity, kept in a file), set by run.
+var gateKey *ecdsa.PrivateKey
+
+// playerKey is the key the gate signs a player's logins with: always the same for the same
+// Xbox account. An offline game server keeps a player's data (inventory, position) under the
+// key of their login, the XUID being dropped: a new key each time was a new player each time.
+// Derived from the gate's lasting key, so nobody else can sign as that player.
+func playerKey(id login.IdentityData) *ecdsa.PrivateKey {
+	who := id.XUID
+	if who == "" {
+		who = "identity:" + id.Identity
+	}
+	if gateKey == nil || who == "identity:" {
+		return nil
+	}
+	curve := elliptic.P384()
+	h := sha512.Sum512(append(append(gateKey.D.Bytes(), "devhub-player:"...), who...))
+	n1 := new(big.Int).Sub(curve.Params().N, big.NewInt(1))
+	d := new(big.Int).Mod(new(big.Int).SetBytes(h[:]), n1)
+	d.Add(d, big.NewInt(1))
+	k := &ecdsa.PrivateKey{D: d}
+	k.PublicKey.Curve = curve
+	k.PublicKey.X, k.PublicKey.Y = curve.ScalarBaseMult(d.FillBytes(make([]byte, 48)))
+	return k
+}
+
+// dialAs logs in to the game server with this identity, signed with key (a new one if nil).
+func dialAs(ctx context.Context, upstream string, identity login.IdentityData, client login.ClientData, key *ecdsa.PrivateKey) (*minecraft.Conn, error) {
+	if key == nil {
+		var err error
+		if key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader); err != nil {
+			return nil, err
+		}
 	}
 	id, err := nethernet.SelfSignedIdentity(key, identity.DisplayName)
 	if err != nil {
@@ -133,7 +163,7 @@ func probe(upstream string, client login.ClientData) (minecraft.GameData, error)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	client.SkinID, client.PlayFabID = "", ""
-	c, err := dialAs(ctx, upstream, login.IdentityData{DisplayName: probeName()}, client)
+	c, err := dialAs(ctx, upstream, login.IdentityData{DisplayName: probeName()}, client, nil)
 	if err != nil {
 		return minecraft.GameData{}, err
 	}
