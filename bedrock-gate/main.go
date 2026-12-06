@@ -278,8 +278,10 @@ func admit(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, e entr
 			proxyDirect(log, l, conn, e.text, upstream, e.token, e.server)
 			return
 		case upstream != "":
+			began := time.Now()
 			data, err := probeCached(upstream, conn)
 			if err == nil {
+				log.Info("monde du serveur lu", "durée", time.Since(began).Round(time.Millisecond))
 				turnAwayThenSwitch(log, l, conn, e.text, e.token, e.server, e.issued, data)
 				return
 			}

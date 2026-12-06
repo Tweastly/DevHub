@@ -87,6 +87,8 @@ type Conn struct {
 	conn        net.Conn
 	log         *slog.Logger
 	authEnabled bool
+	// gameDataOnly: Dialer.GameDataOnly (DevHub's patch).
+	gameDataOnly bool
 
 	proto                Protocol
 	acceptedProto        []Protocol
@@ -1467,6 +1469,11 @@ func (conn *Conn) handleItemRegistry(pk *packet.ItemRegistry) error {
 		}
 	}
 
+	if conn.gameDataOnly {
+		// The game data is all the dialer wanted: logged in without spawning (DevHub's patch).
+		conn.loggedIn = true
+		return nil
+	}
 	_ = conn.WritePacket(&packet.RequestChunkRadius{ChunkRadius: 16, MaxChunkRadius: 16})
 	conn.expect(packet.IDChunkRadiusUpdated, packet.IDPlayStatus)
 	return nil

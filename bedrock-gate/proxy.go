@@ -135,12 +135,35 @@ func renewMessage(token string) (string, error) {
 // dialServer logs in to the game server (NetherNet, its own signaling on host:port) as the
 // player: their name and XUID, signed by the gate (the game server, in offline mode, takes
 // them as they are; the gate checked them).
-func dialServer(ctx context.Context, upstream string, player *minecraft.Conn) (*minecraft.Conn, error) {
+// dataOnly: the dial ends with the world's data, before the game server spawns the player
+// (spawnLater does the rest).
+func dialServer(ctx context.Context, upstream string, player *minecraft.Conn, dataOnly bool) (*minecraft.Conn, error) {
 	client := player.ClientData()
 	if id := playerID(player.IdentityData()); id != "" {
 		client.SelfSignedID = id
 	}
-	return dialAs(ctx, upstream, player.IdentityData(), client, playerKey(player.IdentityData()))
+	return dialAs(ctx, upstream, player.IdentityData(), client, playerKey(player.IdentityData()), dataOnly)
+}
+
+// spawnLater is the end of the game server's spawn sequence for a dial that stopped at the
+// world's data (dialServer's dataOnly): the chunk radius asked now, and the player said
+// initialised once the game server spawns them (its PlayStatus, which the relay hands to
+// spawned and never passes on: the player's game had its own from the gate). The player's
+// game opens the world meanwhile instead of waiting for the game server's chunks behind
+// « Recherche du serveur » (4 to 10 s in BDS's log).
+func spawnLater(server *minecraft.Conn) func(pk packet.Packet) bool {
+	_ = server.WritePacket(&packet.RequestChunkRadius{ChunkRadius: 16, MaxChunkRadius: 16})
+	_ = server.Flush()
+	var once atomic.Bool
+	return func(pk packet.Packet) bool {
+		s, ok := pk.(*packet.PlayStatus)
+		if !ok || s.Status != packet.PlayStatusPlayerSpawn || !once.CompareAndSwap(false, true) {
+			return false
+		}
+		_ = server.WritePacket(&packet.SetLocalPlayerAsInitialised{EntityRuntimeID: server.GameData().EntityRuntimeID})
+		_ = server.Flush()
+		return true
+	}
 }
 
 // playerID is the self-signed ID the gate logs a player in with: always the same for the
@@ -187,7 +210,8 @@ func playerKey(id login.IdentityData) *ecdsa.PrivateKey {
 }
 
 // dialAs logs in to the game server with this identity, signed with key (a new one if nil).
-func dialAs(ctx context.Context, upstream string, identity login.IdentityData, client login.ClientData, key *ecdsa.PrivateKey) (*minecraft.Conn, error) {
+// dataOnly: ends once the world's data is known, without being spawned (the probe).
+func dialAs(ctx context.Context, upstream string, identity login.IdentityData, client login.ClientData, key *ecdsa.PrivateKey, dataOnly bool) (*minecraft.Conn, error) {
 	if key == nil {
 		var err error
 		if key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader); err != nil {
@@ -205,6 +229,7 @@ func dialAs(ctx context.Context, upstream string, identity login.IdentityData, c
 		DisablePortFollowing: true,
 		KeepXBLIdentityData:  true, // the game server gets the player's XUID, checked by the gate
 		PrivateKey:           key,  // the same key as the NetherNet identity: the game server compares them
+		GameDataOnly:         dataOnly,
 	}.DialContextNetwork(ctx, network, "http://"+upstream)
 }
 
@@ -218,7 +243,9 @@ func probe(upstream string, client login.ClientData) (minecraft.GameData, error)
 	// Nothing of the player's that names them to the game server: with their self-signed ID,
 	// the server would take the probe for the player (and save an empty inventory as theirs).
 	client.SkinID, client.PlayFabID, client.SelfSignedID, client.DeviceID = "", "", "", ""
-	c, err := dialAs(ctx, upstream, login.IdentityData{DisplayName: probeName()}, client, nil)
+	// Without waiting to be spawned: the game server takes seconds to send the chunks around
+	// the probe (4 to 10 s in BDS's log), while the player waits for the portal.
+	c, err := dialAs(ctx, upstream, login.IdentityData{DisplayName: probeName()}, client, nil, true)
 	if err != nil {
 		return minecraft.GameData{}, err
 	}
@@ -227,9 +254,10 @@ func probe(upstream string, client login.ClientData) (minecraft.GameData, error)
 	return data, nil
 }
 
-// probed keeps what the probe read, by game server: the portal shows at once (the probe
-// takes seconds, while the player's game still says « searching for the server »), and a
-// fresh reading is taken in the background for the next player.
+// probed keeps what the probe read, by game server, for as long as the gate runs: the
+// portal shows at once (the probe takes a moment, while the player's game still says
+// « searching for the server »), and a fresh reading is taken in the background for the
+// next player.
 var probed = struct {
 	sync.Mutex
 	data map[string]probedData
@@ -240,14 +268,15 @@ type probedData struct {
 	at   time.Time
 }
 
-const probeKeep = 30 * time.Minute
-
 // probeCached is probe, from what an earlier entry read when there is one.
 func probeCached(upstream string, player *minecraft.Conn) (minecraft.GameData, error) {
 	probed.Lock()
 	p, ok := probed.data[upstream]
 	probed.Unlock()
-	if ok && time.Since(p.at) < probeKeep {
+	if ok {
+		// Even an old reading: the switch gives the player the game server's own data
+		// anyway (dimension, position, rules, time), so the portal never waits for a probe
+		// once the gate has read this server.
 		client := player.ClientData()
 		go func() {
 			if data, err := probe(upstream, client); err == nil {
@@ -281,27 +310,33 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 	defer player.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	server, err := dialServer(ctx, upstream, player)
+	began := time.Now()
+	server, err := dialServer(ctx, upstream, player, true)
 	if err != nil {
 		log.Warn("serveur de jeu injoignable", "err", err)
 		goodbye(player, "Le serveur ne répond pas. / The server isn't answering.")
 		return
 	}
 	defer server.Close()
-	var g sync.WaitGroup
-	var startErr, spawnErr error
-	g.Add(2)
-	go func() { defer g.Done(); startErr = player.StartGameContext(ctx, server.GameData()) }()
-	go func() { defer g.Done(); spawnErr = server.DoSpawnContext(ctx) }()
-	g.Wait()
-	if startErr != nil || spawnErr != nil {
-		log.Warn("entrée impossible", "joueur", startErr, "serveur", spawnErr)
+	spawned := spawnLater(server)
+	if err := player.StartGameContext(ctx, server.GameData()); err != nil {
+		log.Warn("entrée impossible", "joueur", err)
 		return
 	}
-	log.Info("joueur relayé vers le serveur de jeu", "joueur", player.IdentityData().DisplayName)
+	log.Info("joueur relayé vers le serveur de jeu", "joueur", player.IdentityData().DisplayName, "durée", time.Since(began).Round(time.Millisecond))
+	// The game closes its loading screen before the game server's chunks come through the
+	// gate: the world stays covered until they are drawn (Mathéo saw it glitch for a second),
+	// as after the portal's switch. The game server holds the player as loading until then.
+	_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
+	_ = server.Flush()
+	reveal, _ := revealWhenLoaded(player, server, hideWorld(player))
+	seen := func(pk packet.Packet) bool {
+		reveal(pk)
+		return spawned(pk)
+	}
 	// The player's game knows them by the game server's IDs of this first entry.
 	client := server.GameData()
-	if backToPortal(log, player, message, relay(log, l, player, server, swap{}, token, linkCode(message), nil, nil)) {
+	if backToPortal(log, player, message, relay(log, l, player, server, swap{}, token, linkCode(message), seen, nil)) {
 		// « /logout » kept the link valid from now (DevHub's renew_code).
 		portalLoop(log, l, player, message, token, portal, time.Now(), client)
 	}
@@ -377,7 +412,7 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		server, err := whileTransferShown(player, message, func() (*minecraft.Conn, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			server, err := dialServer(ctx, upstream, player)
+			server, err := dialServer(ctx, upstream, player, false)
 			if err == nil {
 				if err = server.DoSpawnContext(ctx); err != nil {
 					_ = server.Close()
@@ -403,7 +438,8 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		// is over (the player's own went to the gate): no abilities, no blocks broken.
 		_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
 		_ = server.Flush()
-		seen, revealed := revealWhenLoaded(player, server, unhide)
+		reveal, revealed := revealWhenLoaded(player, server, unhide)
+		seen := func(pk packet.Packet) bool { reveal(pk); return false }
 		keep := func() {
 			if !revealed() {
 				reopenTransfer(player, message)
@@ -533,10 +569,11 @@ func whileTransferShown(player *minecraft.Conn, message string, join func() (*mi
 }
 
 // relay carries the game both ways until either side ends, or the access ends (asked every
-// `recheck`: "closed"). `seen` (optional) looks at what the game server sends. The player's « /logout »
+// `recheck`: "closed"). `seen` (optional) looks at what the game server sends, and keeps
+// from the player what it says is the gate's own. The player's « /logout »
 // never reaches the game server: their access closes and they go back to the portal (the
 // address they typed, `portal`).
-func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, code string, seen func(packet.Packet), transferClosed func()) string {
+func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, code string, seen func(packet.Packet) (swallow bool), transferClosed func()) string {
 	done := make(chan string, 3)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -568,8 +605,8 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 				}
 				return
 			}
-			if seen != nil {
-				seen(pk)
+			if seen != nil && seen(pk) {
+				continue // the gate's own (spawnLater), not the player's
 			}
 			tr.note("serveur", pk)
 			if c, ok := pk.(*packet.AvailableCommands); ok {

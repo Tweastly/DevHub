@@ -146,6 +146,12 @@ type Dialer struct {
 
 	// DisablePortFollowing, if set to true, dials respect provided port instead of following the pong port.
 	DisablePortFollowing bool
+
+	// GameDataOnly, if set to true, ends the dial as soon as the game data is known (StartGame and
+	// ItemRegistry), without waiting for the server to spawn the player (DevHub's patch, see
+	// bedrock-gate/third_party/README.md): the gate's probe only reads the world's data, and a
+	// spawn takes the game server seconds (its chunks around the player).
+	GameDataOnly bool
 }
 
 // Dial dials a Minecraft connection to the address passed over the network passed. The network is typically
@@ -316,6 +322,7 @@ func (d Dialer) DialContextNetwork(ctx context.Context, network Network, address
 	conn.disconnectOnInvalidPacket = d.DisconnectOnInvalidPackets
 	conn.disconnectOnUnknownPacket = d.DisconnectOnUnknownPackets
 	conn.maxDecompressedLen = d.MaxDecompressedLen
+	conn.gameDataOnly = d.GameDataOnly
 
 	defaultIdentityData(&conn.identityData)
 	defaultClientData(address, conn.identityData.DisplayName, &conn.clientData)
