@@ -87,8 +87,11 @@ const QR_CARD: char = '\u{E002}';
 const QR_SIZES: [usize; 6] = [21, 25, 29, 33, 37, 41];
 const QR_FILES: [&str; 6] = ["qr21", "qr25", "qr29", "qr33", "qr37", "qr41"];
 const QR_BASE: u32 = 0xE100;
-/// The card's white square (GUI pixels): 84 % of the card, as on Bedrock.
-const QR_INSET: f32 = 15.0;
+/// The card's white square (GUI pixels), 6 inside the card's edge: modules of 7 for the
+/// usual code of 21 (Mathéo: a little larger than 84 % of the card).
+const QR_INSET: f32 = 6.0;
+/// The white margin around the code, in modules (at least): enough for a phone.
+const QR_QUIET: f32 = 1.75;
 const QR_WHITE: f32 = CARD - 2.0 * QR_INSET;
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
@@ -323,11 +326,11 @@ fn space_provider() -> Value {
 /// A bitmap glyph: its picture's file, its size on screen and how far it rises above the
 /// baseline (a line's text sits on pixel 7 of its 9).
 /// A size of QR code the pack draws: its index in `QR_SIZES`, its module (whole GUI
-/// pixels: as large as fit with a margin of two modules), and the code's offset from the
+/// pixels: as large as fit with a margin of `QR_QUIET` modules), and the code's offset from the
 /// white square's top-left corner.
 fn qr_size(n: usize) -> Option<(usize, f32, f32)> {
     let i = QR_SIZES.iter().position(|&k| k == n)?;
-    let m = (QR_WHITE / (n as f32 + 4.0)).floor();
+    let m = (QR_WHITE / (n as f32 + 2.0 * QR_QUIET)).floor();
     Some((i, m, ((QR_WHITE - m * n as f32) / 2.0).floor()))
 }
 
@@ -1432,8 +1435,9 @@ mod tests {
             }
         }
         assert_eq!(seen, want);
-        // Inside the card's white square, with a margin of two modules.
-        assert!(off >= 2.0 * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
+        // Inside the card's white square, with a margin of `QR_QUIET` modules.
+        assert!(off >= QR_QUIET * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
+        assert_eq!((q.width, m), (21, 7.0));
         assert!(draws(&r.qr) && !draws(&"X".repeat(400)));
         // Its top a pixel under the body's top, its bottom on the buttons' bottom: the
         // label's row sits 6 under its button's top, which is `BODY_TO_BUTTONS` under
