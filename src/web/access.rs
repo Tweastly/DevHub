@@ -53,20 +53,24 @@ pub async fn short(Path(code): Path<String>) -> Redirect {
 pub async fn java_pack(State(st): State<AppState>, Path(code): Path<String>) -> Response {
     let Some(code) = Some(code.to_ascii_uppercase()).filter(|c| portguard::lookup(c).is_some())
     else {
+        tracing::info!("porte Java : pack demandé pour un code inconnu ou expiré");
         return StatusCode::NOT_FOUND.into_response();
     };
     let origin = st.cfg.origin.trim_end_matches('/');
     let link = format!("{origin}/a/{code}");
     let link = link.split_once("://").map_or(link.as_str(), |x| x.1);
     match portguard::reply::java::pack(&portguard::qr_text(origin, &code), link) {
-        Some(zip) => (
-            [
-                (axum::http::header::CONTENT_TYPE, "application/zip"),
-                (axum::http::header::CACHE_CONTROL, "no-store"),
-            ],
-            zip,
-        )
-            .into_response(),
+        Some(zip) => {
+            tracing::info!("porte Java : pack téléchargé ({} octets)", zip.len());
+            (
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/zip"),
+                    (axum::http::header::CACHE_CONTROL, "no-store"),
+                ],
+                zip,
+            )
+                .into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

@@ -305,18 +305,25 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
         "text": r.say("Ce petit pack affiche le QR code pour te connecter.", "This small pack shows the QR code to sign in."),
     })));
     p.send(C_PACK_PUSH, &push).await.ok()?;
+    tracing::info!("porte Java : joueur refusé (protocole {protocol}), pack proposé");
     let mut ping = Instant::now() + Duration::from_secs(10);
     let until = Instant::now() + Duration::from_secs(90);
     loop {
         let (id, body) = match p.next(ping.min(until)).await {
             Some(x) => x,
-            None if Instant::now() >= until => break,
+            None if Instant::now() >= until => {
+                tracing::info!("porte Java : pas de réponse au pack en 90 s");
+                break;
+            }
             None if Instant::now() >= ping => {
                 p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
                 ping = Instant::now() + Duration::from_secs(10);
                 continue;
             }
-            None => return None,
+            None => {
+                tracing::info!("porte Java : le jeu est parti avant de répondre au pack");
+                return None;
+            }
         };
         if id == S_PACK_RESPONSE && body.len() > 16 && body[..16] == pack_id {
             match (Reader {
@@ -325,9 +332,15 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             })
             .varint()?
             {
-                0 => return menu(p, r, protocol, &host, port).await,
+                0 => {
+                    tracing::info!("porte Java : pack chargé, menu affiché");
+                    return menu(p, r, protocol, &host, port).await;
+                }
                 3 | 4 => continue, // accepted, downloaded
-                _ => break,
+                n => {
+                    tracing::info!("porte Java : pack {} ({n})", pack_status(n));
+                    break;
+                }
             }
         }
     }
@@ -355,6 +368,18 @@ pub fn as_login(mut first: Vec<u8>) -> Vec<u8> {
         first[at] = 2;
     }
     first
+}
+
+/// What a pack response says (the game's codes).
+fn pack_status(n: i32) -> &'static str {
+    match n {
+        1 => "refusé par le joueur (ou packs du serveur désactivés)",
+        2 => "en échec au téléchargement",
+        5 => "adresse refusée par le jeu",
+        6 => "refusé par le jeu au chargement",
+        7 => "écarté",
+        _ => "réponse inconnue",
+    }
 }
 
 /// Whether the refused address has been opened since.
