@@ -288,7 +288,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
         }
     }
     let mut french = None;
-    match portal(p, r, protocol, &mut french, PACK_ID).await {
+    match portal(p, r, protocol, &mut french, PACK_ID, None).await {
         Portal::Open => join(p, r, protocol, &host, port).await,
         Portal::Close => goodbye(p, r, protocol, &host, port, &farewell(r, french)).await,
         Portal::NoPack => end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await,
@@ -319,6 +319,9 @@ pub async fn portal(
     protocol: i32,
     french: &mut Option<bool>,
     pack_id: [u8; 16],
+    // The server's own pack, offered after the gate's (on top of it) so that the game loads
+    // both at once; its answer is written back (0: loaded).
+    mut extra: Option<(&proxy::ServerPack, &mut Option<i32>)>,
 ) -> Portal {
     let (Some(url), Some((_, hash))) = (pack_url(r), pack()) else {
         return Portal::NoPack;
@@ -334,7 +337,21 @@ pub async fn portal(
     if p.send(C_PACK_PUSH, &push).await.is_err() {
         return Portal::Gone;
     }
+    if let Some((pack, _)) = &extra {
+        let mut push = pack.id.to_vec();
+        push.extend(mc_string(&pack.url));
+        push.extend(mc_string(&pack.hash));
+        push.push(pack.forced as u8);
+        push.push(0);
+        if p.send(C_PACK_PUSH, &push).await.is_err() {
+            return Portal::Gone;
+        }
+        tracing::info!("porte Java : pack du serveur proposé avec celui de la porte");
+    }
     tracing::info!("porte Java : joueur refusé (protocole {protocol}), pack proposé");
+    // Final answers: loaded (0), or declined, failed…; accepted (3) and downloaded (4) not.
+    let done = |n: i32| !matches!(n, 3 | 4);
+    let mut ours: Option<i32> = None;
     let mut ping = Instant::now() + Duration::from_secs(10);
     let until = Instant::now() + Duration::from_secs(90);
     loop {
@@ -359,24 +376,38 @@ pub async fn portal(
         if id == S_CLIENT_INFO && french.is_none() {
             *french = locale_is_french(&body);
         }
-        if id == S_PACK_RESPONSE && body.len() > 16 && body[..16] == pack_id {
-            match (Reader {
-                b: &body[16..],
-                at: 0,
-            })
-            .varint()
-            .unwrap_or(-1)
-            {
-                0 => {
-                    tracing::info!("porte Java : pack chargé, menu affiché");
-                    return menu(p, r, protocol, *french).await;
-                }
-                3 | 4 => continue, // accepted, downloaded
-                n => {
-                    tracing::info!("porte Java : pack {} ({n})", pack_status(n));
-                    break;
-                }
+        if id != S_PACK_RESPONSE || body.len() <= 16 {
+            continue;
+        }
+        let n = (Reader {
+            b: &body[16..],
+            at: 0,
+        })
+        .varint()
+        .unwrap_or(-1);
+        if body[..16] == pack_id {
+            if !done(n) {
+                continue;
             }
+            if n != 0 {
+                tracing::info!("porte Java : pack {} ({n})", pack_status(n));
+            }
+            ours = Some(n);
+        } else if let Some((pack, status)) = &mut extra {
+            if body[..16] == pack.id && done(n) {
+                tracing::info!("porte Java : pack du serveur {} ({n})", pack_status(n));
+                **status = Some(n);
+            }
+        }
+        // The menu once the gate's pack is in, and the server's answered (one reload).
+        let server_done = extra.as_ref().is_none_or(|(_, s)| s.is_some());
+        match ours {
+            Some(0) if server_done => {
+                tracing::info!("porte Java : pack chargé, menu affiché");
+                return menu(p, r, protocol, *french).await;
+            }
+            Some(n) if n != 0 => break,
+            _ => {}
         }
     }
     Portal::NoPack

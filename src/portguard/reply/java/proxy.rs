@@ -57,6 +57,66 @@ pub struct Door {
     pub forward: bool,
     /// The session server (`MOJANG`; another in the tests).
     pub session: String,
+    /// The server's own pack (its `server.properties`): offered at the portal with the
+    /// gate's, so that the game loads both at once (Mathéo).
+    pub pack: Option<ServerPack>,
+}
+
+/// A server's pack, as its `server.properties` declares it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerPack {
+    pub id: [u8; 16],
+    pub url: String,
+    pub hash: String,
+    pub forced: bool,
+}
+
+impl ServerPack {
+    /// From a `server.properties`: `resource-pack` (its URL, `\:` unescaped),
+    /// `resource-pack-sha1`, `require-resource-pack`, and `resource-pack-id`, else the id
+    /// the server makes of the URL (a name-based UUID, as vanilla and Paper do).
+    pub fn from_properties(props: &str) -> Option<ServerPack> {
+        let get = |key: &str| {
+            props.lines().find_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                (k.trim() == key).then(|| unescape(v.trim()))
+            })
+        };
+        let url = get("resource-pack").filter(|u| !u.is_empty())?;
+        let id = get("resource-pack-id")
+            .and_then(|i| uuid::Uuid::parse_str(&i).ok())
+            .unwrap_or_else(|| uuid::Uuid::from_bytes(name_uuid(url.as_bytes())));
+        Some(ServerPack {
+            id: *id.as_bytes(),
+            url,
+            hash: get("resource-pack-sha1").unwrap_or_default().to_lowercase(),
+            forced: get("require-resource-pack").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+        })
+    }
+
+    /// Whether a push from the server (config packet) offers this pack.
+    fn pushed_in(&self, data: &[u8]) -> bool {
+        let mut r = Reader { b: data, at: 16 };
+        let Some(len) = r.varint() else { return false };
+        let from = r.at;
+        data.get(from..from + len.max(0) as usize) == Some(self.url.as_bytes())
+    }
+}
+
+/// A `.properties` value: `\:`, `\=`, `\\` and the like back to their character.
+fn unescape(v: &str) -> String {
+    let mut out = String::new();
+    let mut chars = v.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(n) = chars.next() {
+                out.push(n);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Packet numbers that move between versions.
@@ -176,6 +236,8 @@ const S_PAYLOAD: i32 = 0x02;
 const S_FINISH: i32 = 0x03;
 const S_KEEP_ALIVE: i32 = 0x04;
 const S_PACK_RESPONSE: i32 = 0x06;
+/// Clientbound (configuration): a pack offered.
+const C_PACK_PUSH: i32 = 0x09;
 const S_CUSTOM_CLICK: i32 = 0x08;
 
 use super::c_clear_dialog;
@@ -198,12 +260,14 @@ pub struct Profile {
 
 /// The UUID an offline server gives a name.
 pub fn offline_uuid(name: &str) -> [u8; 16] {
-    let d = openssl::hash::hash(
-        openssl::hash::MessageDigest::md5(),
-        format!("OfflinePlayer:{name}").as_bytes(),
-    )
-    .map(|d| d.to_vec())
-    .unwrap_or_else(|_| vec![0; 16]);
+    name_uuid(format!("OfflinePlayer:{name}").as_bytes())
+}
+
+/// Java's `UUID.nameUUIDFromBytes`: MD5, version 3, no namespace.
+fn name_uuid(bytes: &[u8]) -> [u8; 16] {
+    let d = openssl::hash::hash(openssl::hash::MessageDigest::md5(), bytes)
+        .map(|d| d.to_vec())
+        .unwrap_or_else(|_| vec![0; 16]);
     let mut u = [0u8; 16];
     u.copy_from_slice(&d[..16]);
     u[6] = (u[6] & 0x0f) | 0x30;
@@ -473,6 +537,7 @@ async fn run(p: &mut Packets, door: &Door) -> Option<()> {
         payloads,
         french,
         portal_pack: None,
+        server_pack: None,
     };
     game.play(p, door).await
 }
@@ -492,6 +557,9 @@ struct Game {
     french: Option<bool>,
     /// The portal's last pack: the game's answers about it are the portal's, not the server's.
     portal_pack: Option<[u8; 16]>,
+    /// The server's pack, offered at the portal (`Door::pack`): the game's answer (0: loaded,
+    /// DevHub answers the server's offer of it in the game's name).
+    server_pack: Option<([u8; 16], Option<i32>)>,
 }
 
 /// Why the relay stopped.
@@ -509,7 +577,17 @@ impl Game {
                 self.back_to_config(p).await?;
                 let pack = super::PACK_ID;
                 self.portal_pack = Some(pack);
-                match portal(p, &r, self.protocol, &mut self.french, pack).await {
+                // The server's pack too, the first time only: the game keeps it after.
+                let mut status = None;
+                let extra = match (&door.pack, self.server_pack) {
+                    (Some(sp), None) => Some((sp, &mut status)),
+                    _ => None,
+                };
+                let shown = portal(p, &r, self.protocol, &mut self.french, pack, extra).await;
+                if let (Some(sp), None) = (&door.pack, self.server_pack) {
+                    self.server_pack = Some((sp.id, status));
+                }
+                match shown {
                     Portal::Open => {}
                     Portal::Close => {
                         let text = farewell(&r, self.french);
@@ -701,6 +779,31 @@ impl Game {
                 }
                 f = b.rx.frame(far) => {
                     let Some(f) = f else { return self.server_left(p).await };
+                    // The server offers its pack, which the game loaded at the portal:
+                    // DevHub answers for the game (accepted, downloaded, loaded), the game
+                    // is not asked again (no second reload).
+                    if self.phase == Phase::Config
+                        && b.rx.peek_id(&f) == Some(C_PACK_PUSH)
+                        && matches!(self.server_pack, Some((_, Some(0))))
+                    {
+                        if let (Some(sp), Some((_, data))) = (&door.pack, b.rx.decode(&f)) {
+                            if sp.pushed_in(&data) {
+                                for n in [3, 4, 0] {
+                                    let mut answer = data[..16].to_vec();
+                                    varint(&mut answer, n);
+                                    if b.send(S_PACK_RESPONSE, &answer).await.is_err() {
+                                        return self.server_left(p).await;
+                                    }
+                                }
+                                tracing::info!("porte Java (proxy) : pack du serveur déjà chargé au portail");
+                                continue;
+                            }
+                            if p.send(C_PACK_PUSH, &data).await.is_err() {
+                                return Stop::Gone;
+                            }
+                            continue;
+                        }
+                    }
                     // The server's command list: « /logout » added, so the game offers it.
                     let commands = self.phase == Phase::Play
                         && b.rx.peek_id(&f).is_some_and(|id| self.ids.commands.contains(&id));
@@ -740,7 +843,10 @@ impl Game {
             // The portal's keep-alive is 0; a server's is its clock.
             S_KEEP_ALIVE => data == 0i64.to_be_bytes(),
             S_CUSTOM_CLICK => super::click(data).is_some(),
-            S_PACK_RESPONSE => self.portal_pack.is_some_and(|u| data.starts_with(&u)),
+            S_PACK_RESPONSE => {
+                self.portal_pack.is_some_and(|u| data.starts_with(&u))
+                    || self.server_pack.is_some_and(|(u, _)| data.starts_with(&u))
+            }
             _ => false,
         }
     }
@@ -784,6 +890,32 @@ mod tests {
         assert_eq!(with_logout(&out), None);
         assert_eq!(with_logout(&[1, 2, 3]), None);
         assert_eq!(with_logout(&[5, 0, 1, 9, 0]), None);
+    }
+
+    #[test]
+    fn a_servers_pack_is_read_from_its_properties() {
+        let sp = test_pack();
+        assert_eq!(sp.url, "https://packs.example.com/world.zip");
+        assert_eq!(sp.hash, "abcdef");
+        assert!(!sp.forced);
+        // No id given: the server's own, a name-based UUID of the URL.
+        assert_eq!(sp.id, name_uuid(sp.url.as_bytes()));
+        let given = ServerPack::from_properties(
+            "resource-pack=http\\://a.example.com/p.zip\nrequire-resource-pack=true\nresource-pack-id=0123456789abcdef0123456789abcdef\n",
+        )
+        .unwrap();
+        assert!(given.forced);
+        assert_eq!(given.id[..2], [0x01, 0x23]);
+        assert_eq!(
+            ServerPack::from_properties("resource-pack=\nmotd=x\n"),
+            None
+        );
+        // The server's push is known by its URL.
+        let mut push = [9u8; 16].to_vec();
+        push.extend(mc_string(&sp.url));
+        push.extend(mc_string(""));
+        assert!(sp.pushed_in(&push));
+        assert!(!given.pushed_in(&push));
     }
 
     #[test]
@@ -838,8 +970,17 @@ mod tests {
         format!("http://{addr}")
     }
 
-    /// An offline server: login (compression 64), then « finish configuration », then a
-    /// play packet; it counts its connections and notes a « logout » if one ever reaches it.
+    /// The pack the test server declares (its `server.properties`).
+    fn test_pack() -> ServerPack {
+        ServerPack::from_properties(
+            "resource-pack=https\\://packs.example.com/world.zip\nresource-pack-sha1=ABCDEF\n",
+        )
+        .unwrap()
+    }
+
+    /// An offline server: login (compression 64), its pack offered and loaded, then
+    /// « finish configuration », then a play packet; it counts its connections and notes a
+    /// « logout » if one ever reaches it.
     async fn server(
         joins: Arc<AtomicUsize>,
         saw_logout: Arc<AtomicBool>,
@@ -874,6 +1015,23 @@ mod tests {
                     b.send(L_SUCCESS, &ok).await.unwrap();
                     let (id, _) = b.next(soon()).await.unwrap();
                     assert_eq!(id, S_LOGIN_ACK);
+                    // Its pack, as a server sends it: then it waits for « loaded ».
+                    let sp = test_pack();
+                    let mut push = sp.id.to_vec();
+                    push.extend(mc_string(&sp.url));
+                    push.extend(mc_string(&sp.hash));
+                    push.extend([1, 0]);
+                    b.send(C_PACK_PUSH, &push).await.unwrap();
+                    loop {
+                        let (id, data) = b.next(soon()).await.unwrap();
+                        if id == S_PACK_RESPONSE && data[..16] == sp.id {
+                            if data[16] == 0 {
+                                break;
+                            }
+                        } else if [S_KEEP_ALIVE, S_PACK_RESPONSE, S_CUSTOM_CLICK].contains(&id) {
+                            stray.store(true, Ordering::SeqCst);
+                        }
+                    }
                     b.send(0x03, &[]).await.unwrap(); // finish configuration
                     let mut config = true;
                     loop {
@@ -943,6 +1101,7 @@ mod tests {
             backend: Arc::new(move || Box::pin(async move { Some(backend) })),
             forward: true,
             session: session().await,
+            pack: Some(test_pack()),
         };
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
@@ -1005,7 +1164,18 @@ mod tests {
         brand.extend(mc_string("vanilla"));
         c.send(S_PAYLOAD, &brand).await.unwrap();
 
-        // Open: straight to the server, its configuration then its world.
+        // Open: straight to the server, its configuration (its pack, which the game loads)
+        // then its world.
+        let sp = test_pack();
+        let (id, push) = c.next(soon()).await.unwrap();
+        assert_eq!(
+            (id, &push[..16]),
+            (C_PACK_PUSH, &sp.id[..]),
+            "the server's pack"
+        );
+        let mut loaded = sp.id.to_vec();
+        loaded.push(0);
+        c.send(S_PACK_RESPONSE, &loaded).await.unwrap();
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x03, "the server's « finish configuration »");
         c.send(S_FINISH, &[]).await.unwrap();
@@ -1027,9 +1197,17 @@ mod tests {
         let (id, push) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x09, "the portal's pack");
         let pack = push[..16].to_vec();
+        // Then the server's, on top: the game loads both at once.
+        let (id, push) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x09, "the server's pack, at the portal");
+        assert_eq!(push[..16], sp.id);
+        assert!(push.windows(sp.url.len()).any(|w| w == sp.url.as_bytes()));
         let mut loaded = pack.clone();
         loaded.push(0);
         c.send(0x06, &loaded).await.unwrap();
+        let mut theirs = sp.id.to_vec();
+        theirs.push(0);
+        c.send(0x06, &theirs).await.unwrap();
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x13, "the menu");
         // Opened from a phone: the transfer screen, then the server again.
@@ -1040,6 +1218,8 @@ mod tests {
         // The pack stays loaded (no reload screen): only the menu goes.
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x12, "the menu cleared, the pack kept");
+        // The server offers its pack again: the gate answers for the game, which already
+        // has it (no second reload).
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x03, "the server's « finish configuration », again");
         assert_eq!(joins.load(Ordering::SeqCst), 2);
