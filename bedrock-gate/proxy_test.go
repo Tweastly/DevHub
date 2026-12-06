@@ -368,6 +368,55 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 	readUntil(t, conn, "the game server's answer", text("identifiant du jeu"))
 }
 
+// Access opened elsewhere (the phone) while the form is up: the gate closes the form and
+// the player goes in without pressing anything.
+func TestAccessOpenedWhileTheFormIsUpLetsThePlayerIn(t *testing.T) {
+	game, seen := fakeGame(t)
+	d := devhub
+	d.reset(false, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	<-seen // the probe
+	gateID := conn.GameData().EntityRuntimeID
+	var formID uint32
+	readUntil(t, conn, "the form", func(pk packet.Packet) bool {
+		f, ok := pk.(*packet.ModalFormRequest)
+		if ok {
+			formID = f.FormID
+		}
+		return ok
+	})
+	d.set(true)
+	closed := false
+	readUntil(t, conn, "the game server's world", func(pk packet.Packet) bool {
+		switch pk := pk.(type) {
+		case *packet.ClientBoundCloseForm:
+			if !closed {
+				closed = true
+				// As the game does: the closed form gets its answer.
+				_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+			}
+		case *packet.Transfer:
+			t.Fatal("the player is transferred: the game would show its loading screen")
+		case *packet.SetActorData:
+			return pk.EntityRuntimeID == gateID
+		}
+		return false
+	})
+	if !closed {
+		t.Fatal("the gate didn't close the form")
+	}
+	select {
+	case j := <-seen:
+		if j.name != "Steve" || !j.spawned {
+			t.Fatalf("the game server got %+v", j)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the game server saw nobody")
+	}
+	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+}
+
 // When the access ends, a proxied game ends too.
 func TestTheGameEndsWithTheAccess(t *testing.T) {
 	game, _ := fakeGame(t)
