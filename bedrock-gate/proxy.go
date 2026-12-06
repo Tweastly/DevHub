@@ -145,6 +145,10 @@ func dialServer(ctx context.Context, upstream string, player *minecraft.Conn, da
 	return dialAs(ctx, upstream, player.IdentityData(), client, playerKey(player.IdentityData()), dataOnly)
 }
 
+// spawnWait is how long a player's game waits for the game server's spawn before the gate
+// opens the world anyway (StartGameHeld).
+var spawnWait = 15 * time.Second
+
 // spawnLater is the end of the game server's spawn sequence for a dial that stopped at the
 // world's data (dialServer's dataOnly): the chunk radius asked now, and the player said
 // initialised once the game server spawns them (its PlayStatus, which the relay hands to
@@ -319,7 +323,11 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 	}
 	defer server.Close()
 	spawned := spawnLater(server)
-	if err := player.StartGameContext(ctx, server.GameData()); err != nil {
+	// The player's game stays on its loading screen until the game server has spawned them,
+	// after the chunks around them (StartGameHeld, ReleaseSpawn): opened earlier, it said
+	// « Le chunk est toujours en cours de chargement » (Mathéo's capture). The chunks come
+	// meanwhile, so the wait is the game server's alone.
+	if err := player.StartGameHeld(ctx, server.GameData()); err != nil {
 		log.Warn("entrée impossible", "joueur", err)
 		return
 	}
@@ -330,9 +338,16 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 	_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
 	_ = server.Flush()
 	reveal, _ := revealWhenLoaded(player, server, hideWorld(player))
+	release := time.AfterFunc(spawnWait, player.ReleaseSpawn)
+	defer release.Stop()
 	seen := func(pk packet.Packet) bool {
 		reveal(pk)
-		return spawned(pk)
+		if spawned(pk) {
+			player.ReleaseSpawn()
+			log.Info("joueur apparu sur le serveur de jeu", "joueur", player.IdentityData().DisplayName, "durée", time.Since(began).Round(time.Millisecond))
+			return true
+		}
+		return false
 	}
 	// The player's game knows them by the game server's IDs of this first entry.
 	client := server.GameData()
