@@ -6,13 +6,13 @@ package main
 // link into the form's text (`drawnContent`, the form's `content`, `#form_text` in the pack),
 // and the pack, the same for every player, draws them from small images it holds:
 //   - the QR code: for each row of modules, strips of 7 modules (`drawnGroup`), each one
-//     of the 128 images `textures/devhub/q/<2 hex>` (black modules, the others clear, on
+//     of the 128 images `textures/devhub/q/<100 + motif>` (black modules, the others clear, on
 //     the white card);
-//   - the link: one image per character (`textures/devhub/c/<2 hex>`, its ASCII code), in
+//   - the link: one image per character (`textures/devhub/c/<100 + its ASCII code>`), in
 //     JetBrains Mono, each character in a box of the same width.
-// Each strip and each character reads its two hex digits at its place in the text: the
+// Each strip and each character reads its three digits at its place in the text: the
 // game's bindings can take the first N characters of a text (`'%.Ns' * #form_text`) and take
-// a text out of another (`a - b`), so the two characters at p are the first p+2 minus the
+// a text out of another (`a - b`), so the three characters at p are the first p+3 minus the
 // first p. The text starts with « devhub| », found nowhere else in it, so the first p
 // characters are only found at its start.
 // A QR code of another size, or a link too long or not in ASCII, comes as pictures as before
@@ -27,6 +27,7 @@ import (
 	"image/png"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -55,14 +56,22 @@ var linkBuckets = []int{35, drawnLinkMax}
 // link's bucket).
 const drawnHeadLen = len("devhub|21|0|")
 
+// drawnWidth is how many characters of the text each strip or character takes: three
+// digits, 100 + its value (`token`). Not hex: the game reads a texture's name that starts
+// with digits as a number (« 6c » became « 6 », « 00 » became « 0 »: missing textures, pink
+// and black, seen in game), so every name is a number of three digits, without a leading 0.
+const drawnWidth = 3
+
+func token(v int) string { return strconv.Itoa(100 + v) }
+
 func drawnGroups(n int) int { return (n + drawnGroup - 1) / drawnGroup }
 
 // linkAt and cellAt are where a character of the link and a strip of the QR code are in the
 // text.
-func linkAt(i int) int { return drawnHeadLen + 2*i }
+func linkAt(i int) int { return drawnHeadLen + drawnWidth*i }
 
 func cellAt(n, row, group int) int {
-	return drawnHeadLen + 2*drawnLinkMax + 2*(row*drawnGroups(n)+group)
+	return drawnHeadLen + drawnWidth*drawnLinkMax + drawnWidth*(row*drawnGroups(n)+group)
 }
 
 // drawnContent is the form's text from which the pack draws the message's QR code and link,
@@ -93,7 +102,7 @@ func drawnContent(message string) string {
 		if i < len(link) {
 			c = link[i]
 		}
-		fmt.Fprintf(&b, "%02x", c)
+		fmt.Fprint(&b, token(int(c)))
 	}
 	for _, row := range rows {
 		if len(row) != n {
@@ -106,18 +115,18 @@ func drawnContent(message string) string {
 					v |= 1 << (drawnGroup - 1 - k)
 				}
 			}
-			fmt.Fprintf(&b, "%02x", v)
+			fmt.Fprint(&b, token(v))
 		}
 	}
 	return b.String()
 }
 
-// slice is the binding expression of the two characters at p in the form's text.
+// slice is the binding expression of the three characters at p in the form's text.
 func slice(p int) string {
-	return fmt.Sprintf("(('%%.%ds' * #form_text) - ('%%.%ds' * #form_text))", p+2, p)
+	return fmt.Sprintf("(('%%.%ds' * #form_text) - ('%%.%ds' * #form_text))", p+drawnWidth, p)
 }
 
-// readsAt is an image whose texture is dir + the two characters at p of the form's text.
+// readsAt is an image whose texture is dir + the three characters at p of the form's text.
 func readsAt(dir string, p int) []any {
 	return []any{
 		map[string]any{"binding_name": "#form_text", "binding_condition": "always_when_visible"},
@@ -156,7 +165,7 @@ func drawnQR(files map[string][]byte) []any {
 		}
 		var buf bytes.Buffer
 		_ = png.Encode(&buf, img)
-		files[fmt.Sprintf("textures/devhub/q/%02x.png", v)] = buf.Bytes()
+		files["textures/devhub/q/"+token(v)+".png"] = buf.Bytes()
 	}
 	var grids []any
 	for _, n := range drawnSizes {
@@ -172,6 +181,7 @@ func drawnQR(files map[string][]byte) []any {
 					"offset":      []any{pct(cell * float64(g*drawnGroup)), pct(cell * float64(r))},
 					"anchor_from": "top_left",
 					"anchor_to":   "top_left",
+					"keep_ratio":  false, // stretched to its box, overlap included
 					"bindings":    readsAt("textures/devhub/q/", cellAt(n, r, g)),
 				}})
 			}
@@ -220,12 +230,12 @@ func drawnLink(width, h int, tint any, files map[string][]byte) ([]any, error) {
 		if err := png.Encode(&buf, img); err != nil {
 			return nil, err
 		}
-		files[fmt.Sprintf("textures/devhub/c/%02x.png", c)] = buf.Bytes()
+		files["textures/devhub/c/"+token(c)+".png"] = buf.Bytes()
 	}
 	// The end of a short link: nothing.
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 1, 1)))
-	files["textures/devhub/c/00.png"] = buf.Bytes()
+	files["textures/devhub/c/"+token(0)+".png"] = buf.Bytes()
 
 	full := float64(advPx) / textScale // a character's width at full size, in units
 	var rows []any

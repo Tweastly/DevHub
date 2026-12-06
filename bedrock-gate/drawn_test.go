@@ -68,7 +68,13 @@ func evalTexture(t *testing.T, expr, text string) string {
 	a, _ := strconv.Atoi(n[0][1])
 	b, _ := strconv.Atoi(n[1][1])
 	prefix := func(k int) string { return text[:min(k, len(text))] }
-	return d[1] + strings.ReplaceAll(prefix(a), prefix(b), "")
+	name := strings.ReplaceAll(prefix(a), prefix(b), "")
+	// The game reads a name that starts with digits as a number (« 6c » → « 6 », « 00 » →
+	// « 0 », seen in game): only numbers without a leading 0 stay as they are.
+	if !regexp.MustCompile(`^[1-9][0-9]*$`).MatchString(name) {
+		t.Fatalf("texture name %q: the game would read another", name)
+	}
+	return d[1] + name
 }
 
 func evalShown(t *testing.T, expr, text string) bool {
@@ -213,8 +219,8 @@ func TestThePackDrawsTheQRCodeAndTheLink(t *testing.T) {
 				tex, _ := bindingsOf(children(r)[fmt.Sprintf("c%d", k)])
 				name := evalTexture(t, tex, text)
 				read(name + ".png")
-				v, _ := strconv.ParseUint(strings.TrimPrefix(name, "textures/devhub/c/"), 16, 8)
-				if v != 0 {
+				v, _ := strconv.Atoi(strings.TrimPrefix(name, "textures/devhub/c/"))
+				if v -= 100; v != 0 {
 					drawn += string(rune(v))
 				}
 			}
