@@ -566,7 +566,7 @@ impl Cell {
 }
 
 /// The texts, in French and in English: the game shows those of its language.
-pub const TEXTS: [(&str, &str, &str); 11] = [
+pub const TEXTS: [(&str, &str, &str); 12] = [
     ("devhub.title", "Serveur privé", "Private server"),
     (
         "devhub.intro1",
@@ -596,6 +596,7 @@ pub const TEXTS: [(&str, &str, &str); 11] = [
     ("devhub.open_short", "Ouvrir ›", "Open ›"),
     ("devhub.open", "J'ai ouvert l'accès", "I've opened access"),
     ("devhub.close", "Fermer", "Close"),
+    ("devhub.footer", "Protégé par DevHub", "Protected by DevHub"),
     (
         "devhub.transfer.title",
         "Connexion au serveur…",
@@ -867,7 +868,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
             {
-                "label": "",
+                "label": { "text": "", "extra": [label("devhub.footer", DIM)], "shadow_color": 0 },
                 "width": FOOT_W as i32,
                 "action": { "type": "minecraft:custom", "id": "devhub:none" },
             },
