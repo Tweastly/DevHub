@@ -450,6 +450,7 @@ pub fn spawn_periodic(st: AppState) {
             let before = remote.clone();
             match branch_head(etag.as_deref()).await {
                 Ok(Some((sha, tag))) => {
+                    *BRANCH_HEAD.lock().unwrap() = Some(sha.clone());
                     remote = Some(sha);
                     etag = Some(tag);
                 }
@@ -749,11 +750,33 @@ pub async fn run_update(st: &AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The branch's last commit, as the watch last saw it.
+static BRANCH_HEAD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// A newer commit reached the branch while waiting for the image of `image`'s: GitHub
+/// cancels the build of the older one when the next is pushed, so its image never comes.
+fn superseded(image: &str, head: Option<&str>) -> Option<String> {
+    let tag = image.rsplit_once(':').map(|x| x.1)?;
+    let head = head?;
+    (!head.starts_with(tag) && !tag.starts_with(head))
+        .then(|| head[..7.min(head.len())].to_string())
+}
+
 /// The image of a commit pushed a moment ago is still being built by GitHub: wait for it
-/// (8 minutes at most). Returns how long it waited and how long the download took, in s.
+/// (8 minutes at most), unless a newer commit arrives meanwhile (its image replaces this
+/// one: the watch deploys it next). Returns how long it waited and how long the download
+/// took, in s.
 async fn pull_when_built(st: &AppState, image: &str) -> anyhow::Result<(i64, i64)> {
     let start = db::now();
     for i in 0..32 {
+        if i > 0 {
+            let head = BRANCH_HEAD.lock().unwrap().clone();
+            if let Some(newer) = superseded(image, head.as_deref()) {
+                anyhow::bail!(
+                    "une version plus récente ({newer}) est arrivée pendant l'attente : GitHub ne construit que la dernière, elle est installée à la place"
+                );
+            }
+        }
         let attempt = db::now();
         prep(|p| {
             p.pull_started = Some(attempt);
@@ -1566,6 +1589,21 @@ mod tests {
     use super::steps;
 
     /// An update now: image download in DevHub, then `devhub deploy` in the helper.
+    #[test]
+    fn a_newer_commit_replaces_an_image_never_built() {
+        use super::superseded;
+        let image = "ghcr.io/x/devhub:670b180aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(
+            superseded(image, Some("4de80ecbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")).as_deref(),
+            Some("4de80ec")
+        );
+        assert_eq!(
+            superseded(image, Some("670b180aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+            None
+        );
+        assert_eq!(superseded(image, None), None);
+    }
+
     const LOG: &str = "== téléchargement de l'image (0 s)\nimage GitHub pas encore prête, attente (8 min max)…\nimage GitHub récupérée : ghcr.io/x/devhub:abc (40 s)\n== redémarrage (0 s)\narrêt de l'ancien conteneur\n== terminé (9 s)\n";
     /// From a version that pulled with git and recreated with compose.
     const OLD_LOG: &str = "== récupération du code (0 s)\n== reconstruction de DevHub (2 s)\n#27 DONE 2.4s\n Container devhub  Recreate\n Container devhub  Started\n== rechargement de Caddy (49 s)\n== terminé (50 s)\n";
