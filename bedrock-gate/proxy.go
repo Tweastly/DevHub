@@ -419,6 +419,27 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 	}
 }
 
+// silenceWorld stops what the game server's world still plays under the portal: its rain and
+// thunder, and every sound and its music (« /logout », Mathéo heard the rain under the QR
+// code). The next entry gives its weather back (switchWorld).
+func silenceWorld(player *minecraft.Conn) {
+	setWeather(player, 0, 0)
+	_ = player.WritePacket(&packet.StopSound{StopAll: true, StopMusicLegacy: true})
+	_ = player.Flush()
+}
+
+// setWeather sets the player's rain and thunder, levels from 0 (none) to 1.
+func setWeather(player *minecraft.Conn, rain, lightning float32) {
+	event := func(start, stop int32, level float32) packet.Packet {
+		if level <= 0 {
+			return &packet.LevelEvent{EventType: stop}
+		}
+		return &packet.LevelEvent{EventType: start, EventData: int32(min(level, 1) * 65535)}
+	}
+	_ = player.WritePacket(event(packet.LevelEventStartRaining, packet.LevelEventStopRaining, rain))
+	_ = player.WritePacket(event(packet.LevelEventStartThunderstorm, packet.LevelEventStopThunderstorm, lightning))
+}
+
 // switchWorld moves the player, still in the gate's world, to where the game server put
 // them, with its rules: the game server's chunks then arrive through the relay.
 func switchWorld(player *minecraft.Conn, gate, real minecraft.GameData) {
@@ -428,6 +449,7 @@ func switchWorld(player *minecraft.Conn, gate, real minecraft.GameData) {
 	_ = player.WritePacket(&packet.SetPlayerGameType{GameType: real.PlayerGameMode})
 	_ = player.WritePacket(&packet.SetDifficulty{Difficulty: uint32(real.Difficulty)})
 	_ = player.WritePacket(&packet.SetTime{Time: int32(real.Time)})
+	setWeather(player, real.RainLevel, real.LightningLevel)
 	if len(real.GameRules) > 0 {
 		_ = player.WritePacket(&packet.GameRulesChanged{GameRules: real.GameRules})
 	}
@@ -640,9 +662,8 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 // portal to show (DevHub's message with its QR code). Otherwise the game ends.
 func backToPortal(log *slog.Logger, player *minecraft.Conn, message, why string) bool {
 	switch {
-	case why == "logout":
-		return true
-	case why == "closed" && len(qrModules(message)) > 0:
+	case why == "logout", why == "closed" && len(qrModules(message)) > 0:
+		silenceWorld(player)
 		return true
 	case why == "closed":
 		log.Info("accès terminé : partie coupée", "joueur", player.IdentityData().DisplayName)

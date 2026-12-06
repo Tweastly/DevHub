@@ -63,6 +63,7 @@ var gameData = minecraft.GameData{
 	WorldGameMode:   1,
 	Difficulty:      2,
 	Time:            6000,
+	RainLevel:       1, // it rains: the portal stops it, the game server's world gives it back
 }
 
 // joined is who the fake game server saw come in.
@@ -637,23 +638,43 @@ func TestLogoutClosesTheAccessAndGoesBackToThePortal(t *testing.T) {
 		return false
 	})
 	_ = conn.WritePacket(&packet.CommandRequest{CommandLine: "/logout", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer}})
-	// The portal, in the same connection: no transfer (the game's loading screens).
+	// The portal, in the same connection: no transfer (the game's loading screens), and
+	// nothing of the game server's world heard under it (its rain, its sounds).
+	stopped, dry := false, false
 	readUntil(t, conn, "the portal's form", func(pk packet.Packet) bool {
-		if _, ok := pk.(*packet.Transfer); ok {
+		switch pk := pk.(type) {
+		case *packet.Transfer:
 			t.Fatal("the player is transferred to the portal")
+		case *packet.StopSound:
+			stopped = stopped || pk.StopAll
+		case *packet.LevelEvent:
+			dry = dry || pk.EventType == packet.LevelEventStopRaining
+		case *packet.ModalFormRequest:
+			return true
 		}
-		_, ok := pk.(*packet.ModalFormRequest)
-		return ok
+		return false
 	})
+	if !stopped || !dry {
+		t.Fatalf("under the portal, the game server's world still plays (sounds stopped %v, rain stopped %v)", stopped, dry)
+	}
 	d.mu.Lock()
 	logouts, open := d.logouts, d.open
 	d.mu.Unlock()
 	if logouts != 1 || open {
 		t.Fatalf("the access wasn't closed (%d logouts, open %v)", logouts, open)
 	}
-	// Opened again: back in the game, still in the same connection.
+	// Opened again: back in the game, still in the same connection, with its rain.
 	d.set(true)
-	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+	rain := false
+	readUntil(t, conn, "the game server's message", func(pk packet.Packet) bool {
+		if e, ok := pk.(*packet.LevelEvent); ok && e.EventType == packet.LevelEventStartRaining && e.EventData > 0 {
+			rain = true
+		}
+		return text("bienvenue sur le jeu")(pk)
+	})
+	if !rain {
+		t.Fatal("back in the game, its rain didn't come back")
+	}
 }
 
 // An offline game server keeps a player's data under the key of their login: the gate signs
