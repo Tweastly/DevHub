@@ -69,6 +69,9 @@ struct Ids {
     start_config: i32,
     /// Serverbound (play): the game's settings.
     settings: i32,
+    /// Clientbound (play): the server's commands (several candidates where the IDs of a
+    /// version are not known for sure: `with_logout` checks the packet's shape).
+    commands: &'static [i32],
 }
 
 fn ids(protocol: i32) -> Option<Ids> {
@@ -84,12 +87,76 @@ fn ids(protocol: i32) -> Option<Ids> {
         777 => 0x78,
         _ => return None,
     };
+    // 0x10 up to 26.1 (and 26.2: same play IDs below 0x76); 26.3 added two clientbound
+    // play packets, place unknown.
+    let commands: &'static [i32] = if protocol >= 777 {
+        &[0x10, 0x11, 0x12]
+    } else {
+        &[0x10]
+    };
     Some(Ids {
         config_ack,
         chat_command,
         start_config,
         settings,
+        commands,
     })
+}
+
+/// The Commands packet with a « logout » command added under the root, or `None` if the
+/// data is not a command tree whose root is its first node (as the game and Paper send it).
+/// The other nodes are left as they are: only the root's children change, and the new node
+/// goes last (literal, executable, no children).
+fn with_logout(data: &[u8]) -> Option<Vec<u8>> {
+    let mut r = Reader { b: data, at: 0 };
+    let count = r.varint()?;
+    if !(2..=1_000_000).contains(&count) {
+        return None;
+    }
+    // The root: type 0, no flags.
+    if *data.get(r.at)? != 0 {
+        return None;
+    }
+    r.at += 1;
+    let n = r.varint()?;
+    if !(1..=count).contains(&n) {
+        return None;
+    }
+    let mut children = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let c = r.varint()?;
+        if !(1..count).contains(&c) {
+            return None;
+        }
+        children.push(c);
+    }
+    let nodes_end = data.len().checked_sub(1)?;
+    // The root's index, last: 0.
+    if data[nodes_end] != 0 || nodes_end <= r.at {
+        return None;
+    }
+    let logout = mc_string("logout");
+    // Already there (the server's own): nothing to add.
+    if data
+        .windows(logout.len() + 2)
+        .any(|w| w[0] == 0x05 && w[1] == 0 && w[2..] == logout[..])
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(data.len() + 16);
+    varint(&mut out, count + 1);
+    out.push(0);
+    varint(&mut out, n + 1);
+    for c in children {
+        varint(&mut out, c);
+    }
+    varint(&mut out, count);
+    out.extend_from_slice(&data[r.at..nodes_end]);
+    out.push(0x05); // literal (1) | executable (4)
+    varint(&mut out, 0);
+    out.extend_from_slice(&logout);
+    out.push(0);
+    Some(out)
 }
 
 // Login phase.
@@ -624,7 +691,18 @@ impl Game {
                 }
                 f = b.rx.frame(far) => {
                     let Some(f) = f else { return self.server_left(p).await };
-                    let sent = if b.rx.threshold() == p.tx.threshold() {
+                    // The server's command list: « /logout » added, so the game offers it.
+                    let commands = self.phase == Phase::Play
+                        && b.rx.peek_id(&f).is_some_and(|id| self.ids.commands.contains(&id));
+                    let sent = if commands {
+                        match b.rx.decode(&f) {
+                            Some((id, data)) => {
+                                let data = with_logout(&data).unwrap_or(data);
+                                p.send(id, &data).await
+                            }
+                            None => return self.server_left(p).await,
+                        }
+                    } else if b.rx.threshold() == p.tx.threshold() {
                         p.tx.send_frame(&f).await
                     } else {
                         match b.rx.decode(&f) {
@@ -667,6 +745,25 @@ fn rand_bytes<const N: usize>() -> [u8; N] {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn logout_joins_the_servers_commands() {
+        // Root (children: 1), « help » (literal, executable), root index 0.
+        let mut tree = vec![2, 0x00, 1, 1, 0x05, 0];
+        tree.extend(mc_string("help"));
+        tree.push(0);
+        let out = with_logout(&tree).expect("a command tree");
+        let mut want = vec![3, 0x00, 2, 1, 2, 0x05, 0];
+        want.extend(mc_string("help"));
+        want.extend([0x05, 0]);
+        want.extend(mc_string("logout"));
+        want.push(0);
+        assert_eq!(out, want);
+        // Already there: left alone; not a command tree: left alone.
+        assert_eq!(with_logout(&out), None);
+        assert_eq!(with_logout(&[1, 2, 3]), None);
+        assert_eq!(with_logout(&[5, 0, 1, 9, 0]), None);
+    }
 
     #[test]
     fn hashes_and_uuids_are_minecraft_s() {
