@@ -2137,6 +2137,17 @@ pub struct Deploy {
     pub error: String,
 }
 
+/// How the error of an update replaced by a newer one begins (`updater::pull_when_built`):
+/// GitHub stops building an image once a newer commit arrives, and the newer one is installed.
+pub const SUPERSEDED: &str = "une version plus récente";
+
+impl Deploy {
+    /// Not installed because a newer version came meanwhile: replaced, not failed.
+    pub fn superseded(&self) -> bool {
+        self.ok == Some(false) && self.error.starts_with(SUPERSEDED)
+    }
+}
+
 pub fn deploy_start(c: &Connection, sha: &str, message: &str) -> anyhow::Result<()> {
     c.execute(
         "INSERT INTO deploys(sha, message, started_at) VALUES (?1,?2,?3)",
@@ -2239,6 +2250,28 @@ pub fn deploys(c: &Connection, limit: i64) -> Vec<Deploy> {
 #[cfg(test)]
 mod deploy_tests {
     use super::*;
+
+    #[test]
+    fn an_update_replaced_by_a_newer_one_is_not_a_failure() {
+        let c = open(":memory:").unwrap();
+        deploy_start(&c, "df6fb81", "x").unwrap();
+        let id = deploys(&c, 1)[0].id;
+        let error = format!("{SUPERSEDED} (3d2c453) est arrivée pendant l'attente");
+        deploy_finish(&c, id, now(), false, "image GitHub", &error).unwrap();
+        assert!(deploys(&c, 1)[0].superseded());
+        deploy_start(&c, "3d2c453", "y").unwrap();
+        let id = deploys(&c, 1)[0].id;
+        deploy_finish(
+            &c,
+            id,
+            now(),
+            false,
+            "image GitHub",
+            "la nouvelle version ne répond pas",
+        )
+        .unwrap();
+        assert!(!deploys(&c, 1)[0].superseded());
+    }
 
     #[test]
     fn a_failed_or_cut_update_is_not_tried_again() {
