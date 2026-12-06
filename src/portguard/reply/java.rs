@@ -55,13 +55,29 @@ const S_CUSTOM_CLICK: i32 = 0x08;
 
 /// Where the pack of a refusal is served (`/a/<code>/pack.zip`), when it has a code.
 pub fn pack_url(r: &Refusal) -> Option<String> {
-    r.link
-        .contains("/a/")
-        .then(|| format!("{}/pack.zip", r.link))
+    (r.link.contains("/a/") && screen::draws(&r.qr)).then(|| format!("{}/pack.zip", r.link))
 }
 
-/// The resource pack of a refusal: `qr_text` for its QR code. A zip of stored files.
-pub fn pack(qr_text: &str) -> Option<Vec<u8>> {
+/// The pack is the same for every player (the QR code is in the menu's text): one id and
+/// one hash, so the game downloads it once and keeps a single copy.
+pub const PACK_ID: [u8; 16] = *b"DevHub-gate-pack";
+
+/// The resource pack, the same for everyone, and its SHA-1 (hex), made once.
+pub fn pack() -> Option<&'static (Vec<u8>, String)> {
+    static PACK: std::sync::OnceLock<Option<(Vec<u8>, String)>> = std::sync::OnceLock::new();
+    PACK.get_or_init(|| {
+        let zip = build_pack()?;
+        let hash = openssl::sha::sha1(&zip)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Some((zip, hash))
+    })
+    .as_ref()
+}
+
+/// The resource pack: a zip of stored files.
+fn build_pack() -> Option<Vec<u8>> {
     let meta = serde_json::json!({ "pack": {
         "description": "DevHub",
         "pack_format": 63,
@@ -70,7 +86,7 @@ pub fn pack(qr_text: &str) -> Option<Vec<u8>> {
         "max_format": 1000,
     }});
     let mut files = vec![("pack.mcmeta".to_string(), meta.to_string().into_bytes())];
-    files.extend(screen::files(qr_text)?);
+    files.extend(screen::files()?);
     Some(zip(&files))
 }
 
@@ -266,15 +282,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
         }
     }
     let mut french = None;
-    match portal(
-        p,
-        r,
-        protocol,
-        &mut french,
-        *uuid::Uuid::new_v4().as_bytes(),
-    )
-    .await
-    {
+    match portal(p, r, protocol, &mut french, PACK_ID).await {
         Portal::Open => join(p, r, protocol, &host, port).await,
         Portal::Close => end(p, &farewell(r, french)).await,
         Portal::NoPack => end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await,
@@ -306,12 +314,12 @@ pub async fn portal(
     french: &mut Option<bool>,
     pack_id: [u8; 16],
 ) -> Portal {
-    let Some(url) = pack_url(r) else {
+    let (Some(url), Some((_, hash))) = (pack_url(r), pack()) else {
         return Portal::NoPack;
     };
     let mut push = pack_id.to_vec();
     push.extend(mc_string(&url));
-    push.extend(mc_string("")); // no hash: built for this player
+    push.extend(mc_string(hash)); // the same pack for everyone: kept once by the game
     push.push(0); // not forced: a refusal falls back to the squares
     push.push(1);
     push.extend(nbt(&serde_json::json!({
@@ -568,8 +576,11 @@ mod tests {
 
     #[test]
     fn the_pack_is_a_zip_with_the_menu() {
-        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        let (z, hash) = pack().unwrap();
         assert_eq!(&z[..4], b"PK\x03\x04");
+        // The same pack for everyone: built once, with its SHA-1 sent to the game.
+        assert_eq!(hash.len(), 40);
+        assert!(std::ptr::eq(pack().unwrap(), pack().unwrap()));
         for name in [
             "pack.mcmeta",
             "assets/devhub/font/sans.json",
@@ -603,7 +614,7 @@ mod tests {
     /// refuse the pack).
     #[test]
     fn the_pack_reads_from_its_central_directory() {
-        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        let (z, _) = pack().unwrap();
         let u16_at = |o: usize| u16::from_le_bytes([z[o], z[o + 1]]) as usize;
         let u32_at = |o: usize| u32::from_le_bytes([z[o], z[o + 1], z[o + 2], z[o + 3]]) as usize;
         let end = z.len() - 22;
