@@ -702,6 +702,25 @@ func (r *renewal) renew(message string) string {
 // say) while the form was up: the gate closed the form itself.
 const autoOpened = "accès ouvert ailleurs"
 
+// drawnBody is the form's text when the pack draws the QR code and the link (`drawnQR`,
+// `drawnLink`: nothing to download), with the countdown (`drawnCountdown`) when they renew,
+// and `waitMark` when the form comes back with the button's spinner (the pack then shows the
+// card without its opening animations: only the spinner fades in). "" when the pack can't
+// draw them.
+func drawnBody(message string, fresh *renewal, waiting bool) string {
+	body := drawnContent(message)
+	if body == "" {
+		return ""
+	}
+	if fresh != nil {
+		body += timerMark(int(fresh.left() / time.Second))
+	}
+	if waiting {
+		body += waitMark
+	}
+	return body
+}
+
 // showFormUntil is showForm that also asks ready, every few seconds (every second while
 // `waiting`, the button's spinner up), whether the player may go on without pressing
 // anything: then it closes the form and answers autoOpened. With fresh, the QR code and the
@@ -716,14 +735,8 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			title = tr("devhub.title") // the pack's text, in the game's language
 		}
 		buttons := formButtons(message, waiting)
-		drawn := drawnContent(message)
-		if drawn != "" {
-			// The QR code and the link, drawn by the pack (`drawnQR`, `drawnLink`), and the
-			// countdown (`drawnCountdown`): nothing to download.
+		if drawn := drawnBody(message, fresh, waiting); drawn != "" {
 			body = drawn
-			if fresh != nil {
-				body += timerMark(int(fresh.left() / time.Second))
-			}
 		}
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",
