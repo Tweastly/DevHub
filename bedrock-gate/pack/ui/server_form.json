@@ -688,9 +688,9 @@
                 "text": "#form_button_text",
                 "font_type": "default",
                 "color": [
-                  0.95,
-                  0.945,
-                  0.93
+                  1.0,
+                  1.0,
+                  1.0
                 ],
                 "layer": 3,
                 "anchor_from": "center",

@@ -332,27 +332,17 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 	unhide := hideWorld(player)
 	defer func() { unhide() }()
 	// The link and the QR code renew while the form shows them (`showFormUntil`).
-	issued := time.Now()
-	fresh := func() string {
+	fresh := &renewal{issued: time.Now(), ask: func() (string, error) {
 		m, err := renewMessage(token)
-		if err != nil || m == "" {
-			if err != nil {
-				log.Warn("nouveau QR code : DevHub ne répond pas", "err", err)
-			}
-			return message
+		if err != nil {
+			log.Warn("nouveau QR code : DevHub ne répond pas", "err", err)
 		}
-		issued = time.Now()
-		return m
-	}
+		return m, err
+	}}
 	log.Info("joueur sur le portail, formulaire envoyé")
 	waiting := false
 	for {
 		// Opened from the phone while the form is up: in without pressing anything.
-		// A QR code shows for qrEvery at most (counted down under it, from each form's
-		// start): an older one, kept while the player came and went, is renewed first.
-		if time.Since(issued) >= qrEvery {
-			message = fresh()
-		}
 		answered, shown := showFormUntil(player, message, formWait, waiting, func() bool {
 			_, open, _ := check(token)
 			return open

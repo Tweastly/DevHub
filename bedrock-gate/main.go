@@ -643,9 +643,26 @@ var resend = 3 * time.Second
 // counts down to it (`countdown`). 10 s for now: Mathéo's tests.
 var qrEvery = 10 * time.Second
 
-// timerCarrier is the button that shows the countdown under the QR code (its item in the
-// pack, `devhub_carried_timer`): only on a form whose QR code renews itself.
-var timerCarrier = map[string]any{"text": "devhub:timer"}
+// renewal renews a form's QR code and link (`showFormUntil`): ask gives the message with new
+// ones; issued is when the shown ones were given. A form shown again (after « J'ai ouvert
+// l'accès ») keeps them while they last, and its countdown the time left.
+type renewal struct {
+	ask    func() (string, error)
+	issued time.Time
+}
+
+// left is how long the shown QR code still has.
+func (r *renewal) left() time.Duration { return qrEvery - time.Since(r.issued) }
+
+// renew gives the message with a new QR code, or message itself if DevHub doesn't answer
+// (tried again after qrEvery).
+func (r *renewal) renew(message string) string {
+	r.issued = time.Now()
+	if m, err := r.ask(); err == nil && m != "" {
+		return m
+	}
+	return message
+}
 
 // autoOpened is showFormUntil's answer when ready said the access was opened (from a phone,
 // say) while the form was up: the gate closed the form itself.
@@ -654,17 +671,21 @@ const autoOpened = "accès ouvert ailleurs"
 // showFormUntil is showForm that also asks ready, every few seconds (every second while
 // `waiting`, the button's spinner up), whether the player may go on without pressing
 // anything: then it closes the form and answers autoOpened. With fresh, the QR code and the
-// link renew every qrEvery: fresh gives the new message (the same: kept), and the form is
-// shown again with it. It returns the answer and the message last shown.
-func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, waiting bool, ready func() bool, fresh func() string) (string, string) {
+// link renew when theirs ends (`renewal`), and the form is shown again with them. It returns the answer and the message last shown.
+func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, waiting bool, ready func() bool, fresh *renewal) (string, string) {
+	if fresh != nil && fresh.left() <= 0 {
+		message = fresh.renew(message)
+	}
 	form := func() []byte {
 		title, body, _ := strings.Cut(formText(message), "\n")
 		if len(qrModules(message)) > 0 {
 			title = tr("devhub.title") // the pack's text, in the game's language
 		}
 		buttons := formButtons(message, waiting)
-		if fresh != nil && imageBase(message) != "" {
-			buttons = append(buttons, timerCarrier)
+		if base := imageBase(message); fresh != nil && base != "" {
+			// The countdown: the picture of the time left (`timerPicture`), whole seconds.
+			left := max(int(fresh.left()/time.Second), 0)
+			buttons = append(buttons, carrier("timer", fmt.Sprintf("%stimer.png?r=%d", base, left)))
 		}
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",
@@ -721,10 +742,11 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var renew <-chan time.Time
+	var renewTimer *time.Timer
 	if fresh != nil {
-		t := time.NewTicker(qrEvery)
-		defer t.Stop()
-		renew = t.C
+		renewTimer = time.NewTimer(max(fresh.left(), 0))
+		defer renewTimer.Stop()
+		renew = renewTimer.C
 	}
 	var sent time.Time
 	for {
@@ -738,11 +760,13 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 		case <-deadline:
 			return "délai dépassé", message
 		case <-renew:
-			m := fresh()
-			if m == "" || m == message {
+			m := fresh.renew(message)
+			renewTimer.Reset(qrEvery)
+			if m == message {
 				continue
 			}
-			message = m
+			// The new form isn't an answer to « J'ai ouvert l'accès »: no spinner.
+			message, waiting = m, false
 			data = form()
 			// The game shows a form sent while one is up only once that one is closed: close
 			// it, wait for the game's answer, then send the new one at once.
@@ -884,6 +908,8 @@ func formLang(message, server string, french bool) map[string]string {
 		"devhub.foot":  say("Protégé par DevHub", "Protected by DevHub"),
 		// Under the QR code: the countdown to the next one (`countdown`).
 		"devhub.renew": say("Nouveau code dans", "New code in"),
+		// While the game downloads the link's picture.
+		"devhub.loading": say("Chargement…", "Loading…"),
 		// The transfer screen, after « J'ai ouvert l'accès ».
 		"devhub.transfer.title":  say("Connexion au serveur…", "Connecting to the server…"),
 		"devhub.transfer.text":   say("Tu vas être renvoyé sur le serveur. Si ton accès est ouvert, tu entres directement dans le monde.", "You're being sent back to the server. If your access is open, you'll go straight into the world."),
