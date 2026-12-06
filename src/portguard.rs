@@ -588,12 +588,18 @@ fn prune_codes() {
 /// The link's code for this address and project: the same for a while (each retry of the
 /// game shows the same QR code), a new one after. None when too many are out.
 fn code_for(ip: IpAddr, unit: &str) -> Option<String> {
+    new_code(ip, unit, true)
+}
+
+/// A link's code for this address and project; `reuse`: the one given a while ago if any
+/// (else always a new one: the Bedrock gate's QR code that renews itself, `fresh_message`).
+fn new_code(ip: IpAddr, unit: &str, reuse: bool) -> Option<String> {
     let key = ip_key(ip);
     let now = db::now();
     let mut codes = CODES.lock().unwrap();
     if let Some((c, _)) = codes
         .iter()
-        .find(|(_, c)| c.ip == key && c.unit == unit && now - c.at < CODE_TTL / 2)
+        .find(|(_, c)| reuse && c.ip == key && c.unit == unit && now - c.at < CODE_TTL / 2)
     {
         return Some(c.clone());
     }
@@ -684,10 +690,21 @@ fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
 }
 
 fn refusal(st: &AppState, ip: IpAddr, t: &Target) -> reply::Refusal {
+    refusal_with(st, ip, t, code_for(ip, &t.unit))
+}
+
+/// The Bedrock gate's message with a new link and QR code, for a player whose form shows
+/// them: the gate renews them while the form is up (the pack counts down to it). The former
+/// link stays valid until its own end (a phone may have it open).
+fn fresh_message(st: &AppState, ip: IpAddr, t: &Target) -> String {
+    reply::bedrock_disconnect(&refusal_with(st, ip, t, new_code(ip, &t.unit, false)))
+}
+
+fn refusal_with(st: &AppState, ip: IpAddr, t: &Target, code: Option<String>) -> reply::Refusal {
     let origin = st.cfg.origin.trim_end_matches('/');
     let lang = lang_of(st, &t.unit);
     let watch = Some(watch(st, ip, &t.unit));
-    match code_for(ip, &t.unit) {
+    match code {
         Some(code) => reply::Refusal {
             link: format!("{origin}/a/{code}"),
             qr: qr_text(origin, &code),
@@ -815,6 +832,11 @@ mod tests {
         let c = lookup(&a.to_lowercase()).unwrap();
         assert_eq!((c.ip.as_str(), c.unit.as_str()), ("198.51.100.20", "jeux"));
         assert!(lookup("NOPE2345").is_none());
+        // The gate's QR code that renews itself: a new code, the former one still valid
+        // (a phone may have it open).
+        let b = new_code(ip, "jeux", false).unwrap();
+        assert_ne!(b, a);
+        assert!(lookup(&a).is_some() && lookup(&b).is_some());
     }
 
     #[test]

@@ -631,11 +631,21 @@ const formID = 1
 // drops a form sent while it is still loading the world, so it is sent again every few
 // seconds until it is answered.
 func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
-	return showFormUntil(conn, message, wait, false, nil)
+	answer, _ := showFormUntil(conn, message, wait, false, nil, nil)
+	return answer
 }
 
 // resend is how often the form is sent again (the game drops one sent while it loads).
 var resend = 3 * time.Second
+
+// qrEvery is how long a QR code (and its link) stays on the form: then the gate asks DevHub
+// for new ones (`fresh`) and shows the form again with them; under the QR code, the pack
+// counts down to it (`countdown`). 10 s for now: Mathéo's tests.
+var qrEvery = 10 * time.Second
+
+// timerCarrier is the button that shows the countdown under the QR code (its item in the
+// pack, `devhub_carried_timer`): only on a form whose QR code renews itself.
+var timerCarrier = map[string]any{"text": "devhub:timer"}
 
 // autoOpened is showFormUntil's answer when ready said the access was opened (from a phone,
 // say) while the form was up: the gate closed the form itself.
@@ -643,20 +653,34 @@ const autoOpened = "accès ouvert ailleurs"
 
 // showFormUntil is showForm that also asks ready, every few seconds (every second while
 // `waiting`, the button's spinner up), whether the player may go on without pressing
-// anything: then it closes the form and answers autoOpened.
-func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, waiting bool, ready func() bool) string {
-	title, body, _ := strings.Cut(formText(message), "\n")
-	if len(qrModules(message)) > 0 {
-		title = tr("devhub.title") // the pack's text, in the game's language
+// anything: then it closes the form and answers autoOpened. With fresh, the QR code and the
+// link renew every qrEvery: fresh gives the new message (the same: kept), and the form is
+// shown again with it. It returns the answer and the message last shown.
+func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, waiting bool, ready func() bool, fresh func() string) (string, string) {
+	form := func() []byte {
+		title, body, _ := strings.Cut(formText(message), "\n")
+		if len(qrModules(message)) > 0 {
+			title = tr("devhub.title") // the pack's text, in the game's language
+		}
+		buttons := formButtons(message, waiting)
+		if fresh != nil && imageBase(message) != "" {
+			buttons = append(buttons, timerCarrier)
+		}
+		data, _ := json.Marshal(map[string]any{
+			"type":    "form",
+			"title":   title,
+			"content": body,
+			"buttons": buttons,
+		})
+		return data
 	}
-	data, _ := json.Marshal(map[string]any{
-		"type":    "form",
-		"title":   title,
-		"content": body,
-		"buttons": formButtons(message, waiting),
-	})
+	data := form()
 	answers := make(chan string, 1)
 	var stopped atomic.Bool
+	// The form closed by the gate to show it again (new QR code): the game's answer to that
+	// close isn't the player's.
+	var renewing atomic.Int32
+	renewed := make(chan struct{}, 1)
 	reading := make(chan struct{})
 	go func() {
 		defer close(reading)
@@ -667,6 +691,14 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			}
 			if r, ok := pk.(*packet.ModalFormResponse); ok && r.FormID == formID {
 				if reason, busy := r.CancelReason.Value(); busy && reason == packet.ModalFormCancelReasonUserBusy {
+					continue
+				}
+				if pressed(r) < 0 && renewing.Load() > 0 {
+					renewing.Add(-1)
+					select {
+					case renewed <- struct{}{}:
+					default:
+					}
 					continue
 				}
 				answer := "fermé"
@@ -688,6 +720,12 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	var renew <-chan time.Time
+	if fresh != nil {
+		t := time.NewTicker(qrEvery)
+		defer t.Stop()
+		renew = t.C
+	}
 	var sent time.Time
 	for {
 		if time.Since(sent) >= resend-every/2 {
@@ -696,9 +734,28 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 		}
 		select {
 		case a := <-answers:
-			return a
+			return a, message
 		case <-deadline:
-			return "délai dépassé"
+			return "délai dépassé", message
+		case <-renew:
+			m := fresh()
+			if m == "" || m == message {
+				continue
+			}
+			message = m
+			data = form()
+			// The game shows a form sent while one is up only once that one is closed: close
+			// it, wait for the game's answer, then send the new one at once.
+			renewing.Add(1)
+			_ = conn.WritePacket(&packet.ClientBoundCloseForm{})
+			_ = conn.Flush()
+			select {
+			case <-renewed:
+			case a := <-answers:
+				return a, message
+			case <-time.After(time.Second):
+			}
+			sent = time.Time{}
 		case <-tick.C:
 			if ready != nil && ready() {
 				stopped.Store(true)
@@ -710,7 +767,7 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 				case <-reading:
 				case <-time.After(2 * time.Second):
 				}
-				return autoOpened
+				return autoOpened, message
 			}
 		}
 	}
@@ -825,6 +882,8 @@ func formLang(message, server string, french bool) map[string]string {
 		"devhub.open":  say("J'ai ouvert l'accès", "I've opened access"),
 		"devhub.close": say("Fermer", "Close"),
 		"devhub.foot":  say("Protégé par DevHub", "Protected by DevHub"),
+		// Under the QR code: the countdown to the next one (`countdown`).
+		"devhub.renew": say("Nouveau code dans", "New code in"),
 		// The transfer screen, after « J'ai ouvert l'accès ».
 		"devhub.transfer.title":  say("Connexion au serveur…", "Connecting to the server…"),
 		"devhub.transfer.text":   say("Tu vas être renvoyé sur le serveur. Si ton accès est ouvert, tu entres directement dans le monde.", "You're being sent back to the server. If your access is open, you'll go straight into the world."),

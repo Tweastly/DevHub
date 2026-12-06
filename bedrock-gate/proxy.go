@@ -21,6 +21,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha512"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
@@ -99,6 +100,36 @@ func ask(verb, token string) (upstream string, open bool, err error) {
 		return addr, false, nil
 	}
 	return "", false, fmt.Errorf("bad answer %q", word)
+}
+
+// renewMessage asks DevHub for the message again with a new link and QR code ("RENEW
+// <token>", answered "MESSAGE <base64>").
+func renewMessage(token string) (string, error) {
+	if control == "" || token == "" {
+		return "", errors.New("no DevHub to ask")
+	}
+	c, err := net.DialTimeout("tcp", control, 3*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintf(c, "RENEW %s\n", token); err != nil {
+		return "", err
+	}
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return "", err
+	}
+	b64, ok := strings.CutPrefix(strings.TrimSpace(line), "MESSAGE ")
+	if !ok {
+		return "", fmt.Errorf("bad answer %q", strings.TrimSpace(line))
+	}
+	m, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return "", err
+	}
+	return string(m), nil
 }
 
 // dialServer logs in to the game server (NetherNet, its own signaling on host:port) as the
@@ -300,14 +331,33 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 	}
 	unhide := hideWorld(player)
 	defer func() { unhide() }()
+	// The link and the QR code renew while the form shows them (`showFormUntil`).
+	issued := time.Now()
+	fresh := func() string {
+		m, err := renewMessage(token)
+		if err != nil || m == "" {
+			if err != nil {
+				log.Warn("nouveau QR code : DevHub ne répond pas", "err", err)
+			}
+			return message
+		}
+		issued = time.Now()
+		return m
+	}
 	log.Info("joueur sur le portail, formulaire envoyé")
 	waiting := false
 	for {
 		// Opened from the phone while the form is up: in without pressing anything.
-		answered := showFormUntil(player, message, formWait, waiting, func() bool {
+		// A QR code shows for qrEvery at most (counted down under it, from each form's
+		// start): an older one, kept while the player came and went, is renewed first.
+		if time.Since(issued) >= qrEvery {
+			message = fresh()
+		}
+		answered, shown := showFormUntil(player, message, formWait, waiting, func() bool {
 			_, open, _ := check(token)
 			return open
-		})
+		}, fresh)
+		message = shown
 		if answered == autoOpened {
 			log.Info("accès ouvert pendant le formulaire : entrée automatique")
 		} else if answered != opened {

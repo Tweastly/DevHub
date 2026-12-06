@@ -18,6 +18,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
@@ -189,7 +190,144 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 	for _, n := range []string{"qr", "link", "addr"} {
 		ui["devhub_carried_"+n] = carriedItem(n)
 	}
+	timer, err := countdown(texts, files, ui, int(qrEvery/time.Second))
+	if err != nil {
+		return nil, err
+	}
+	ui["devhub_carried_timer"] = timer
 	return json.MarshalIndent(ui, "", "  ")
+}
+
+// countdownColor is the countdown's grey (the steps' text).
+var countdownColor = []any{0.72, 0.7, 0.67}
+
+// countdown is the item of the countdown under the QR code (`devhub:timer`, a form whose QR
+// code renews itself, `showFormUntil`): « Nouveau code dans m:ss », from period seconds down
+// to 0:00 from the form's start, in the game itself: a form can't change once shown (a new
+// one each second would blink). Each place of a digit holds the digits it shows, each made
+// visible only during its seconds by a chain of alpha animations (added to ui), like the
+// button's spinner.
+func countdown(texts map[string]string, files map[string][]byte, ui map[string]any, period int) (map[string]any, error) {
+	period = max(period, 1)
+	const scale = 0.9
+	img := func(name, text string) (map[string]any, int, int, error) {
+		data, w, h, err := textImage(text, false, scale, 0, false)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		tex := "textures/devhub/t/" + name
+		files[tex+".png"] = data
+		return map[string]any{"type": "image", "texture": tex, "size": []any{w, h}, "color": countdownColor}, w, h, nil
+	}
+	prefix, pw, h, err := img("renew", texts["devhub.renew"]+" ")
+	if err != nil {
+		return nil, err
+	}
+	colon, cw, _, err := img("colon", ":")
+	if err != nil {
+		return nil, err
+	}
+	digits := make([]map[string]any, 10)
+	slot := 0
+	for d := range digits {
+		var w int
+		if digits[d], w, _, err = img(fmt.Sprintf("digit_%d", d), fmt.Sprint(d)); err != nil {
+			return nil, err
+		}
+		slot = max(slot, w)
+	}
+	// The places, and the digit each shows r seconds before the end (-1: none).
+	type place struct {
+		name  string
+		digit func(r int) int
+	}
+	places := []place{
+		{"m1", func(r int) int { return r / 60 % 10 }},
+		{"colon", nil},
+		{"s10", func(r int) int { return r % 60 / 10 }},
+		{"s1", func(r int) int { return r % 10 }},
+	}
+	if period >= 600 {
+		places = append([]place{{"m10", func(r int) int {
+			if r < 600 {
+				return -1
+			}
+			return r / 600
+		}}}, places...)
+	}
+	row := []any{map[string]any{"devhub_cd_prefix": prefix}}
+	width := pw
+	for _, p := range places {
+		if p.digit == nil {
+			row = append(row, map[string]any{"devhub_cd_colon": colon})
+			width += cw
+			continue
+		}
+		var shown []any
+		for d := range digits {
+			// Whether d shows during each second from the start, then from the end on.
+			at := func(t int) bool { return p.digit(max(period-t, 0)) == d }
+			ever := false
+			for t := 0; t <= period; t++ {
+				ever = ever || at(t)
+			}
+			if !ever {
+				continue
+			}
+			name := fmt.Sprintf("devhub_cd_%s_%d", p.name, d)
+			var steps [][2]float64 // alpha, seconds
+			for t := 0; t < period; t++ {
+				a := 0.0
+				if at(t) {
+					a = 1
+				}
+				if n := len(steps); n > 0 && steps[n-1][0] == a {
+					steps[n-1][1]++
+				} else {
+					steps = append(steps, [2]float64{a, 1})
+				}
+			}
+			for i, st := range steps {
+				anim := map[string]any{"anim_type": "alpha", "from": st[0], "to": st[0], "duration": st[1]}
+				anim["next"] = fmt.Sprintf("@server_form.%s_%d", name, i+1)
+				ui[fmt.Sprintf("%s_%d", name, i)] = anim
+			}
+			// At the end: kept if it is the last digit shown, else gone.
+			end := map[string]any{"anim_type": "alpha", "from": 1.0, "to": 1.0, "duration": 0.05}
+			if !at(period) {
+				end = map[string]any{"anim_type": "alpha", "from": 0.0, "to": 0.0, "duration": 0.05, "destroy_at_end": name}
+			}
+			ui[fmt.Sprintf("%s_%d", name, len(steps))] = end
+			c := map[string]any{}
+			for k, v := range digits[d] {
+				c[k] = v
+			}
+			c["anchor_from"], c["anchor_to"] = "center", "center"
+			c["alpha"] = "@server_form." + name + "_0"
+			shown = append(shown, map[string]any{name: c})
+		}
+		row = append(row, map[string]any{"devhub_cd_" + p.name: map[string]any{
+			"type": "panel", "size": []any{slot, h}, "controls": shown,
+		}})
+		width += slot
+	}
+	return map[string]any{
+		"type": "panel",
+		"size": []any{"100%", "100%"},
+		"bindings": []any{
+			map[string]any{"binding_type": "collection_details", "binding_collection_name": "form_buttons"},
+			map[string]any{"binding_name": "#form_button_text", "binding_type": "collection", "binding_collection_name": "form_buttons"},
+			map[string]any{"binding_type": "view", "source_property_name": "(#form_button_text = 'devhub:timer')", "target_property_name": "#visible"},
+		},
+		"controls": []any{map[string]any{"devhub_cd_row": map[string]any{
+			"type":        "stack_panel",
+			"orientation": "horizontal",
+			"size":        []any{width, h},
+			"anchor_from": "center",
+			"anchor_to":   "center",
+			"controls":    row,
+		}}},
+	}, nil
 }
 
 // buttonImages are the buttons' texts, by the name the gate gives as the button's text.
