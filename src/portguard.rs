@@ -254,8 +254,24 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 if !fronted && sent_back(ip, &t.unit) {
                     // A Java game sent back by the menu: its transfer, as a plain login.
                     let (s, first) = first_bytes(s).await;
-                    let first = reply::java::as_login(first);
-                    return relay_tcp(st, s, ip, t, first).await;
+                    let login = reply::java::as_login(first.clone());
+                    tracing::info!(
+                        "porte Java : retour après transfert sur le port {} ({} octets lus, {})",
+                        t.container_port,
+                        first.len(),
+                        if login != first {
+                            "transfert changé en connexion"
+                        } else {
+                            "pas un transfert"
+                        }
+                    );
+                    let started = std::time::Instant::now();
+                    relay_tcp(st, s, ip, t, login).await;
+                    tracing::info!(
+                        "porte Java : connexion au serveur terminée après {} s",
+                        started.elapsed().as_secs()
+                    );
+                    return;
                 }
                 if !fronted {
                     return relay_tcp(st, s, ip, t, Vec::new()).await;
