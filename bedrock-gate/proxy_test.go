@@ -751,12 +751,26 @@ func TestTheQRCodeRenewsWhileTheFormIsUp(t *testing.T) {
 	if e := time.Since(start); e > 3*qrEvery {
 		t.Fatalf("renewed after %v", e)
 	}
-	for _, want := range []string{"https://dev.example.com/a/NEW001/b/qr.png", "https://dev.example.com/a/NEW001/b/link.png", `"devhub:timer"`} {
+	for _, want := range []string{"https://dev.example.com/a/NEW001/b/qr.png", "https://dev.example.com/a/NEW001/b/link.png", `"devhub:timer"`, "https://dev.example.com/a/NEW001/b/timer.png?r=0", "button_open"} {
 		if !strings.Contains(string(next.FormData), want) {
 			t.Fatalf("the new form has no %s: %s", want, next.FormData)
 		}
 	}
-	// The gate's answer to its own close is no player's answer: the form stays, renewed again.
+	// « J'ai ouvert l'accès » too early: the form again, with the spinner and the same QR
+	// code while it lasts.
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, ResponseData: protocol.Option([]byte("0"))})
+	readUntil(t, conn, "the form again", func(pk packet.Packet) bool {
+		f, ok := pk.(*packet.ModalFormRequest)
+		if ok && strings.Contains(string(f.FormData), "button_wait") {
+			if !strings.Contains(string(f.FormData), "NEW001") {
+				t.Fatalf("a new QR code after the button: %s", f.FormData)
+			}
+			return true
+		}
+		return false
+	})
+	// The gate's answer to its own close is no player's answer: the form stays, renewed
+	// again, without the spinner (no answer to the button).
 	readUntil(t, conn, "the next QR code", func(pk packet.Packet) bool {
 		switch pk := pk.(type) {
 		case *packet.ClientBoundCloseForm:
@@ -764,7 +778,12 @@ func TestTheQRCodeRenewsWhileTheFormIsUp(t *testing.T) {
 		case *packet.Disconnect:
 			t.Fatal("the player was sent away")
 		case *packet.ModalFormRequest:
-			return strings.Contains(string(pk.FormData), "NEW002")
+			if strings.Contains(string(pk.FormData), "NEW002") {
+				if strings.Contains(string(pk.FormData), "button_wait") {
+					t.Fatal("the renewed form shows the spinner")
+				}
+				return true
+			}
 		}
 		return false
 	})

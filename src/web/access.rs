@@ -75,8 +75,9 @@ pub async fn java_pack(Path(code): Path<String>) -> Response {
 /// `/a/<code>/b/<name>`: the pictures of a refused Minecraft Bedrock player's own link, which
 /// the gate's form shows (the game downloads them, so the gate's pack is the same for every
 /// player, `bedrock-gate/main.go`, `imageBase`): `qr.png` (the QR code), `link.png` (the
-/// link as text) and `addr.png?h=<address>` (the address the player typed, on the transfer
-/// screen). Only while the code is valid.
+/// link as text), `addr.png?h=<address>` (the address the player typed, on the transfer
+/// screen) and `timer.png?r=<seconds>` (the countdown under the QR code, every second's
+/// frame, drawn by the gate). Only while the code is valid.
 pub async fn bedrock_picture(
     State(st): State<AppState>,
     Path((code, name)): Path<(String, String)>,
@@ -98,6 +99,13 @@ pub async fn bedrock_picture(
                 .to_string();
             portguard::gate_picture(&st, "link", &short).await
         }
+        // The countdown under the QR code: every second's frame from r seconds left.
+        "timer.png" => match q.get("r").and_then(|r| r.parse::<u32>().ok()) {
+            Some(r) if r <= 24 * 3600 => {
+                portguard::gate_picture(&st, "timer", &r.to_string()).await
+            }
+            _ => None,
+        },
         "addr.png" => match q.get("h").filter(|h| address_text(h)) {
             Some(h) => portguard::gate_picture(&st, "addr", h).await,
             None => None,

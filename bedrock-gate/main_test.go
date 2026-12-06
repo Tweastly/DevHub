@@ -150,7 +150,9 @@ func TestTheGatePack(t *testing.T) {
 		// The QR code and the link from the form's carrying buttons, which never show.
 		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "@server_form.devhub_carried_addr", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
 		// The countdown under the QR code, and its carrying button never shown as a button.
-		"@server_form.devhub_carried_timer", "(#form_button_text = 'devhub:timer')", "devhub_cd_s1_0_0",
+		"@server_form.devhub_carried_timer", "(#form_button_text = 'devhub:timer')", "devhub_cd_strip", `"anim_type": "offset"`, `"clips_children": true`,
+		// While a picture downloads: a spinner on the card, « Chargement… » for the link.
+		"textures/devhub/t/loading", `"source_control_name": "picture"`,
 	} {
 		if !strings.Contains(string(ui), want) {
 			t.Fatalf("the form has no %s", want)
@@ -388,8 +390,9 @@ func TestTheFormHasNoAnimation(t *testing.T) {
 	}
 }
 
-// The countdown under the QR code reads the right time all along, in the game itself: each
-// digit shown by its chain of alpha animations, from the form's start.
+// The countdown under the QR code reads the right time all along, in the game itself: the
+// pack moves the player's picture one frame each second behind a one-frame window, and the
+// picture for r seconds left reads r, r-1… then 0:00.
 func TestTheCountdownUnderTheQRCode(t *testing.T) {
 	for _, period := range []int{10, 75, 605} {
 		ui := map[string]any{}
@@ -398,62 +401,72 @@ func TestTheCountdownUnderTheQRCode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if files["textures/devhub/t/renew.png"] == nil || files["textures/devhub/t/digit_7.png"] == nil {
-			t.Fatal("no text images")
+		if files["textures/devhub/t/renew.png"] == nil {
+			t.Fatal("no « Nouveau code dans »")
 		}
-		// What a digit's chain gives at time at: shown, hidden or gone.
-		shown := func(first string, at float64) bool {
-			name := strings.TrimPrefix(first, "@server_form.")
-			for {
-				a, ok := ui[name].(map[string]any)
+		fw, fh, cols, rows, err := timerGrid(period)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The frame the chain shows at time at.
+		frame := func(at float64) int {
+			for k := 0; ; k++ {
+				a, ok := ui[fmt.Sprintf("devhub_cd_%d", k)].(map[string]any)
 				if !ok {
-					t.Fatalf("no animation %s", name)
+					t.Fatalf("no animation %d", k)
 				}
 				d := a["duration"].(float64)
-				next, more := a["next"].(string)
-				if at < d || !more {
-					if !more && at >= d && a["destroy_at_end"] != nil {
-						return false
-					}
-					return a["to"].(float64) == 1
+				if _, more := a["next"]; at < d || !more {
+					to := a["to"].([]any)
+					return -to[0].(int)/fw + -to[1].(int)/fh*cols
 				}
 				at -= d
-				name = strings.TrimPrefix(next, "@server_form.")
 			}
-		}
-		row := item["controls"].([]any)[0].(map[string]any)["devhub_cd_row"].(map[string]any)
-		read := func(at float64) string {
-			var b strings.Builder
-			for _, c := range row["controls"].([]any) {
-				for name, v := range c.(map[string]any) {
-					switch name {
-					case "devhub_cd_prefix":
-					case "devhub_cd_colon":
-						b.WriteString(":")
-					default:
-						got := ""
-						for _, dc := range v.(map[string]any)["controls"].([]any) {
-							for dn, dv := range dc.(map[string]any) {
-								if shown(dv.(map[string]any)["alpha"].(string), at) {
-									got += dn[len(dn)-1:]
-								}
-							}
-						}
-						if len(got) > 1 {
-							t.Fatalf("%d s, at %.1f: digits %q at once", period, at, got)
-						}
-						b.WriteString(got)
-					}
-				}
-			}
-			return b.String()
 		}
 		for s := 0; s <= period+3; s++ {
-			r := max(period-s, 0)
-			want := fmt.Sprintf("%d:%02d", r/60, r%60)
-			if got := read(float64(s) + 0.5); got != want {
-				t.Fatalf("%d s, after %d s: %q, want %q", period, s, got, want)
+			if got := frame(float64(s) + 0.5); got != min(s, period) {
+				t.Fatalf("%d s, after %d s: frame %d", period, s, got)
 			}
 		}
+		js, _ := json.Marshal(item)
+		if !strings.Contains(string(js), fmt.Sprintf(`"size":[%d,%d]`, cols*fw, rows*fh)) {
+			t.Fatalf("the strip isn't the picture's size: %s", js)
+		}
+		cell := func(r, k int) []byte {
+			data, err := timerPicture(r, period)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if img.Bounds().Dx() != cols*fw*textScale || img.Bounds().Dy() != rows*fh*textScale || img.Bounds().Dx() > 4096 {
+				t.Fatalf("picture %v", img.Bounds())
+			}
+			var out []byte
+			x0, y0 := k%cols*fw*textScale, k/cols*fh*textScale
+			for y := y0; y < y0+fh*textScale; y++ {
+				for x := x0; x < x0+fw*textScale; x++ {
+					_, _, _, a := img.At(x, y).RGBA()
+					out = append(out, byte(a>>8))
+				}
+			}
+			return out
+		}
+		timerPictures = sync.Map{}
+		r := period / 2
+		if bytes.Equal(cell(r, 0), cell(r, 1)) {
+			t.Fatal("two seconds read the same")
+		}
+		for k := 0; k < period; k++ {
+			if !bytes.Equal(cell(r, k), cell(r+1, k+1)) {
+				t.Fatalf("%d s: frame %d of %d s left isn't frame %d of %d s left", period, k, r, k+1, r+1)
+			}
+		}
+		if !bytes.Equal(cell(r, r), cell(r, period)) || !bytes.Equal(cell(0, 0), cell(r, r)) {
+			t.Fatal("after the end, not 0:00")
+		}
+		timerPictures = sync.Map{}
 	}
 }
