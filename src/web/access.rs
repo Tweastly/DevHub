@@ -215,7 +215,10 @@ fn body(
     let (open, opened_here) = {
         let c = st.db.lock().unwrap();
         let all = db::port_access_list(&c, unit);
-        let here_line = all.iter().find(|a| a.ip == ip).map(|a| a.expires_at);
+        let here_line = all.iter().find(|a| a.ip == ip).map(|a| {
+            let may = manages || a.profile_id == ctx.profile.id;
+            (a.expires_at, may.then_some(a.id))
+        });
         (
             all.into_iter()
                 .filter(|a| manages || a.profile_id == ctx.profile.id)
@@ -266,8 +269,16 @@ fn body(
                         div.acc-ip {
                             span.muted { "Adresse à ouvrir" }
                             b.mono { (shown) }
-                            @if let Some(until) = opened_here {
+                            @if let Some((until, id)) = opened_here {
                                 span.pill.public { (icon_c("check", "sm")) "ouverte, encore " (crate::timefmt::duration(until - db::now())) }
+                                // Leaving the game: the address is closed and its games are
+                                // cut (an encrypted game can't be asked for « /logout »).
+                                @if let Some(id) = id {
+                                    form.inline method="post" action={"/access/revoke/" (id)} data-confirm="Fermer l'accès de cette adresse ?" data-confirm-body="Les parties en cours depuis cette adresse sont coupées dans les 10 secondes. Il faudra rouvrir l'accès pour revenir." data-tone="warn" data-confirm-ok="Fermer l'accès" {
+                                        input type="hidden" name="back" value=(back);
+                                        button.btn.sm { (icon_c("logout", "sm")) "Fermer l'accès" }
+                                    }
+                                }
                             }
                         }
                         @if ip.is_empty() {
