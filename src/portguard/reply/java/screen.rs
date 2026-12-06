@@ -26,12 +26,14 @@ use std::sync::LazyLock;
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
 const G: f32 = 24.0;
-/// The card, square, as tall as the whole left column like Bedrock's (Mathéo): from a pixel
-/// under the body's top down to the bottom of the buttons. The body is `ROWS` × 9 high and
+/// The card, square, as tall as the whole left column like Bedrock's (Mathéo), a little
+/// more (Mathéo): from `CARD_ABOVE` over the body's top (inside the text widget's padding
+/// of 4) down to the bottom of the buttons. The body is `ROWS` × 9 high and
 /// the buttons start `BODY_TO_BUTTONS` under it (measured in 26.3), so the card is drawn
 /// from the button under it (`card_label`), not from the body: the body's text cannot draw
 /// over the buttons, which come after it.
-const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 - 1.0;
+const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + CARD_ABOVE;
+const CARD_ABOVE: f32 = 3.0;
 const BODY_TO_BUTTONS: f32 = 14.0;
 /// The card's top above its button's label row (that row's text sits on pixel 7, and
 /// starts 6 under the button's top).
@@ -87,11 +89,11 @@ const QR_CARD: char = '\u{E002}';
 const QR_SIZES: [usize; 6] = [21, 25, 29, 33, 37, 41];
 const QR_FILES: [&str; 6] = ["qr21", "qr25", "qr29", "qr33", "qr37", "qr41"];
 const QR_BASE: u32 = 0xE100;
-/// The card's white square (GUI pixels), 6 inside the card's edge: modules of 7 for the
-/// usual code of 21 (Mathéo: a little larger than 84 % of the card).
-const QR_INSET: f32 = 6.0;
-/// The white margin around the code, in modules (at least): enough for a phone.
-const QR_QUIET: f32 = 1.75;
+/// The card's white square (GUI pixels), 15 inside the card's edge (about 84 %, as on
+/// Bedrock).
+const QR_INSET: f32 = 15.0;
+/// The white margin around the code, in modules (at least).
+const QR_QUIET: f32 = 2.0;
 const QR_WHITE: f32 = CARD - 2.0 * QR_INSET;
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
@@ -381,7 +383,7 @@ fn glyph(c: char) -> Option<Glyph> {
             ascent: 16,
         },
         // In the label of the button under it (its row starts 6 under the button's top):
-        // up to a pixel under the body's top, down to the button's bottom, and the menu's
+        // up to `CARD_ABOVE` over the body's top, down to the button's bottom, and the menu's
         // background around it (the gap on its left, 2 on its right and under it), over the
         // button's edges (orange under the pointer).
         QR_CARD => Glyph {
@@ -1437,15 +1439,14 @@ mod tests {
         assert_eq!(seen, want);
         // Inside the card's white square, with a margin of `QR_QUIET` modules.
         assert!(off >= QR_QUIET * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
-        assert_eq!((q.width, m), (21, 7.0));
         assert!(draws(&r.qr) && !draws(&"X".repeat(400)));
-        // Its top a pixel under the body's top, its bottom on the buttons' bottom: the
+        // Its top `CARD_ABOVE` over the body's top, its bottom on the buttons' bottom: the
         // label's row sits 6 under its button's top, which is `BODY_TO_BUTTONS` under
         // the body; the button's top, 20 above its bottom.
         let button_top = (ROWS * 9) as f32 + BODY_TO_BUTTONS;
         let baseline = button_top + 6.0 + 7.0;
         let g = glyph(QR_CARD).unwrap();
-        assert_eq!(baseline - g.ascent as f32, 1.0);
+        assert_eq!(baseline - g.ascent as f32, -CARD_ABOVE);
         assert_eq!(baseline - g.ascent as f32 + CARD, button_top + 20.0);
         assert!(g.ascent as f32 <= g.h);
         for (k, &n) in QR_SIZES.iter().enumerate() {
