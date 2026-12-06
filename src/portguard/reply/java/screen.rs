@@ -26,8 +26,16 @@ use std::sync::LazyLock;
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
 const G: f32 = 12.0;
-/// The card spans every row of the body (17 × 9, less a pixel above).
-const CARD: f32 = 152.0;
+/// The card, square, as tall as the whole left column like Bedrock's (Mathéo): from a pixel
+/// under the body's top down to the bottom of the buttons. The body is `ROWS` × 9 high and
+/// the buttons start `BODY_TO_BUTTONS` under it (measured in 26.3), so the card is drawn
+/// from the button under it (`card_label`), not from the body: the body's text cannot draw
+/// over the buttons, which come after it.
+const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 - 1.0;
+const BODY_TO_BUTTONS: f32 = 14.0;
+/// The card's top above its button's label row (that row's text sits on pixel 7, and
+/// starts 6 under the button's top).
+const CARD_ASCENT: i32 = (CARD - 20.0 + 13.0) as i32;
 const W: f32 = L + G + CARD;
 /// The dialog's buttons, side by side under the body (the game centres them, with
 /// `BUTTON_GAP` between): « J'ai ouvert l'accès » and « Fermer » under the steps, as on
@@ -77,9 +85,9 @@ const QR_CARD: char = '\u{E002}';
 const QR_SIZES: [usize; 6] = [21, 25, 29, 33, 37, 41];
 const QR_FILES: [&str; 6] = ["qr21", "qr25", "qr29", "qr33", "qr37", "qr41"];
 const QR_BASE: u32 = 0xE100;
-/// The card's white square (GUI pixels), 12 inside its edge.
-const QR_WHITE: f32 = 128.0;
-const QR_INSET: f32 = 12.0;
+/// The card's white square (GUI pixels): 84 % of the card, as on Bedrock.
+const QR_INSET: f32 = 15.0;
+const QR_WHITE: f32 = CARD - 2.0 * QR_INSET;
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
 /// opens the link (`open_url` click in the text). As far from the box's right edge as from
@@ -350,8 +358,8 @@ fn glyph(c: char) -> Option<Glyph> {
     if k < 0x40 * QR_SIZES.len() as u32 && (k % 0x40) < QR_SIZES[(k / 0x40) as usize] as u32 {
         let i = (k / 0x40) as usize;
         let (_, m, off) = qr_size(QR_SIZES[i])?;
-        // Its top on the code's top: the card's top (ascent CARD - 2), less the inset.
-        let ascent = CARD as i32 - 2 - QR_INSET as i32 - off as i32;
+        // Its top on the code's top: the card's top (`CARD_ASCENT`), less the inset.
+        let ascent = CARD_ASCENT - QR_INSET as i32 - off as i32;
         return Some(Glyph {
             file: QR_FILES[i],
             w: m,
@@ -367,12 +375,14 @@ fn glyph(c: char) -> Option<Glyph> {
             h: 18.0,
             ascent: 16,
         },
-        // Over every row of the body: its bottom on the last row's bottom.
+        // In the label of the button under it (its row starts 6 under the button's top):
+        // up to a pixel under the body's top, down to the button's bottom, and the menu's
+        // background 2 around it, over the button's edges (orange under the pointer).
         QR_CARD => Glyph {
             file: "card",
-            w: CARD,
-            h: CARD,
-            ascent: CARD as i32 - 2,
+            w: CARD + 4.0,
+            h: CARD + 2.0,
+            ascent: CARD_ASCENT,
         },
         // As wide as the left column, centred on the text of its row.
         LINK_BOX => Glyph {
@@ -523,17 +533,28 @@ fn bordered(w: usize, h: usize, f: f32, r: f32, fill: &str, border: &str) -> Can
     c
 }
 
-/// The QR code on a white square, on a dark card.
+/// The QR code's white square, on a dark card, on the menu's background (2 on the sides
+/// and under it: it hides the button it is drawn from).
 fn card_png() -> Vec<u8> {
-    let (s, _, f) = tex_size(CARD, CARD);
-    let mut c = bordered(s, s, f, 7.5, "#1B1B1B", "#2A2A2A");
-    let inset = (QR_INSET * f).round() as usize;
-    let white = s - 2 * inset;
+    let (tw, th, f) = tex_size(CARD + 4.0, CARD + 2.0);
+    let mut c = Canvas::new(tw, th);
+    c.rect(0, 0, tw, th, rgb("#121212"));
+    let (x, side) = (2.0 * f, CARD * f);
+    c.round_rect(x, 0.0, side, side, 7.5 * f, rgb("#2A2A2A"));
     c.round_rect(
-        inset as f32,
-        inset as f32,
-        white as f32,
-        white as f32,
+        x + f,
+        f,
+        side - 2.0 * f,
+        side - 2.0 * f,
+        6.5 * f,
+        rgb("#1B1B1B"),
+    );
+    let inset = QR_INSET * f;
+    c.round_rect(
+        x + inset,
+        inset,
+        QR_WHITE * f,
+        QR_WHITE * f,
         3.0 * f,
         [255; 3],
     );
@@ -774,35 +795,6 @@ impl Row {
         }
         self
     }
-    /// The QR code over the card, in one text: a module character for each black module
-    /// (its row in the character), spaces between.
-    fn qr(mut self, text: &str) -> Row {
-        let Some(q) = Qr::new(text, 0) else {
-            return self;
-        };
-        let Some((i, m, off)) = qr_size(q.width) else {
-            return self;
-        };
-        let left = L + G + QR_INSET + off;
-        let mut out = String::new();
-        let mut x = self.x;
-        for y in 0..q.width {
-            for col in 0..q.width {
-                if q.dark(col, y) {
-                    let at = left + col as f32 * m;
-                    out.push_str(&pad(at - x));
-                    out.push(qr_char(i, y));
-                    x = at + m + 1.0;
-                }
-            }
-        }
-        if !out.is_empty() {
-            self.parts
-                .push(json!({ "text": out, "font": Font::Sans.id(), "color": "white" }));
-            self.x = x;
-        }
-        self
-    }
     fn end(mut self) -> Vec<Value> {
         self.to(W);
         self.parts
@@ -819,7 +811,6 @@ pub enum Status {
 /// The menu's body: one text of `ROWS` rows.
 pub fn grid(r: &Refusal) -> Value {
     let link = r.short();
-    let card = |row: Row| row.glyph(L + G, QR_CARD, CARD).qr(&r.qr);
     let rows: Vec<Vec<Value>> = vec![
         Row::new().end(),
         Row::new().glyph(0.0, LOGO, 18.0).end(),
@@ -857,7 +848,7 @@ pub fn grid(r: &Refusal) -> Value {
             .glyph(0.0, STEPS[2], 11.0)
             .cell("devhub.step3", STEP, r)
             .end(),
-        card(Row::new()).end(),
+        Row::new().end(),
     ];
     debug_assert_eq!(rows.len(), ROWS);
     let mut extra = Vec::new();
@@ -868,6 +859,34 @@ pub fn grid(r: &Refusal) -> Value {
         extra.extend(row);
     }
     json!({ "text": "", "extra": extra, "shadow_color": 0 })
+}
+
+/// The label of the button under the card: the card and the QR code, drawn up from it (a
+/// label is not cut to its button). Its width is 0, so it starts in the middle of the
+/// button (`L + G + CARD / 2`); positions are counted from the rows' start, the buttons'
+/// row lining up with them. The QR code: a module character for each black module (its
+/// row in the character), spaces between.
+fn card_label(qr: &str) -> String {
+    let start = L + G + CARD / 2.0;
+    let mut x = L + G - 2.0;
+    let mut out = format!("{}{QR_CARD}", pad(x - start));
+    x += CARD + 4.0 + 1.0;
+    let code = Qr::new(qr, 0).and_then(|q| Some((qr_size(q.width)?, q)));
+    if let Some(((i, m, off), q)) = code {
+        let left = L + G + QR_INSET + off;
+        for y in 0..q.width {
+            for col in 0..q.width {
+                if q.dark(col, y) {
+                    let at = left + col as f32 * m;
+                    out.push_str(&pad(at - x));
+                    out.push(qr_char(i, y));
+                    x = at + m + 1.0;
+                }
+            }
+        }
+    }
+    out.push_str(&pad(start - x));
+    out
 }
 
 /// The open button's orange picture behind its label: centred on the button whatever the
@@ -954,7 +973,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
             {
-                "label": { "text": behind(MASK, MASK_W, 0.0), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
+                "label": { "text": card_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
                 "width": FOOT_W as i32,
             },
             {
@@ -1200,7 +1219,7 @@ mod tests {
     #[test]
     fn pictures_fit_a_glyph_page_and_keep_their_width() {
         for (w, h) in [
-            (CARD, CARD),
+            (CARD + 4.0, CARD + 2.0),
             (BUTTON - 1.0, 20.0),
             (L - 1.0, 19.0),
             (18.0, 18.0),
@@ -1215,7 +1234,7 @@ mod tests {
         }
         let png = card_png();
         let side = u32::from_be_bytes(png[16..20].try_into().unwrap());
-        assert!(side as f32 <= MAX_TEX && side >= 200, "{side}");
+        assert!(side as f32 <= MAX_TEX && side >= 240, "{side}");
     }
 
     #[test]
@@ -1350,8 +1369,12 @@ mod tests {
         for b in &a[2..] {
             assert_eq!(b["width"], CARD as i64);
             assert!(b.get("action").is_none());
-            assert!(b.to_string().contains(MASK) || b.to_string().contains(FOOT_BG));
         }
+        // Under the card, the card itself (drawn up from its label, which takes no room).
+        let card = a[2]["label"]["text"].as_str().unwrap();
+        assert!(card.contains(QR_CARD));
+        assert!(Font::Sans.width(card).abs() < 0.01);
+        assert!(a[3].to_string().contains(FOOT_BG));
         assert!(a[3].to_string().contains("devhub.footer"));
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
@@ -1366,30 +1389,34 @@ mod tests {
     }
 
     /// The QR code is in the text, module by module: every black module at its place, and
-    /// only those; the pack holds no QR code (the same for everyone).
+    /// only those; the pack holds no QR code (the same for everyone). The card from the
+    /// left column's top to its buttons' bottom.
     #[test]
     fn the_qr_code_is_drawn_by_the_text() {
         let r = refusal();
         let q = Qr::new(&r.qr, 0).unwrap();
         let (i, m, off) = qr_size(q.width).unwrap();
         let left = L + G + QR_INSET + off;
-        let g = grid(&r);
-        let mut x = 0.0;
+        let label = card_label(&r.qr);
+        // The label starts in the middle of its button.
+        let mut x = L + G + CARD / 2.0;
         let mut seen = std::collections::HashSet::new();
-        for p in g["extra"].as_array().unwrap() {
-            let t = p["text"].as_str().unwrap_or("");
-            if t == "\n" {
-                x = 0.0;
-                continue;
-            }
+        {
+            let t = label.as_str();
             for c in t.chars() {
+                if c == QR_CARD {
+                    assert!((x - (L + G - 2.0)).abs() < 0.01, "{x}");
+                }
                 let k = (c as u32).wrapping_sub(QR_BASE + 0x40 * i as u32);
                 if k < q.width as u32 {
                     let col = (x - left) / m;
                     assert!((col - col.round()).abs() < 0.01, "{col}");
                     seen.insert((col.round() as usize, k as usize));
                 }
-                x += Font::Sans.width(&c.to_string());
+                x += match glyph(c) {
+                    Some(g) => g.advance(),
+                    None => Font::Sans.width(&c.to_string()),
+                };
             }
         }
         let mut want = std::collections::HashSet::new();
@@ -1404,6 +1431,19 @@ mod tests {
         // Inside the card's white square, with a margin of two modules.
         assert!(off >= 2.0 * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
         assert!(draws(&r.qr) && !draws(&"X".repeat(400)));
+        // Its top a pixel under the body's top, its bottom on the buttons' bottom: the
+        // label's row sits 6 under its button's top, which is `BODY_TO_BUTTONS` under
+        // the body; the button's top, 20 above its bottom.
+        let button_top = (ROWS * 9) as f32 + BODY_TO_BUTTONS;
+        let baseline = button_top + 6.0 + 7.0;
+        let g = glyph(QR_CARD).unwrap();
+        assert_eq!(baseline - g.ascent as f32, 1.0);
+        assert_eq!(baseline - g.ascent as f32 + CARD, button_top + 20.0);
+        assert!(g.ascent as f32 <= g.h);
+        for (k, &n) in QR_SIZES.iter().enumerate() {
+            let g = glyph(qr_char(k, 0)).unwrap();
+            assert!(g.h >= g.w * n as f32 && g.h <= MAX_TEX && g.w * n as f32 <= MAX_TEX);
+        }
     }
 
     #[test]
