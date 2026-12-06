@@ -7,11 +7,19 @@
       0
     ]
   },
+  "devhub_spin_in": {
+    "anim_type": "alpha",
+    "easing": "out_cubic",
+    "from": 0.0,
+    "to": 1.0,
+    "duration": 0.2,
+    "next": "@server_form.devhub_spin_hold"
+  },
   "devhub_spin_hold": {
     "anim_type": "alpha",
     "from": 1.0,
     "to": 1.0,
-    "duration": 3,
+    "duration": 2.8,
     "next": "@server_form.devhub_spin_out"
   },
   "devhub_spin_out": {
@@ -151,6 +159,10 @@
     ]
   },
   "devhub_qr_card": {
+    "$devhub_qr_anims|default": [
+      "@server_form.devhub_qr_grow",
+      "@server_form.devhub_open_fade"
+    ],
     "type": "image",
     "texture": "textures/devhub/card",
     "size": [
@@ -287,6 +299,31 @@
           "anims": [
             "@server_form.devhub_t_in_fade",
             "@server_form.devhub_t_in_rise"
+          ],
+          "bindings": [
+            {
+              "binding_name": "#form_text"
+            },
+            {
+              "binding_type": "view",
+              "source_property_name": "((#form_text - '|W|') = #form_text)",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      },
+      {
+        "devhub_card_still@server_form.devhub_qr_card": {
+          "$devhub_qr_anims": [],
+          "bindings": [
+            {
+              "binding_name": "#form_text"
+            },
+            {
+              "binding_type": "view",
+              "source_property_name": "(not ((#form_text - '|W|') = #form_text))",
+              "target_property_name": "#visible"
+            }
           ]
         }
       },
@@ -698,10 +735,7 @@
                             "anchor_to": "center",
                             "layer": 1,
                             "propagate_alpha": true,
-                            "anims": [
-                              "@server_form.devhub_qr_grow",
-                              "@server_form.devhub_open_fade"
-                            ],
+                            "anims": "$devhub_qr_anims",
                             "controls": [
                               {
                                 "devhub_qr": {
@@ -881,7 +915,7 @@
                     "target_property_name": "#visible"
                   }
                 ],
-                "alpha": "@server_form.devhub_spin_hold"
+                "alpha": "@server_form.devhub_spin_in"
               }
             },
             {
@@ -1296,7 +1330,8 @@
               "source_property_name": "(not (#form_text = ''))",
               "target_property_name": "#visible"
             }
-          ]
+          ],
+          "$devhub_qr_anims": []
         }
       },
       {

@@ -144,7 +144,7 @@ func TestTheGatePack(t *testing.T) {
 		t.Fatal("waiting, the button's text isn't « J'ai ouvert l'accès »")
 	}
 	for _, want := range []string{
-		`"alpha":"@server_form.devhub_spin_hold"`, `"alpha":"@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
+		`"alpha":"@server_form.devhub_spin_in"`, `"alpha":"@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
 		// The QR code and the link from the form's carrying buttons, which never show.
 		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
 		// The transfer screen (Mathéo's A, without the ring): card fading in, sliding bar.
