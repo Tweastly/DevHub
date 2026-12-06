@@ -287,7 +287,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     let mut french = None;
     match portal(p, r, protocol, &mut french, PACK_ID).await {
         Portal::Open => join(p, r, protocol, &host, port).await,
-        Portal::Close => leave(p, protocol, &farewell(r, french)).await,
+        Portal::Close => goodbye(p, r, protocol, &host, port, &farewell(r, french)).await,
         Portal::NoPack => end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await,
         Portal::Gone => None,
     }
@@ -537,7 +537,43 @@ async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
     Some(())
 }
 
-/// The menu closed (« Fermer », or the wait is over): the game is sent away with `text`.
+/// The menu closed (« Fermer », or the wait is over): the game is sent back to the address
+/// it typed (`host`, `port`), where DevHub answers its login with `text` (`Watch::leaving`):
+/// the game shows a disconnect for sure only there. Without a watch: `leave`.
+pub async fn goodbye(
+    p: &mut Packets,
+    r: &Refusal,
+    protocol: i32,
+    host: &str,
+    port: u16,
+    text: &serde_json::Value,
+) -> Option<()> {
+    let Some(w) = &r.watch else {
+        return leave(p, protocol, text).await;
+    };
+    (w.leaving)(text.to_string());
+    let mut t = mc_string(host);
+    varint(&mut t, port as i32);
+    p.send(c_transfer(protocol), &t).await.ok()?;
+    tracing::info!("porte Java : « Fermer », renvoyé vers {host}:{port} pour « À bientôt ! »");
+    let _ = p.raw(Duration::from_secs(5)).await;
+    Some(())
+}
+
+/// The game back after « Fermer »: its login is answered with `text` (login disconnect),
+/// shown by the game on its disconnect screen.
+pub async fn farewell_login(s: tokio::net::TcpStream, first: &[u8], text: &str) {
+    let mut p = Packets::new(s, first);
+    let soon = || Instant::now() + Duration::from_secs(5);
+    // Handshake, then login start.
+    if p.next(soon()).await.is_some() && p.next(soon()).await.is_some() {
+        let _ = p.send(0x00, &mc_string(text)).await;
+        let _ = p.raw(Duration::from_secs(2)).await;
+    }
+    p.shutdown().await;
+}
+
+/// The menu closed, without a way back: the game is sent away with `text`.
 /// The menu goes first: the game only acts on a disconnect from the screen under it (the
 /// « Connexion au serveur » screen ticks the connection; with the menu shown, the game
 /// stayed on it, its buttons dead, seen in 26.3).
@@ -676,20 +712,20 @@ mod tests {
         let mut click = mc_string("devhub:close");
         click.push(0);
         p.send(S_CUSTOM_CLICK, &click).await.unwrap();
-        // The menu goes first: the game acts on a disconnect only from the screen under it.
-        let (id, _) = p
-            .next(Instant::now() + Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert_eq!(id, c_clear_dialog(772));
+        // Sent back to the address it typed, where its login hears « À bientôt ! » (the
+        // game shows a disconnect for sure only in the login phase).
         let (id, body) = p
             .next(Instant::now() + Duration::from_secs(5))
             .await
             .unwrap();
-        assert_eq!(id, C_DISCONNECT);
-        assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        assert_eq!(id, c_transfer(772));
+        let mut want = mc_string("play.example.com");
+        varint(&mut want, 25570);
+        assert_eq!(body, want);
+        let text = LEFT.lock().unwrap().clone().unwrap();
+        assert!(text.contains("dev.example.com/a/K7F3Q"));
         // In the game's language, like the Bedrock gate's « À bientôt ! ».
-        assert!(body.windows(13).any(|w| w == b"See you soon!"));
+        assert!(text.contains("See you soon!"));
         drop(p);
         server.await.unwrap();
     }
@@ -708,12 +744,7 @@ mod tests {
             .next(Instant::now() + Duration::from_secs(5))
             .await
             .unwrap();
-        assert_eq!(id, c_clear_dialog(777));
-        let (id, _) = p
-            .next(Instant::now() + Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert_eq!(id, C_DISCONNECT);
+        assert_eq!(id, c_transfer(777));
         drop(p);
         server.await.unwrap();
     }
@@ -740,6 +771,38 @@ mod tests {
 
     type Flag = std::sync::Arc<std::sync::atomic::AtomicBool>;
 
+    /// The text kept for the game's return after « Fermer » (`Watch::leaving`).
+    static LEFT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    /// Back after « Fermer »: its login is answered with the text, as a login disconnect.
+    #[tokio::test]
+    async fn the_game_back_after_closing_hears_goodbye() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            farewell_login(s, &[], r#"{"text":"À bientôt !"}"#).await;
+        });
+        let mut p = Packets::new(TcpStream::connect(addr).await.unwrap(), &[]);
+        let mut hello = Vec::new();
+        varint(&mut hello, 777);
+        hello.extend(mc_string("play.example.com"));
+        hello.extend(25570u16.to_be_bytes());
+        varint(&mut hello, 3); // a transfer
+        p.send(0, &hello).await.unwrap();
+        let mut start = mc_string("Steve");
+        start.extend([7u8; 16]);
+        p.send(0, &start).await.unwrap();
+        let (id, body) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, 0x00, "login disconnect");
+        assert_eq!(body, mc_string(r#"{"text":"À bientôt !"}"#));
+        drop(p);
+        server.await.unwrap();
+    }
+
     /// Connects a game, goes through the login and the pack: the menu comes next.
     async fn start(protocol: i32) -> (Packets, Flag, Flag, tokio::task::JoinHandle<()>) {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -752,6 +815,7 @@ mod tests {
         let r = refusal(Some(super::super::Watch {
             open: Arc::new(move || o.load(Ordering::SeqCst)),
             transferring: Arc::new(move || t.store(true, Ordering::SeqCst)),
+            leaving: Arc::new(|text| *LEFT.lock().unwrap() = Some(text)),
         }));
         // Handshake (next state login) and login start, in one read.
         let mut hello = Vec::new();
