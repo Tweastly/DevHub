@@ -523,10 +523,10 @@ impl Game {
                 }
                 super::show_transfer(p, &r, self.protocol).await?;
                 let b = self.join(p, door).await;
-                // The pack and the menu go: the server's screens come next.
-                let mut rm = vec![1u8];
-                rm.extend(pack);
-                p.send(C_REMOVE_PACK, &rm).await.ok()?;
+                // The menu goes, the pack stays (Mathéo): taking it off made the game reload
+                // its resources (the red Mojang screen) on the way in, and again at /logout.
+                // The server's screens come next, in the gate's dark style; a server that
+                // sends packs of its own still makes the game reload for them.
                 p.send(c_clear_dialog(self.protocol), &[]).await.ok()?;
                 match b {
                     Some(b) => match self.relay(p, b, door).await {
@@ -1037,10 +1037,9 @@ mod tests {
         let (id, body) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x13);
         assert!(body.windows(21).any(|w| w == b"devhub.transfer.title"));
-        let (id, rm) = c.next(soon()).await.unwrap();
-        assert_eq!((id, &rm[1..]), (C_REMOVE_PACK, &pack[..]));
+        // The pack stays loaded (no reload screen): only the menu goes.
         let (id, _) = c.next(soon()).await.unwrap();
-        assert_eq!(id, 0x12, "the menu cleared");
+        assert_eq!(id, 0x12, "the menu cleared, the pack kept");
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x03, "the server's « finish configuration », again");
         assert_eq!(joins.load(Ordering::SeqCst), 2);
