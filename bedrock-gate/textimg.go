@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
 	"strings"
@@ -209,6 +210,25 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 			}},
 		}, "color", "layer", "anchor_from", "anchor_to", "offset"), nil
 	}
+	if u, ok := pictures[text]; ok {
+		// The player's own text: a picture DevHub serves (`picture`), carried by a button the
+		// pack doesn't show; the box is always as large, the text drawn in it.
+		_, _, h, err := textImage("Ag", false, 1, 0, false)
+		if err != nil {
+			return nil, err
+		}
+		return keep(map[string]any{
+			"type":            "panel",
+			"size":            []any{u.width, h},
+			"collection_name": "form_buttons",
+			"controls": []any{map[string]any{"picture": map[string]any{
+				"type":             "image",
+				"size":             []any{"100%", "100%"},
+				"collection_index": u.index,
+				"bindings":         carriedImage(),
+			}}},
+		}, "color", "layer", "anchor_from", "anchor_to", "offset"), nil
+	}
 	if strings.HasPrefix(text, "devhub.") {
 		text = texts[text]
 	} else if strings.HasPrefix(text, "#") {
@@ -243,4 +263,77 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 		}
 	}
 	return keep(img, "anchor_from", "anchor_to", "offset"), nil
+}
+
+// pictures are the labels whose text is the player's own: the link and the address they
+// typed. Each is a picture DevHub serves (`/a/<code>/b/link.png`, `addr.png`, drawn by
+// `picture`), carried by the form's button at index (`carrier`), in a box width units wide.
+var pictures = map[string]struct {
+	index, width int
+	center       bool
+	kind         string
+}{
+	"devhub.link":            {index: 3, width: 160, kind: "link"},
+	"devhub.transfer.server": {index: 0, width: 180, center: true, kind: "addr"},
+}
+
+// carriedImage binds an image to its button's picture (the form's `form_buttons`).
+func carriedImage() []any {
+	return []any{
+		map[string]any{
+			"binding_name":            "#form_button_texture",
+			"binding_name_override":   "#texture",
+			"binding_type":            "collection",
+			"binding_collection_name": "form_buttons",
+		},
+		map[string]any{
+			"binding_name":            "#form_button_texture_file_system",
+			"binding_name_override":   "#texture_file_system",
+			"binding_type":            "collection",
+			"binding_collection_name": "form_buttons",
+		},
+	}
+}
+
+// picture draws a player's own text (kind "link" or "addr") as the pack's box expects it:
+// as wide as the box, the text at the left (or centered), made smaller if it doesn't fit.
+func picture(kind, text string) ([]byte, error) {
+	for _, u := range pictures {
+		if u.kind != kind {
+			continue
+		}
+		data, w, h, err := textImage(text, false, 1, 0, false)
+		if err != nil {
+			return nil, err
+		}
+		src, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		out := image.NewNRGBA(image.Rect(0, 0, u.width*textScale, h*textScale))
+		sw, sh := w*textScale, h*textScale
+		if w > u.width {
+			// Smaller, to fit: drawn again at the size that fits.
+			data, _, _, err = textImage(text, false, float64(u.width)/float64(w), 0, false)
+			if err != nil {
+				return nil, err
+			}
+			if src, err = png.Decode(bytes.NewReader(data)); err != nil {
+				return nil, err
+			}
+			sw, sh = src.Bounds().Dx(), src.Bounds().Dy()
+		}
+		x := 0
+		if u.center {
+			x = (out.Bounds().Dx() - sw) / 2
+		}
+		y := (out.Bounds().Dy() - sh) / 2
+		draw.Draw(out, image.Rect(x, y, x+sw, y+sh), src, image.Point{}, draw.Over)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, out); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+	return nil, fmt.Errorf("no picture %q", kind)
 }

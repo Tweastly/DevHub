@@ -496,10 +496,11 @@ func TestAccessClosedFromDevHubGoesBackToThePortal(t *testing.T) {
 	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
 }
 
-// The pack of a player who will play on the game server leaves its forms and the game's font
-// alone: only the gate's own forms (titled with the pack's keys) take DevHub's look.
+// The pack stays loaded when the player goes on to the game server: it leaves that server's
+// forms and the game's font alone, only the gate's own forms (titled with the pack's keys)
+// take DevHub's look.
 func TestTheProxiedPackLeavesTheGameServersFormsAlone(t *testing.T) {
-	p, err := qrPack(qrMessage, "play.example.com:19132", true, true)
+	p, err := gatePack(true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +509,7 @@ func TestTheProxiedPackLeavesTheGameServersFormsAlone(t *testing.T) {
 		t.Fatal("the game's font would change for the whole game")
 	}
 	ui := string(files["ui/server_form.json"])
-	for _, want := range []string{"devhub_or_long_form", "game@server_form.long_form", "(#title_text = 'devhub.title')", "game@server_form.custom_form"} {
+	for _, want := range []string{"devhub_or_long_form", "game@server_form.long_form", "(#title_text = 'devhub.title')", "(#title_text = 'devhub.transfer.title')", `"custom_form": "@server_form.custom_form"`} {
 		if !strings.Contains(ui, want) {
 			t.Fatalf("server_form.json lacks %q", want)
 		}

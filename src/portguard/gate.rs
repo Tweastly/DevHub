@@ -50,6 +50,27 @@ pub async fn warm(st: &AppState) {
     }
 }
 
+/// A player's own text (`kind`: "link" or "addr") drawn by the gate as its pack expects it
+/// (`bedrock-gate/textimg.go`, `picture`), for the game to download (`/a/<code>/b/…`).
+pub async fn picture(st: &AppState, kind: &str, text: &str) -> Option<Vec<u8>> {
+    let addr = ready(st).await?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .ok()?;
+    let res = client
+        .get(format!("http://{addr}/devhub/picture.png"))
+        .query(&[("kind", kind), ("t", text)])
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    res.bytes().await.ok().map(|b| b.to_vec())
+}
+
 /// Started once (then supervised): None if it can't run here (no binary, no public IPv4).
 static STARTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
 static PUBLIC_IP: OnceLock<IpAddr> = OnceLock::new();

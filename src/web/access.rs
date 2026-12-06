@@ -72,6 +72,59 @@ pub async fn java_pack(Path(code): Path<String>) -> Response {
     }
 }
 
+/// `/a/<code>/b/<name>`: the pictures of a refused Minecraft Bedrock player's own link, which
+/// the gate's form shows (the game downloads them, so the gate's pack is the same for every
+/// player, `bedrock-gate/main.go`, `imageBase`): `qr.png` (the QR code), `link.png` (the
+/// link as text) and `addr.png?h=<address>` (the address the player typed, on the transfer
+/// screen). Only while the code is valid.
+pub async fn bedrock_picture(
+    State(st): State<AppState>,
+    Path((code, name)): Path<(String, String)>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let code = code.to_ascii_uppercase();
+    if portguard::lookup(&code).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let origin = st.cfg.origin.trim_end_matches('/');
+    let png = match name.as_str() {
+        "qr.png" => portguard::qr_png(&portguard::qr_text(origin, &code)),
+        "link.png" => {
+            let link = format!("{origin}/a/{code}");
+            let short = link
+                .split_once("://")
+                .map(|x| x.1)
+                .unwrap_or(&link)
+                .to_string();
+            portguard::gate_picture(&st, "link", &short).await
+        }
+        "addr.png" => match q.get("h").filter(|h| address_text(h)) {
+            Some(h) => portguard::gate_picture(&st, "addr", h).await,
+            None => None,
+        },
+        _ => None,
+    };
+    match png {
+        Some(png) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "image/png"),
+                (axum::http::header::CACHE_CONTROL, "max-age=1800"),
+            ],
+            png,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// An address as a player types it (name or IP, and port): nothing else is drawn.
+fn address_text(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 80
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']'))
+}
+
 /// Signed out, back here once signed in.
 fn sign_in(st: &AppState, path: &str) -> Response {
     let next = format!("{}{path}", st.cfg.origin.trim_end_matches('/'));
@@ -937,4 +990,27 @@ pub async fn set_lang(
         "ok",
         "Langue des messages enregistrée.",
     )))
+}
+
+#[cfg(test)]
+mod picture_tests {
+    #[test]
+    fn only_an_address_is_drawn() {
+        for ok in [
+            "play.example.com:19132",
+            "203.0.113.7:19132",
+            "[2001:db8::1]:19132",
+        ] {
+            assert!(super::address_text(ok), "{ok}");
+        }
+        for bad in ["", "a b", "<script>", "x/y", &"a".repeat(81)] {
+            assert!(!super::address_text(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_qr_code_is_a_png() {
+        let png = crate::portguard::qr_png("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+    }
 }

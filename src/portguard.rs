@@ -217,6 +217,16 @@ fn allowed_udp(st: &AppState, ip: IpAddr, unit: &str) -> bool {
     allowed(st, ip, unit) || gate::own_address(ip)
 }
 
+/// The QR code of a link as a picture, 8 pixels per module (the Bedrock gate's card).
+pub fn qr_png(text: &str) -> Option<Vec<u8>> {
+    qr::Qr::new(text, 2).map(|q| q.png_modules(8))
+}
+
+/// A Bedrock player's own text drawn by the gate (`gate::picture`).
+pub async fn gate_picture(st: &AppState, kind: &str, text: &str) -> Option<Vec<u8>> {
+    gate::picture(st, kind, text).await
+}
+
 /// Whether a container's game server is behind the Bedrock gate (`online-mode=false`).
 pub async fn behind_gate(st: &AppState, container: &str) -> bool {
     gate::fronts(st, container).await
