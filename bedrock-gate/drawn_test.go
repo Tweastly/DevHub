@@ -81,7 +81,8 @@ func evalShown(t *testing.T, expr, text string) bool {
 	if m == nil {
 		t.Fatalf("binding %q", expr)
 	}
-	return strings.Contains(text, m[1])
+	// « (not ((t - m) = t)) »: t holds m; « ((t - m) = t) »: it doesn't.
+	return strings.Contains(text, m[1]) == strings.HasPrefix(expr, "(not ")
 }
 
 // find is the control of that name in the screen.
@@ -302,5 +303,74 @@ func TestThePackDrawsTheCountdown(t *testing.T) {
 		if _, s := bindingsOf(c); evalShown(t, s, "devhub|25|0|") {
 			t.Fatal("a countdown without a time")
 		}
+	}
+}
+
+// After « J'ai ouvert l'accès », the form comes back with the button's spinner and without
+// the card's opening animations (fade, rise, QR code growing): only the spinner fades in.
+// Mathéo's ask. On opening, the card is animated as before.
+func TestTheWaitingFormIsNotAnimated(t *testing.T) {
+	p, err := gatePack(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := packZip(t, p)
+	f, err := z.Open("ui/server_form.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(f)
+	var ui map[string]any
+	if err := json.Unmarshal(b, &ui); err != nil {
+		t.Fatal(err)
+	}
+	form := ui["devhub_form"].(map[string]any)
+	animated := find(form, "devhub_card@server_form.devhub_qr_card")
+	still := find(form, "devhub_card_still@server_form.devhub_qr_card")
+	if animated == nil || still == nil {
+		t.Fatal("the form has no animated and still cards")
+	}
+	if animated["anims"] == nil || still["anims"] != nil || still["alpha"] != nil {
+		t.Fatalf("animated %v, still %v", animated["anims"], still)
+	}
+	if a, ok := still["$devhub_qr_anims"].([]any); !ok || len(a) != 0 {
+		t.Fatalf("the still card's QR code grows: %v", still["$devhub_qr_anims"])
+	}
+	card := ui["devhub_qr_card"].(map[string]any)
+	if d, _ := card["$devhub_qr_anims|default"].([]any); len(d) != 2 || d[0] != "@server_form.devhub_qr_grow" {
+		t.Fatalf("the card's QR code doesn't grow by default: %v", card["$devhub_qr_anims|default"])
+	}
+	if qr := find(ui["devhub_right"], "devhub_qr_bg"); qr == nil || qr["anims"] != "$devhub_qr_anims" {
+		t.Fatalf("the QR code's animations aren't the card's: %v", qr)
+	}
+	blank := make([][]bool, 21)
+	for y := range blank {
+		blank[y] = make([]bool, 21)
+	}
+	msg := glyphMessage("dev.example.com/a/K7F3QZ", blank)
+	if strings.Contains(drawnBody(msg, nil, false), waitMark) || !strings.HasSuffix(drawnBody(msg, nil, true), waitMark) {
+		t.Fatal("the wait mark isn't only in the waiting form's text")
+	}
+	text := drawnBody(msg, nil, false)
+	for _, c := range []struct {
+		text     string
+		animated bool
+	}{{text, true}, {drawnBody(msg, nil, true), false}} {
+		_, a := bindingsOf(animated)
+		_, s := bindingsOf(still)
+		if evalShown(t, a, c.text) != c.animated || evalShown(t, s, c.text) == c.animated {
+			t.Fatalf("%q: the animated card shown %v, the still one %v", c.text, evalShown(t, a, c.text), evalShown(t, s, c.text))
+		}
+	}
+	spin := find(form, "devhub_button_spin")
+	if spin == nil {
+		spin = find(ui, "devhub_button_spin")
+	}
+	if spin["alpha"] != "@server_form.devhub_spin_in" {
+		t.Fatalf("the spinner doesn't fade in: %v", spin["alpha"])
+	}
+	in := ui["devhub_spin_in"].(map[string]any)
+	if in["from"] != 0.0 || in["to"] != 1.0 || in["next"] != "@server_form.devhub_spin_hold" {
+		t.Fatalf("spinner fade-in %v", in)
 	}
 }
