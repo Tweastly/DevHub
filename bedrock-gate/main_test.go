@@ -149,6 +149,8 @@ func TestTheGatePack(t *testing.T) {
 		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
 		// The transfer screen (Mathéo's A, without the ring): card fading in, sliding bar.
 		"@server_form.devhub_t_in_fade", "@server_form.devhub_t_bar_slide", "textures/devhub/bar_track",
+		// The QR form fades out over it, only on the way there (content set).
+		"devhub_ghost@server_form.devhub_qr_card", "@server_form.devhub_ghost_out", "(not (#form_text = ''))",
 		// The countdown under the QR code, drawn by the pack (`drawnCountdown`).
 		"devhub_cd_seconds", "devhub_cdm_phases", `"anim_type":"offset"`, `"clips_children":true`,
 		// While a picture downloads: a spinner on the card, « Chargement… » for the link.
@@ -195,12 +197,29 @@ func TestThePlayersPicturesComeFromDevHub(t *testing.T) {
 		Type, Title string
 		Buttons     []map[string]any
 	}
-	if err := json.Unmarshal(transferForm(linkMessage, "play.example.com:19132"), &form); err != nil {
+	if err := json.Unmarshal(transferForm(linkMessage, "play.example.com:19132", false), &form); err != nil {
 		t.Fatal(err)
 	}
 	// No address on the transfer screen any more (Mathéo's choice): nothing to download.
 	if form.Type != "form" || form.Title != "devhub.transfer.title" || len(form.Buttons) != 0 {
 		t.Fatalf("transfer screen: %+v", form)
+	}
+	// Just left the QR form: the transfer screen carries its content and buttons, for the
+	// QR form to fade out over it (`devhub_ghost`), only then.
+	var leaving struct {
+		Content string
+		Buttons []map[string]any
+	}
+	blank := make([][]bool, 21)
+	for y := range blank {
+		blank[y] = make([]bool, 21)
+	}
+	drawable := glyphMessage("dev.example.com/a/K7F3QZ", blank)
+	if err := json.Unmarshal(transferForm(drawable, "play.example.com:19132", true), &leaving); err != nil {
+		t.Fatal(err)
+	}
+	if drawn := drawnContent(drawable); drawn == "" || leaving.Content != drawn || len(leaving.Buttons) != 2 {
+		t.Fatalf("leaving the QR form: %+v", leaving)
 	}
 	// Without a link of DevHub's, nothing to download.
 	if len(formButtons(qrMessage, false)) != 2 {
@@ -376,16 +395,16 @@ func TestTheTitleIsBoldInTheForm(t *testing.T) {
 	}
 }
 
-// The form opens without the game's animation (each screen fades its own content in) and
-// leaves with the game's fade, never its slide (Mathéo's choice: the QR form fades out before
-// « Connexion au serveur… »).
-func TestTheFormOnlyFadesOut(t *testing.T) {
+// The form opens and leaves without the game's animation: the QR form fades out only on the
+// way to « Connexion au serveur… », drawn by the transfer screen (`devhub_ghost`), never when
+// it comes back with the spinner (Mathéo's choice).
+func TestTheFormHasNoAnimation(t *testing.T) {
 	ui, _ := packFiles.ReadFile("pack/ui/server_form.json")
 	var d map[string]json.RawMessage
 	if err := json.Unmarshal(ui, &d); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(d["third_party_server_screen@common.base_screen"]); !strings.Contains(got, `"@common.screen_exit_animation_push_fade"`) || strings.Contains(got, "offset") || strings.Contains(got, "entrance") {
+	if got := string(d["third_party_server_screen@common.base_screen"]); !strings.Contains(got, `"$screen_animations": []`) {
 		t.Fatalf("%s", got)
 	}
 }
