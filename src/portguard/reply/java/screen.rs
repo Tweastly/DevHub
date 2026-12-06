@@ -25,16 +25,18 @@ use std::sync::LazyLock;
 
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
-const G: f32 = 20.0;
+const G: f32 = 12.0;
 /// The card spans every row of the body (17 × 9, less a pixel above).
 const CARD: f32 = 152.0;
 const W: f32 = L + G + CARD;
 /// The dialog's buttons, side by side under the body (the game centres them, with
-/// `BUTTON_GAP` between): « J'ai ouvert l'accès » as wide as the left column, under the
-/// steps, « Fermer » under the card, so that both columns line up.
-const BUTTON: f32 = L;
+/// `BUTTON_GAP` between): « J'ai ouvert l'accès » and « Fermer » under the steps, as on
+/// Bedrock, then a button that does nothing under the card (`devhub:none`, the card's foot:
+/// without it the game would centre the two buttons under the whole menu; choice of Mathéo).
 const BUTTON_GAP: f32 = 2.0;
-const CLOSE_W: f32 = W - L - BUTTON_GAP;
+const BUTTON: f32 = (L + G - 2.0 * BUTTON_GAP) / 2.0;
+const CLOSE_W: f32 = BUTTON;
+const FOOT_W: f32 = CARD;
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -846,7 +848,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
         // Wider than the rows: the widget keeps a margin on each side and wraps a row
         // that reaches it (seen in 26.3); the rows stay centred.
         "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 40, "contents": grid(r) }],
-        "columns": 2,
+        "columns": 3,
         "can_close_with_escape": false,
         "pause": false,
         // A click leaves the menu as it is (no « En attente du serveur » screen of the game,
@@ -863,6 +865,11 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "label": { "text": "", "extra": [label("devhub.close", TEXT)], "shadow_color": 0 },
                 "width": CLOSE_W as i32,
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
+            },
+            {
+                "label": "",
+                "width": FOOT_W as i32,
+                "action": { "type": "minecraft:custom", "id": "devhub:none" },
             },
         ],
     })
@@ -1214,8 +1221,13 @@ mod tests {
         let a = d["actions"].as_array().unwrap();
         assert_eq!(a[0]["action"]["id"], "devhub:open");
         // The link opens from « Ouvrir › » in its box, not from a button below.
-        assert_eq!(a.len(), 2);
+        assert_eq!(a.len(), 3);
         assert_eq!(a[1]["action"]["id"], "devhub:close");
+        assert_eq!(a[2]["action"]["id"], "devhub:none");
+        // The two buttons under the left column, the third under the card.
+        let widths: f32 = a.iter().map(|b| b["width"].as_f64().unwrap() as f32).sum();
+        assert_eq!(widths + 2.0 * BUTTON_GAP, W);
+        assert_eq!(a[2]["width"], CARD as i64);
         let busy = dialog(&r, Status::NotYet, true).to_string();
         assert!(busy.contains(BUSY_BUTTON) && busy.contains(WHEEL_SPRITE));
     }
