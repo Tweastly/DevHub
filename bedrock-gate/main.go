@@ -72,6 +72,7 @@ func main() {
 	flag.StringVar(&control, "devhub", "", "DevHub's loopback address the gate asks about a player's access (proxy for offline game servers)")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(log)
 	if net.ParseIP(*publicIP).To4() == nil {
 		fmt.Fprintln(os.Stderr, "-public-ip: the server's public IPv4 is needed")
 		os.Exit(2)
@@ -333,10 +334,17 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 // way out, as "Quitter" does), and lets the game read it before the connection closes:
 // closed at once, the packet could be lost, and the game shows its connection-lost screen.
 func goodbye(conn *minecraft.Conn, message string) {
-	// The reason is a plain "disconnected": with the unknown one (0), the game shows its error
-	// screen (the creeper) even when told to go straight back to the menu.
+	// The game shows its error screen (a mob, "ClientDisconnection-<reason>") even when told
+	// to go straight back to the menu: seen with the unknown reason (0) and "disconnected"
+	// (41). Which reason it leaves quietly is still to find in game: the exits without a
+	// message take turns among the likely ones, each logged.
+	reason := packet.DisconnectReasonDisconnected
+	if message == "" {
+		reason = quietReasons[quietTurn.Add(1)%uint32(len(quietReasons))]
+		slog.Info("sortie vers le menu", "motif", reason)
+	}
 	_ = conn.WritePacket(&packet.Disconnect{
-		Reason:                  packet.DisconnectReasonDisconnected,
+		Reason:                  reason,
 		HideDisconnectionScreen: message == "",
 		Message:                 message,
 	})
@@ -347,6 +355,16 @@ func goodbye(conn *minecraft.Conn, message string) {
 	}
 	_ = conn.Close()
 }
+
+// quietReasons are the disconnect reasons tried in turn for a quiet way back to the menu:
+// the player leaving by themselves (14), no reason (40), the host leaving (140).
+var quietReasons = []int32{
+	packet.DisconnectReasonUserLeaveGameAttempted,
+	packet.DisconnectReasonNoReason,
+	packet.DisconnectReasonHostDisconnected,
+}
+
+var quietTurn atomic.Uint32
 
 // goodbyeWait is how long the game has to leave by itself once told to.
 var goodbyeWait = 3 * time.Second
@@ -435,7 +453,10 @@ func formButtons(message string) []map[string]any {
 	other := map[string]any{"type": "path", "data": "textures/devhub/btn2"}
 	if len(qrModules(message)) > 0 {
 		// The pack's texts, in the game's language.
-		return []map[string]any{{"text": tr("devhub.open"), "image": first}, {"text": tr("devhub.close"), "image": other}}
+		// « Fermer » is the pack's own button, bound to the game's quit (the pause menu's): a
+		// form button can only answer the gate, which can't send the game back to the menu
+		// without its error screen.
+		return []map[string]any{{"text": tr("devhub.open"), "image": first}}
 	}
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
