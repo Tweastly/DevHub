@@ -559,7 +559,7 @@ impl Cell {
 }
 
 /// The texts, in French and in English: the game shows those of its language.
-pub const TEXTS: [(&str, &str, &str); 12] = [
+pub const TEXTS: [(&str, &str, &str); 11] = [
     ("devhub.title", "Serveur privé", "Private server"),
     (
         "devhub.intro1",
@@ -586,7 +586,6 @@ pub const TEXTS: [(&str, &str, &str); 12] = [
         "Le jeu te fait entrer tout seul",
         "The game lets you in by itself",
     ),
-    ("devhub.link", "Ouvrir le lien", "Open the link"),
     ("devhub.open_short", "Ouvrir ›", "Open ›"),
     ("devhub.open", "J'ai ouvert l'accès", "I've opened access"),
     ("devhub.close", "Fermer", "Close"),
@@ -844,7 +843,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
         // Wider than the rows: the widget keeps a margin on each side and wraps a row
         // that reaches it (seen in 26.3); the rows stay centred.
         "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 40, "contents": grid(r) }],
-        "columns": 3,
+        "columns": 2,
         "can_close_with_escape": false,
         "pause": false,
         // A click leaves the menu as it is (no « En attente du serveur » screen of the game,
@@ -856,11 +855,6 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "label": open_label,
                 "width": BUTTON as i32,
                 "action": { "type": "minecraft:custom", "id": "devhub:open" },
-            },
-            {
-                "label": { "text": "", "extra": [label("devhub.link", TEXT)], "shadow_color": 0 },
-                "width": BUTTON as i32,
-                "action": { "type": "minecraft:open_url", "url": r.link },
             },
             {
                 "label": { "text": "", "extra": [label("devhub.close", TEXT)], "shadow_color": 0 },
@@ -1216,9 +1210,9 @@ mod tests {
         assert_eq!(d["after_action"], "none");
         let a = d["actions"].as_array().unwrap();
         assert_eq!(a[0]["action"]["id"], "devhub:open");
-        assert_eq!(a[1]["action"]["type"], "minecraft:open_url");
-        assert_eq!(a[1]["action"]["url"], r.link.as_str());
-        assert_eq!(a[2]["action"]["id"], "devhub:close");
+        // The link opens from « Ouvrir › » in its box, not from a button below.
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[1]["action"]["id"], "devhub:close");
         let busy = dialog(&r, Status::NotYet, true).to_string();
         assert!(busy.contains(BUSY_BUTTON) && busy.contains(WHEEL_SPRITE));
     }
