@@ -17,7 +17,7 @@
 use super::super::{mc_string, varint, Reader, Refusal};
 use super::minecraft_disconnect;
 use super::wire::Packets;
-use super::{c_show_dialog, end, farewell, nbt, portal, screen, Portal};
+use super::{end, farewell, portal, Portal};
 use openssl::pkey::Private;
 use openssl::rsa::{Padding, Rsa};
 use serde_json::{json, Value};
@@ -521,10 +521,7 @@ impl Game {
                     }
                     Portal::Gone => return None,
                 }
-                let screen = screen::transfer(&r, self.protocol >= screen::OBJECTS);
-                p.send(c_show_dialog(self.protocol), &nbt(&screen))
-                    .await
-                    .ok()?;
+                super::show_transfer(p, &r, self.protocol).await?;
                 let b = self.join(p, door).await;
                 // The pack and the menu go: the server's screens come next.
                 let mut rm = vec![1u8];
