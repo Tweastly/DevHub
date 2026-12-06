@@ -23,8 +23,8 @@ use wire::Packets;
 
 /// First protocol with dialogs (1.21.6), and the configuration packets below.
 pub const FIRST: i32 = 771;
-/// How long the menu stays before the player is sent away anyway.
-const WAIT: Duration = Duration::from_secs(300);
+/// How long the menu stays before the player is sent away anyway (20 min, Mathéo).
+pub const WAIT: Duration = Duration::from_secs(20 * 60);
 /// How long the wheel turns in the open button, access still closed, before the button
 /// comes back (Mathéo's choice, same as the Bedrock gate).
 const BUSY: Duration = Duration::from_secs(3);
