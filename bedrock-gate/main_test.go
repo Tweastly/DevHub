@@ -130,7 +130,7 @@ func TestTheGatePack(t *testing.T) {
 	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_/]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé", false), formButtons(qrMessage, false), formButtons(linkMessage, true)), -1) {
 		if strings.HasSuffix(m, "/") {
 			// A texture named in the game from the form's text (`readsAt`): its images.
-			m += "00"
+			m += "100"
 		}
 		if _, err := z.Open(m + ".png"); err != nil {
 			t.Fatalf("%s: %v", m, err)
