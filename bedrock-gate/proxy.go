@@ -53,8 +53,9 @@ var verifyXbox = true
 // to a game server for a player (a name and XUID it hasn't checked could be anyone's).
 var xboxChecked bool
 
-// recheck is how often a proxied player's access is asked again: closed, the game ends.
-var recheck = 10 * time.Second
+// recheck is how often a proxied player's access is asked again: closed (from DevHub, or
+// run out), the player goes back to the portal.
+var recheck = 3 * time.Second
 
 // check asks DevHub whether the address behind token may come in now, and where the game
 // server answers. One line each way: "CHECK <token>", then "OPEN <host:port>",
@@ -270,7 +271,7 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 	log.Info("joueur relayé vers le serveur de jeu", "joueur", player.IdentityData().DisplayName)
 	// The player's game knows them by the game server's IDs of this first entry.
 	client := server.GameData()
-	if relay(log, l, player, server, swap{}, token, linkCode(message), nil) == "logout" {
+	if backToPortal(log, player, message, relay(log, l, player, server, swap{}, token, linkCode(message), nil)) {
 		portalLoop(log, l, player, message, token, portal, client)
 	}
 }
@@ -346,7 +347,7 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		// is over (the player's own went to the gate): no abilities, no blocks broken.
 		_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
 		_ = server.Flush()
-		if relay(log, l, player, server, ids, token, linkCode(message), revealWhenLoaded(player, server)) != "logout" {
+		if !backToPortal(log, player, message, relay(log, l, player, server, ids, token, linkCode(message), revealWhenLoaded(player, server))) {
 			return
 		}
 		hideWorld(player)
@@ -411,7 +412,7 @@ func revealWhenLoaded(player, server *minecraft.Conn) func(pk packet.Packet) {
 }
 
 // relay carries the game both ways until either side ends, or the access ends (asked every
-// `recheck`). `seen` (optional) looks at what the game server sends. The player's « /logout »
+// `recheck`: "closed"). `seen` (optional) looks at what the game server sends. The player's « /logout »
 // never reaches the game server: their access closes and they go back to the portal (the
 // address they typed, `portal`).
 func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, code string, seen func(packet.Packet)) string {
@@ -504,17 +505,23 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 	}()
 	why := <-done
 	switch why {
-	case "logout":
+	case "logout", "closed":
 		// Back to the portal in the same connection: the game server's things leave the
 		// player's game (the next entry sends them again).
-		log.Info("/logout : accès fermé, retour au portail", "joueur", player.IdentityData().DisplayName)
+		if why == "logout" {
+			log.Info("/logout : accès fermé, retour au portail", "joueur", player.IdentityData().DisplayName)
+		} else {
+			// Closed from DevHub or run out: the link's code is kept valid the same way, for
+			// the portal's QR code.
+			log.Info("accès fermé ou terminé : retour au portail", "joueur", player.IdentityData().DisplayName)
+			if _, _, err := ask("LOGOUT", strings.TrimSpace(token+" "+code)); err != nil {
+				log.Warn("DevHub ne répond pas", "err", err)
+			}
+		}
 		_ = server.Close()
 		time.Sleep(200 * time.Millisecond) // the game server's last packets, still relayed
 		shown.clear(player)
 		return why
-	case "closed":
-		log.Info("accès terminé : partie coupée", "joueur", player.IdentityData().DisplayName)
-		_ = player.Close()
 	case "":
 		log.Info("partie terminée", "joueur", player.IdentityData().DisplayName)
 	default:
@@ -522,6 +529,22 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 	}
 	_ = server.Close()
 	return why
+}
+
+// backToPortal tells whether the relay's end brings the player back to the portal: after
+// « /logout », or when their access is closed (from DevHub, or run out) and the gate has the
+// portal to show (DevHub's message with its QR code). Otherwise the game ends.
+func backToPortal(log *slog.Logger, player *minecraft.Conn, message, why string) bool {
+	switch {
+	case why == "logout":
+		return true
+	case why == "closed" && len(qrModules(message)) > 0:
+		return true
+	case why == "closed":
+		log.Info("accès terminé : partie coupée", "joueur", player.IdentityData().DisplayName)
+		_ = player.Close()
+	}
+	return false
 }
 
 // entities are what the game server showed the player (mobs, items, other players), to

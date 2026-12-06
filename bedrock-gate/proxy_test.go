@@ -142,6 +142,10 @@ type fakeDevHub struct {
 	open     bool
 	upstream string
 	logouts  int
+	// ticket is the current test's player's: a player left from an earlier test (its gate
+	// goes on in the background) has another one, so that it neither opens nor counts here.
+	ticket string
+	tests  int
 }
 
 var devhub = &fakeDevHub{}
@@ -155,8 +159,16 @@ func (d *fakeDevHub) set(open bool) {
 // reset gives the access and the game server for the next player.
 func (d *fakeDevHub) reset(open bool, upstream string) {
 	d.mu.Lock()
-	d.open, d.upstream = open, upstream
+	d.open, d.upstream, d.logouts = open, upstream, 0
+	d.tests++
+	d.ticket = fmt.Sprintf("jeton-du-joueur-%d", d.tests)
 	d.mu.Unlock()
+}
+
+func (d *fakeDevHub) currentTicket() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ticket
 }
 
 func (d *fakeDevHub) serve(l net.Listener) {
@@ -172,12 +184,12 @@ func (d *fakeDevHub) serve(l net.Listener) {
 			if d.open {
 				word = "OPEN"
 			}
-			if strings.TrimSpace(line) == "LOGOUT jeton-du-joueur" {
+			if strings.TrimSpace(line) == "LOGOUT "+d.ticket {
 				d.open = false
 				d.logouts++
-				line = "CHECK jeton-du-joueur"
+				line = "CHECK " + d.ticket
 			}
-			if strings.TrimSpace(line) == "CHECK jeton-du-joueur" {
+			if strings.TrimSpace(line) == "CHECK "+d.ticket {
 				fmt.Fprintf(c, "%s %s\n", word, d.upstream)
 			} else {
 				fmt.Fprintln(c, "CLOSED")
@@ -230,7 +242,7 @@ func player(t *testing.T, gate string) *minecraft.Conn {
 		t.Fatal(err)
 	}
 	signaling := endpoint.ClientConfig{HTTPClient: &http.Client{Transport: withHeaders{map[string]string{
-		"X-DevHub-Check":   "jeton-du-joueur",
+		"X-DevHub-Check":   devhub.currentTicket(),
 		"X-DevHub-Message": base64.StdEncoding.EncodeToString([]byte(qrMessage)),
 	}}}}.New()
 	network := minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{Identity: id}}
@@ -442,22 +454,34 @@ func TestAccessOpenedWhileTheFormIsUpLetsThePlayerIn(t *testing.T) {
 }
 
 // When the access ends, a proxied game ends too.
-func TestTheGameEndsWithTheAccess(t *testing.T) {
+func TestAccessClosedFromDevHubGoesBackToThePortal(t *testing.T) {
 	game, _ := fakeGame(t)
 	d := devhub
 	d.reset(true, game)
 	gate := startGate(t)
 	conn := player(t, gate)
+	// Gone at the end: its gate would otherwise go on asking the shared fake DevHub.
+	defer conn.Close()
+	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
+	// « Fermer l'accès » on DevHub's page, or the access runs out: the portal, in the same
+	// connection, as with /logout.
 	d.set(false)
-	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	for {
-		if _, err := conn.ReadPacket(); err != nil {
-			if strings.Contains(err.Error(), "timeout") {
-				t.Fatal("the game goes on after the access ended")
-			}
-			return
+	readUntil(t, conn, "the portal's form", func(pk packet.Packet) bool {
+		if _, ok := pk.(*packet.Transfer); ok {
+			t.Fatal("the player is transferred to the portal")
 		}
+		_, ok := pk.(*packet.ModalFormRequest)
+		return ok
+	})
+	d.mu.Lock()
+	logouts := d.logouts
+	d.mu.Unlock()
+	if logouts != 1 {
+		t.Fatalf("the link's code wasn't kept for the portal (%d logouts)", logouts)
 	}
+	// Opened again: back in the game.
+	d.set(true)
+	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
 }
 
 // The pack of a player who will play on the game server leaves its forms and the game's font
