@@ -355,12 +355,17 @@ func goodbye(conn *minecraft.Conn, message string) {
 	_ = conn.Close()
 }
 
+// french says whether the player's game is in French (its language is known from the login).
+func french(conn *minecraft.Conn) bool {
+	return strings.HasPrefix(strings.ToLower(conn.ClientData().LanguageCode), "fr")
+}
+
 // farewell is what « Fermer » leaves on the game's disconnection screen (the pack is gone
 // there): a word of DevHub's in the game's language, and the link, to open access later.
 func farewell(conn *minecraft.Conn, message string) string {
 	link := formLang(message, "", true)["devhub.link"]
 	text := "See you soon!"
-	if strings.HasPrefix(strings.ToLower(conn.ClientData().LanguageCode), "fr") {
+	if french(conn) {
 		text = "À bientôt !"
 		if link != "" {
 			return text + "\n\nPour entrer, connecte-toi sur " + link
@@ -415,7 +420,9 @@ const transferID = 2
 // (`devhub_transfer` in ui/server_form.json, for the game's custom forms): the game drops the
 // gate's pack as soon as it leaves, and its own connecting screen can't be drawn over. No
 // wait beyond the moment the game needs to draw it (Mathéo's choice).
-func showTransfer(conn *minecraft.Conn, message string) {
+// transferForm is the transfer screen's form: « Connexion au serveur… » and the pack's
+// spinner (`devhub_transfer`).
+func transferForm(message string) []byte {
 	title := "Connexion au serveur…"
 	if !strings.Contains(message, "Serveur privé") {
 		title = "Connecting to the server…"
@@ -428,9 +435,20 @@ func showTransfer(conn *minecraft.Conn, message string) {
 		"title":   title,
 		"content": []map[string]any{{"type": "label", "text": ""}},
 	})
-	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: data})
-	_ = conn.Flush()
+	return data
+}
+
+// showTransfer shows the transfer screen and leaves the game the time to draw it.
+func showTransfer(conn *minecraft.Conn, message string) {
+	reopenTransfer(conn, message)
 	time.Sleep(transferShown)
+}
+
+// reopenTransfer sends the transfer screen: again when the player closed it (Échap), so
+// that the gate's empty world never shows while the game server is joined.
+func reopenTransfer(conn *minecraft.Conn, message string) {
+	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: transferForm(message)})
+	_ = conn.Flush()
 }
 
 // transferShown is how long the game has to draw the transfer screen.
@@ -453,8 +471,10 @@ func pressed(r *packet.ModalFormResponse) int {
 }
 
 // formButtons are the form's two buttons: the first sends the player to the server, the
-// second closes the form. In the message's language.
-func formButtons(message string) []map[string]any {
+// second closes the form. In the message's language. `waiting`: the player pressed the first
+// while their access wasn't open yet, and it shows the pack's spinner instead of its text
+// (`devhub_button_spin`) until the access opens.
+func formButtons(message string, waiting bool) []map[string]any {
 	// Their images are the pack's: DevHub's orange for the first, dark for the other.
 	first := map[string]any{"type": "path", "data": "textures/devhub/btn"}
 	other := map[string]any{"type": "path", "data": "textures/devhub/btn2"}
@@ -463,7 +483,11 @@ func formButtons(message string) []map[string]any {
 		// The game's own quit can't be bound to a form button (tried: `button.menu_quit` does
 		// nothing in a server form): « Fermer » answers the gate, which sends the player away.
 		// Their texts are images of the pack too (`textScreens`): the button's text names one.
-		return []map[string]any{{"text": buttonText("open"), "image": first}, {"text": buttonText("close"), "image": other}}
+		open := buttonText("open")
+		if waiting {
+			open = buttonText("wait")
+		}
+		return []map[string]any{{"text": open, "image": first}, {"text": buttonText("close"), "image": other}}
 	}
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
@@ -485,16 +509,20 @@ const formID = 1
 // drops a form sent while it is still loading the world, so it is sent again every few
 // seconds until it is answered.
 func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
-	return showFormUntil(conn, message, wait, nil)
+	return showFormUntil(conn, message, wait, false, nil)
 }
+
+// resend is how often the form is sent again (the game drops one sent while it loads).
+var resend = 3 * time.Second
 
 // autoOpened is showFormUntil's answer when ready said the access was opened (from a phone,
 // say) while the form was up: the gate closed the form itself.
 const autoOpened = "accès ouvert ailleurs"
 
-// showFormUntil is showForm that also asks ready, every few seconds, whether the player may
-// go on without pressing anything: then it closes the form and answers autoOpened.
-func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, ready func() bool) string {
+// showFormUntil is showForm that also asks ready, every few seconds (every second while
+// `waiting`, the button's spinner up), whether the player may go on without pressing
+// anything: then it closes the form and answers autoOpened.
+func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, waiting bool, ready func() bool) string {
 	title, body, _ := strings.Cut(formText(message), "\n")
 	if len(qrModules(message)) > 0 {
 		title = tr("devhub.title") // the pack's text, in the game's language
@@ -503,7 +531,7 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, rea
 		"type":    "form",
 		"title":   title,
 		"content": body,
-		"buttons": formButtons(message),
+		"buttons": formButtons(message, waiting),
 	})
 	answers := make(chan string, 1)
 	var stopped atomic.Bool
@@ -532,10 +560,18 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, rea
 		}
 	}()
 	deadline := time.After(wait)
-	tick := time.NewTicker(3 * time.Second)
+	every := resend
+	if waiting {
+		every = resend / 3
+	}
+	tick := time.NewTicker(every)
 	defer tick.Stop()
+	var sent time.Time
 	for {
-		_ = conn.WritePacket(&packet.ModalFormRequest{FormID: formID, FormData: data})
+		if time.Since(sent) >= resend-every/2 {
+			_ = conn.WritePacket(&packet.ModalFormRequest{FormID: formID, FormData: data})
+			sent = time.Now()
+		}
 		select {
 		case a := <-answers:
 			return a

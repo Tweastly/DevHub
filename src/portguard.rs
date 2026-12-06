@@ -55,6 +55,9 @@ struct Target {
     container_port: u16,
     unit: String,
     mysql: bool,
+    /// « Ouvert à tous » on a game server behind the Bedrock gate (`PortMap.everyone`):
+    /// every address comes in, the gate still checks the Xbox account.
+    everyone: bool,
 }
 
 struct Listener {
@@ -70,7 +73,7 @@ static FAILED: LazyLock<Mutex<std::collections::HashSet<Key>>> = LazyLock::new(D
 fn wanted(projects: &[db::Project]) -> HashMap<Key, Target> {
     let mut out = HashMap::new();
     for p in projects {
-        for m in p.ports.iter().filter(|m| m.is_public() && m.guarded) {
+        for m in p.ports.iter().filter(|m| m.is_public() && m.listened()) {
             let mysql = p.template == "mariadb"
                 || p.image.contains("mysql")
                 || p.image.contains("mariadb")
@@ -85,6 +88,7 @@ fn wanted(projects: &[db::Project]) -> HashMap<Key, Target> {
                     container_port: m.container,
                     unit: access_unit(p),
                     mysql,
+                    everyone: !m.guarded,
                 },
             );
         }
@@ -211,19 +215,30 @@ fn allowed_udp(st: &AppState, ip: IpAddr, unit: &str) -> bool {
     allowed(st, ip, unit) || gate::own_address(ip)
 }
 
+/// Whether a container's game server is behind the Bedrock gate (`online-mode=false`).
+pub async fn behind_gate(st: &AppState, container: &str) -> bool {
+    gate::fronts(st, container).await
+}
+
+/// Whether an address comes in through a port: opened from the access page, or the port is
+/// open to all (behind the Bedrock gate).
+fn lets_in(st: &AppState, ip: IpAddr, t: &Target) -> bool {
+    t.everyone || allowed(st, ip, &t.unit)
+}
+
 /// A connection under way stays while its address may still come in: it's cut once the
 /// access expires or is taken back (checked every `RECHECK` seconds).
-fn kept(st: &AppState, ip: IpAddr, unit: &str) -> bool {
-    allowed(st, ip, unit)
+fn kept(st: &AppState, ip: IpAddr, t: &Target) -> bool {
+    lets_in(st, ip, t)
 }
 
 const RECHECK: i64 = 10;
 
 /// Resolves once the address's access ends (expired or taken back).
-async fn revoked(st: AppState, ip: IpAddr, unit: String) {
+async fn revoked(st: AppState, ip: IpAddr, t: Target) {
     loop {
         tokio::time::sleep(Duration::from_secs(RECHECK as u64)).await;
-        if !kept(&st, ip, &unit) {
+        if !kept(&st, ip, &t) {
             return;
         }
     }
@@ -250,7 +265,7 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
         tokio::spawn(async move {
             let ip = peer.ip().to_canonical();
             let fronted = gate::fronts(&st, &t.container).await;
-            if allowed(&st, ip, &t.unit) {
+            if lets_in(&st, ip, &t) {
                 if !fronted && sent_back(ip, &t.unit) {
                     // A Java game sent back by the menu: its transfer, as a plain login.
                     let (s, first) = first_bytes(s).await;
@@ -343,7 +358,7 @@ async fn relay_tcp(st: AppState, mut s: TcpStream, ip: IpAddr, t: Target, first:
     let _ = up.set_nodelay(true);
     tokio::select! {
         _ = tokio::io::copy_bidirectional(&mut s, &mut up) => {}
-        _ = revoked(st, ip, t.unit) => {}
+        _ = revoked(st, ip, t) => {}
     }
 }
 
@@ -373,7 +388,9 @@ async fn serve_udp(st: AppState, sock: Arc<UdpSocket>, port: u16, target: Arc<Mu
         let refused_lately = denied
             .get(&ip)
             .is_some_and(|at| at.elapsed() < Duration::from_secs(5));
-        if !refused_lately && sessions.lock().unwrap().len() < 4096 && allowed_udp(&st, ip, &t.unit)
+        if !refused_lately
+            && sessions.lock().unwrap().len() < 4096
+            && (t.everyone || allowed_udp(&st, ip, &t.unit))
         {
             let Some(addr) = upstream(&st, &t, false).await else {
                 continue;
@@ -401,7 +418,7 @@ async fn serve_udp(st: AppState, sock: Arc<UdpSocket>, port: u16, target: Arc<Mu
                 sessions.clone(),
                 from,
                 s,
-                t.unit.clone(),
+                t.clone(),
             ));
             continue;
         }
@@ -428,7 +445,7 @@ async fn udp_back(
     sessions: Arc<Mutex<HashMap<SocketAddr, Arc<Session>>>>,
     client: SocketAddr,
     s: Arc<Session>,
-    unit: String,
+    t: Target,
 ) {
     let mut buf = vec![0u8; 65536];
     let mut checked = db::now();
@@ -448,7 +465,7 @@ async fn udp_back(
         if now - checked >= RECHECK {
             checked = now;
             let ip = client.ip().to_canonical();
-            if !kept(&st, ip, &unit) && !gate::own_address(ip) {
+            if !kept(&st, ip, &t) && !gate::own_address(ip) {
                 break;
             }
         }
@@ -803,5 +820,29 @@ mod tests {
             (t.container.as_str(), t.container_port, t.unit.as_str()),
             ("mc", 25565, "jeux")
         );
+        assert!(
+            !t.everyone,
+            "a guarded port lets in the addresses opened only"
+        );
+    }
+
+    /// « Ouvert à tous » on a game server behind the Bedrock gate: DevHub still listens (the
+    /// gate checks the Xbox account) and lets every address in.
+    #[test]
+    fn a_port_open_to_all_behind_the_gate_is_still_listened_to() {
+        let mut p = crate::compose::tests::row("bedrock");
+        p.ports = vec![db::PortMap {
+            container: 19132,
+            host: 19132,
+            tcp: true,
+            everyone: true,
+            ..Default::default()
+        }];
+        let w = wanted(&[p]);
+        let t = &w[&Key {
+            port: 19132,
+            udp: false,
+        }];
+        assert!(t.everyone);
     }
 }

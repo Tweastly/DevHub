@@ -116,7 +116,7 @@ func TestTheQRPack(t *testing.T) {
 		t.Fatal("ui/server_form.json isn't JSON")
 	}
 	// Every image the form names is in the pack (a missing one shows as nothing).
-	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_/]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé")), -1) {
+	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_/]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé", false), formButtons(qrMessage, false), formButtons(qrMessage, true)), -1) {
 		if _, err := z.Open(m + ".png"); err != nil {
 			t.Fatalf("%s: %v", m, err)
 		}
@@ -258,13 +258,16 @@ func TestTheFormTexts(t *testing.T) {
 	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" || en["devhub.open"] != "I've opened access" {
 		t.Fatalf("%v", en)
 	}
-	if b := formButtons(msg); b[0]["text"] != "textures/devhub/t/button_open" || b[1]["text"] != "textures/devhub/t/button_close" {
+	if b := formButtons(msg, true); b[0]["text"] != "textures/devhub/t/button_wait" || b[1]["text"] != "textures/devhub/t/button_close" {
+		t.Fatalf("waiting for the access, the first button shows the spinner: %v", b)
+	}
+	if b := formButtons(msg, false); b[0]["text"] != "textures/devhub/t/button_open" || b[1]["text"] != "textures/devhub/t/button_close" {
 		t.Fatalf("with the pack, the buttons are the pack's images of their texts: %v", b)
 	}
-	if b := formButtons("Private server"); b[0]["text"] != "I've opened access" {
+	if b := formButtons("Private server", false); b[0]["text"] != "I've opened access" {
 		t.Fatalf("without the pack, plain text: %v", b)
 	}
-	if b := formButtons("Serveur privé"); b[0]["image"].(map[string]any)["data"] != "textures/devhub/btn" {
+	if b := formButtons("Serveur privé", false); b[0]["image"].(map[string]any)["data"] != "textures/devhub/btn" {
 		t.Fatalf("the first button is DevHub's orange one: %v", b)
 	}
 }

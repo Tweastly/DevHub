@@ -18,6 +18,12 @@ pub struct PortMap {
     /// (`portguard`, `port_access`), answering the others in their app's protocol.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guarded: bool,
+    /// TCP/UDP only, « Ouvert à tous » on a game server behind the Bedrock gate
+    /// (`online-mode=false`, `portguard::gate::fronts`): Docker doesn't publish it either
+    /// (the game server announces an address players can't reach, and would let anyone in
+    /// under any name), DevHub listens and the gate lets every Xbox account in, without its form.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everyone: bool,
 }
 
 impl PortMap {
@@ -32,6 +38,10 @@ impl PortMap {
     /// Published as-is on every interface (TCP or UDP), not behind the HTTP proxy.
     pub fn is_public(&self) -> bool {
         self.tcp || self.udp
+    }
+    /// Listened to by DevHub (`portguard`) rather than published by Docker.
+    pub fn listened(&self) -> bool {
+        self.guarded || self.everyone
     }
     pub fn proto(&self) -> &'static str {
         if self.udp {

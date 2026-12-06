@@ -620,6 +620,36 @@
                   }
                 ]
               }
+            },
+            {
+              "devhub_button_spin": {
+                "type": "image",
+                "texture": "textures/devhub/spin_btn",
+                "uv_size": [
+                  64,
+                  64
+                ],
+                "uv": "@server_form.devhub_spin_anim",
+                "size": [
+                  12,
+                  12
+                ],
+                "layer": 3,
+                "anchor_from": "center",
+                "anchor_to": "center",
+                "bindings": [
+                  {
+                    "binding_name": "#form_button_text",
+                    "binding_type": "collection",
+                    "binding_collection_name": "form_buttons"
+                  },
+                  {
+                    "binding_type": "view",
+                    "source_property_name": "(#form_button_text = 'textures/devhub/t/button_wait')",
+                    "target_property_name": "#visible"
+                  }
+                ]
+              }
             }
           ]
         }
