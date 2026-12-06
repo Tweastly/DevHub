@@ -126,7 +126,10 @@
     "next": "@server_form.devhub_t_bar_slide"
   },
   "third_party_server_screen@common.base_screen": {
-    "$screen_animations": []
+    "$screen_animations": [
+      "@common.screen_exit_animation_push_fade",
+      "@common.screen_exit_animation_pop_fade"
+    ]
   },
   "main_screen_content": {
     "type": "panel",

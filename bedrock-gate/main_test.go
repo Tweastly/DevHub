@@ -376,14 +376,16 @@ func TestTheTitleIsBoldInTheForm(t *testing.T) {
 	}
 }
 
-// The form opens and leaves without the game's sliding animation.
-func TestTheFormHasNoAnimation(t *testing.T) {
+// The form opens without the game's animation (each screen fades its own content in) and
+// leaves with the game's fade, never its slide (Mathéo's choice: the QR form fades out before
+// « Connexion au serveur… »).
+func TestTheFormOnlyFadesOut(t *testing.T) {
 	ui, _ := packFiles.ReadFile("pack/ui/server_form.json")
 	var d map[string]json.RawMessage
 	if err := json.Unmarshal(ui, &d); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(d["third_party_server_screen@common.base_screen"]); !strings.Contains(got, `"$screen_animations": []`) {
+	if got := string(d["third_party_server_screen@common.base_screen"]); !strings.Contains(got, `"@common.screen_exit_animation_push_fade"`) || strings.Contains(got, "offset") || strings.Contains(got, "entrance") {
 		t.Fatalf("%s", got)
 	}
 }
