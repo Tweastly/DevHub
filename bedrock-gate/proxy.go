@@ -302,14 +302,15 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 	// The player's game knows them by the game server's IDs of this first entry.
 	client := server.GameData()
 	if backToPortal(log, player, message, relay(log, l, player, server, swap{}, token, linkCode(message), nil, nil)) {
-		portalLoop(log, l, player, message, token, portal, client)
+		// « /logout » kept the link valid from now (DevHub's renew_code).
+		portalLoop(log, l, player, message, token, portal, time.Now(), client)
 	}
 }
 
 // turnAwayThenSwitch is a refused player's way in when the gate is the game server's
 // proxy: the gate's world (the game server's data), the form, then, once their access is
 // open, the game server's world in the same connection.
-func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token, portal string, data minecraft.GameData) {
+func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token, portal string, issued time.Time, data minecraft.GameData) {
 	defer player.Close()
 	world := data
 	world.WorldName = "DevHub"
@@ -318,13 +319,15 @@ func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecra
 		goodbye(player, textOnly(message))
 		return
 	}
-	portalLoop(log, l, player, message, token, portal, world)
+	portalLoop(log, l, player, message, token, portal, issued, world)
 }
 
 // portalLoop is the portal in the same connection: the world hidden, the form, then, once
 // the access is open, the game server's world (`client` holds the IDs the player's game
 // knows them by). « /logout » brings the player back here, without a transfer either.
-func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token, portal string, client minecraft.GameData) {
+// issued is when the message's link was given: a game that comes back within its life sees
+// the same QR code, with the time it has left.
+func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token, portal string, issued time.Time, client minecraft.GameData) {
 	if message == "" {
 		goodbye(player, "")
 		return
@@ -332,7 +335,10 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 	unhide := hideWorld(player)
 	defer func() { unhide() }()
 	// The link and the QR code renew while the form shows them (`showFormUntil`).
-	fresh := &renewal{issued: time.Now(), ask: func() (string, error) {
+	if issued.IsZero() || time.Since(issued) >= qrEvery || time.Since(issued) < 0 {
+		issued = time.Now()
+	}
+	fresh := &renewal{issued: issued, ask: func() (string, error) {
 		m, err := renewMessage(token)
 		if err != nil {
 			log.Warn("nouveau QR code : DevHub ne répond pas", "err", err)
@@ -407,6 +413,8 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			return
 		}
 		unhide = hideWorld(player)
+		// « /logout » or the access's end kept the link valid from now (LOGOUT, renew_code).
+		fresh.issued = time.Now()
 		log.Info("joueur revenu sur le portail, formulaire envoyé")
 	}
 }

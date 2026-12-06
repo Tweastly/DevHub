@@ -191,8 +191,14 @@ async fn supervise(ip: IpAddr, key: String, qr: usize) {
 }
 
 /// The first request with DevHub's headers put right after its request line: the message to
-/// show, and the ticket of a server behind the gate.
-pub fn with_message(first: &[u8], message: Option<&str>, ticket: Option<&str>) -> Option<Vec<u8>> {
+/// show, how old its link is (seconds: a game that comes back shows the same QR code with the
+/// time it has left, `X-DevHub-Age`), and the ticket of a server behind the gate.
+pub fn with_message(
+    first: &[u8],
+    message: Option<&str>,
+    age: u64,
+    ticket: Option<&str>,
+) -> Option<Vec<u8>> {
     let end = first.windows(2).position(|w| w == b"\r\n")? + 2;
     let mut out = Vec::with_capacity(first.len() + 256);
     out.extend_from_slice(&first[..end]);
@@ -202,6 +208,8 @@ pub fn with_message(first: &[u8], message: Option<&str>, ticket: Option<&str>) -
             message.as_bytes(),
         );
         out.extend_from_slice(format!("X-DevHub-Message: {b64}\r\n").as_bytes());
+        // Always written: put first, it is the one the gate reads, never the game's own.
+        out.extend_from_slice(format!("X-DevHub-Age: {age}\r\n").as_bytes());
     }
     if let Some(ticket) = ticket {
         out.extend_from_slice(format!("X-DevHub-Check: {ticket}\r\n").as_bytes());
@@ -220,6 +228,7 @@ pub async fn relay(
     mut s: TcpStream,
     mut first: Vec<u8>,
     message: Option<&str>,
+    age: u64,
     ticket: Option<&str>,
 ) -> bool {
     // The request line must be whole to add the header after it.
@@ -230,7 +239,7 @@ pub async fn relay(
             _ => return false,
         }
     }
-    let Some(head) = with_message(&first, message, ticket) else {
+    let Some(head) = with_message(&first, message, age, ticket) else {
         return false;
     };
     let Some(addr) = ready(st).await else {
@@ -479,14 +488,19 @@ mod tests {
     fn the_message_goes_right_after_the_request_line() {
         let req = b"POST /v1/join/123 HTTP/1.1\r\nHost: play.example.com:19132\r\nX-DevHub-Message: bWluZQ==\r\n\r\nv=0";
         let out = String::from_utf8(
-            super::with_message(req, Some("Va sur dev.example.com/a/K7F3QZ"), None).unwrap(),
+            super::with_message(req, Some("Va sur dev.example.com/a/K7F3QZ"), 0, None).unwrap(),
         )
         .unwrap();
-        assert!(out.starts_with("POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Message: VmEgc3VyIGRldi5leGFtcGxlLmNvbS9hL0s3RjNRWg==\r\nConnection: close\r\nHost:"), "{out}");
+        assert!(out.starts_with("POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Message: VmEgc3VyIGRldi5leGFtcGxlLmNvbS9hL0s3RjNRWg==\r\nX-DevHub-Age: 0\r\nConnection: close\r\nHost:"), "{out}");
+        // A game back within the link's life: the link's age, for the time it has left.
+        let out =
+            String::from_utf8(super::with_message(req, Some("x"), 312, None).unwrap()).unwrap();
+        assert!(out.contains("\r\nX-DevHub-Age: 312\r\n"), "{out}");
         assert!(out.ends_with("\r\n\r\nv=0"));
-        assert!(super::with_message(b"POST /v1/join/1", Some("x"), None).is_none());
+        assert!(super::with_message(b"POST /v1/join/1", Some("x"), 0, None).is_none());
         // A server behind the gate: the ticket too, before the player's own headers.
-        let out = String::from_utf8(super::with_message(req, None, Some("abc")).unwrap()).unwrap();
+        let out =
+            String::from_utf8(super::with_message(req, None, 0, Some("abc")).unwrap()).unwrap();
         assert!(
             out.starts_with(
                 "POST /v1/join/123 HTTP/1.1\r\nX-DevHub-Check: abc\r\nConnection: close\r\nHost:"
