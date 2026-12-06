@@ -271,7 +271,7 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 	log.Info("joueur relayé vers le serveur de jeu", "joueur", player.IdentityData().DisplayName)
 	// The player's game knows them by the game server's IDs of this first entry.
 	client := server.GameData()
-	if backToPortal(log, player, message, relay(log, l, player, server, swap{}, token, linkCode(message), nil)) {
+	if backToPortal(log, player, message, relay(log, l, player, server, swap{}, token, linkCode(message), nil, nil)) {
 		portalLoop(log, l, player, message, token, portal, client)
 	}
 }
@@ -301,9 +301,10 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 	}
 	hideWorld(player)
 	log.Info("joueur sur le portail, formulaire envoyé")
+	waiting := false
 	for {
 		// Opened from the phone while the form is up: in without pressing anything.
-		answered := showFormUntil(player, message, formWait, func() bool {
+		answered := showFormUntil(player, message, formWait, waiting, func() bool {
 			_, open, _ := check(token)
 			return open
 		})
@@ -319,16 +320,24 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			log.Warn("DevHub ne répond pas", "err", err)
 		}
 		if !open {
-			log.Info("accès pas encore ouvert : formulaire remontré")
+			// The button turns into a spinner until the access opens (then in by itself).
+			log.Info("accès pas encore ouvert : bouton en attente")
+			waiting = true
 			continue
 		}
+		waiting = false
 		showTransfer(player, message)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		server, err := dialServer(ctx, upstream, player)
-		if err == nil {
-			err = server.DoSpawnContext(ctx)
-		}
-		cancel()
+		server, err := whileTransferShown(player, message, func() (*minecraft.Conn, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			server, err := dialServer(ctx, upstream, player)
+			if err == nil {
+				if err = server.DoSpawnContext(ctx); err != nil {
+					_ = server.Close()
+				}
+			}
+			return server, err
+		})
 		if err != nil {
 			log.Warn("serveur de jeu injoignable", "err", err)
 			goodbye(player, "Le serveur ne répond pas. / The server isn't answering.")
@@ -347,7 +356,13 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		// is over (the player's own went to the gate): no abilities, no blocks broken.
 		_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
 		_ = server.Flush()
-		if !backToPortal(log, player, message, relay(log, l, player, server, ids, token, linkCode(message), revealWhenLoaded(player, server))) {
+		seen, revealed := revealWhenLoaded(player, server)
+		keep := func() {
+			if !revealed() {
+				reopenTransfer(player, message)
+			}
+		}
+		if !backToPortal(log, player, message, relay(log, l, player, server, ids, token, linkCode(message), seen, keep)) {
 			return
 		}
 		hideWorld(player)
@@ -381,10 +396,12 @@ func switchWorld(player *minecraft.Conn, gate, real minecraft.GameData) {
 
 // revealWhenLoaded closes the gate's screen and shows the world once the game server has
 // sent its first chunks and a moment has passed for the game to draw them (8 s at most).
-func revealWhenLoaded(player, server *minecraft.Conn) func(pk packet.Packet) {
+func revealWhenLoaded(player, server *minecraft.Conn) (func(pk packet.Packet), func() bool) {
 	var once sync.Once
+	var done atomic.Bool
 	reveal := func() {
 		once.Do(func() {
+			done.Store(true)
 			_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd})
 			_ = server.Flush()
 			_ = player.WritePacket(&packet.ClientBoundCloseForm{})
@@ -408,14 +425,43 @@ func revealWhenLoaded(player, server *minecraft.Conn) func(pk packet.Packet) {
 		case *packet.LevelChunk, *packet.SubChunk:
 			first.Do(func() { time.AfterFunc(1500*time.Millisecond, reveal) })
 		}
+	}, done.Load
+}
+
+// whileTransferShown runs join (the game server joined) while the transfer screen is up,
+// reading the player's packets meanwhile: those of the gate's world are of no use any more,
+// and the screen comes back as soon as the player closes it (Échap), so the gate's empty
+// world never shows. The reader stops at the player's next packet once join is over (their
+// game sends one every tick), before the relay reads them.
+func whileTransferShown(player *minecraft.Conn, message string, join func() (*minecraft.Conn, error)) (*minecraft.Conn, error) {
+	var stopped atomic.Bool
+	reading := make(chan struct{})
+	go func() {
+		defer close(reading)
+		for {
+			pk, err := player.ReadPacket()
+			if err != nil || stopped.Load() {
+				return
+			}
+			if r, ok := pk.(*packet.ModalFormResponse); ok && r.FormID == transferID {
+				reopenTransfer(player, message)
+			}
+		}
+	}()
+	server, err := join()
+	stopped.Store(true)
+	select {
+	case <-reading:
+	case <-time.After(2 * time.Second):
 	}
+	return server, err
 }
 
 // relay carries the game both ways until either side ends, or the access ends (asked every
 // `recheck`: "closed"). `seen` (optional) looks at what the game server sends. The player's « /logout »
 // never reaches the game server: their access closes and they go back to the portal (the
 // address they typed, `portal`).
-func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, code string, seen func(packet.Packet)) string {
+func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, code string, seen func(packet.Packet), transferClosed func()) string {
 	done := make(chan string, 3)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -430,7 +476,7 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 		}
 		log.Info("le serveur n'a pas envoyé ses commandes : liste avec /logout seule envoyée")
 		c := &packet.AvailableCommands{}
-		withLogout(c)
+		withLogout(c, french(player))
 		_ = player.WritePacket(c)
 		_ = player.Flush()
 	})
@@ -453,7 +499,7 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 			tr.note("serveur", pk)
 			if c, ok := pk.(*packet.AvailableCommands); ok {
 				gotCommands.Store(true)
-				withLogout(c)
+				withLogout(c, french(player))
 				log.Info("commandes du serveur relayées, /logout ajoutée", "commandes", len(c.Commands))
 			}
 			ids.apply(pk)
@@ -472,7 +518,12 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 				return
 			}
 			if r, ok := pk.(*packet.ModalFormResponse); ok && (r.FormID == formID || r.FormID == transferID) {
-				continue // the gate's own forms, closed by the switch
+				// The gate's own forms, closed by the switch; the transfer screen closed by
+				// the player before the game server's world shows comes back.
+				if r.FormID == transferID && transferClosed != nil {
+					transferClosed()
+				}
+				continue
 			}
 			tr.note("joueur", pk)
 			if c, ok := pk.(*packet.CommandRequest); ok && isLogout(c.CommandLine) {
@@ -703,7 +754,7 @@ func isLogout(line string) bool {
 }
 
 // withLogout adds « /logout » to the game server's commands, for the game to offer it.
-func withLogout(c *packet.AvailableCommands) {
+func withLogout(c *packet.AvailableCommands, french bool) {
 	for _, cmd := range c.Commands {
 		if cmd.Name == "logout" {
 			return
@@ -711,12 +762,20 @@ func withLogout(c *packet.AvailableCommands) {
 	}
 	c.Commands = append(c.Commands, protocol.Command{
 		Name:        "logout",
-		Description: "DevHub : se déconnecter et revenir au portail / sign out and go back to the portal",
+		Description: logoutDescription(french),
 		// Not a cheat (0x80): without it, the game hides the command in a world without cheats.
 		Flags:         0x80,
 		AliasesOffset: ^uint32(0), // no aliases
 		Overloads:     []protocol.CommandOverload{{}},
 	})
+}
+
+// logoutDescription is /logout's description in the commands list, in the game's language.
+func logoutDescription(french bool) string {
+	if french {
+		return "DevHub : se déconnecter et revenir au portail"
+	}
+	return "DevHub: sign out and go back to the portal"
 }
 
 // linkCode is the code of the message's link (« …/a/<code> »), "" without one.

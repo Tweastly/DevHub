@@ -183,6 +183,9 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 			}
 			files[buttonText(key)+".png"] = data
 		}
+		// While the player waits for their access, the first button shows the pack's
+		// spinner (`devhub_button_spin`) and no text: its text names an empty image.
+		files[buttonText("wait")+".png"] = emptyPNG()
 		return keep(map[string]any{
 			"type":       "image",
 			"size":       []any{"100% - 8px", 10},
@@ -229,4 +232,11 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 		}
 	}
 	return keep(img, "anchor_from", "anchor_to", "offset"), nil
+}
+
+// emptyPNG is a fully transparent image.
+func emptyPNG() []byte {
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+	return buf.Bytes()
 }
