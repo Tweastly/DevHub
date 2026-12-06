@@ -54,6 +54,7 @@ import (
 	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
@@ -203,6 +204,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		return minecraft.ListenConfig{
 			AuthenticationDisabled: !auth,
 			TexturePacksRequired:   true,
+			FetchResourcePacks:     hook.fetch,
 			ErrorLog:               log,
 		}.ListenNetwork(anonymous{network, hook}, "")
 	}
@@ -459,7 +461,8 @@ func formButtons(message string) []map[string]any {
 		// The pack's texts, in the game's language.
 		// The game's own quit can't be bound to a form button (tried: `button.menu_quit` does
 		// nothing in a server form): « Fermer » answers the gate, which sends the player away.
-		return []map[string]any{{"text": tr("devhub.open"), "image": first}, {"text": tr("devhub.close"), "image": other}}
+		// Their texts are images of the pack too (`textScreens`): the button's text names one.
+		return []map[string]any{{"text": buttonText("open"), "image": first}, {"text": buttonText("close"), "image": other}}
 	}
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
@@ -698,7 +701,7 @@ var packLanguages = []string{"en_US", "en_GB", "fr_FR", "fr_CA", "de_DE", "es_ES
 // qrPack is a refused player's pack. With proxied, the player will play on the game server
 // in the same connection, with this pack still loaded: it then keeps the game's own font,
 // and the game server's forms keep the game's look (`onlyOurForms`).
-func qrPack(message, server string, proxied bool) (*resource.Pack, error) {
+func qrPack(message, server string, proxied, french bool) (*resource.Pack, error) {
 	rows := qrModules(message)
 	n := len(rows)
 	if n == 0 {
@@ -719,8 +722,9 @@ func qrPack(message, server string, proxied bool) (*resource.Pack, error) {
 	if err := png.Encode(&img, qr); err != nil {
 		return nil, err
 	}
-	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":"QR code","uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, newUUID(), newUUID())
+	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":%q,"uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, packDescription(french), newUUID(), newUUID())
 	fr, en := langFile(formLang(message, server, true)), langFile(formLang(message, server, false))
+	images := map[string][]byte{}
 	languages, _ := json.Marshal(packLanguages)
 	files := map[string][]byte{
 		"manifest.json":          []byte(manifest),
@@ -738,16 +742,20 @@ func qrPack(message, server string, proxied bool) (*resource.Pack, error) {
 			return err
 		}
 		name := strings.TrimPrefix(path, "pack/")
-		if proxied && strings.HasPrefix(name, "font/") {
-			return nil
-		}
 		data, err := packFiles.ReadFile(path)
-		if err == nil && proxied && name == "ui/server_form.json" {
-			data, err = onlyOurForms(data)
+		if err == nil && name == "ui/server_form.json" {
+			// The texts as images (`textScreens`): the pack never changes the game's font.
+			data, err = textScreens(data, formLang(message, server, french), images)
+			if err == nil && proxied {
+				data, err = onlyOurForms(data)
+			}
 		}
 		files[name] = data
 		return err
 	})
+	for name, data := range images {
+		files[name] = data
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -825,7 +833,29 @@ type packHook struct {
 	l    atomic.Pointer[minecraft.Listener]
 	msgs *messages
 	log  *slog.Logger
-	last string // UUID of the pack set for the previous player
+	last []string // UUIDs of the packs set for the previous player
+}
+
+// packDescription tells a player's two packs apart (`fetch`).
+func packDescription(french bool) string {
+	if french {
+		return "DevHub fr"
+	}
+	return "DevHub en"
+}
+
+// fetch keeps, of a player's two packs (one per language, `prepare`), the one in the game's
+// language, read at login.
+func (h *packHook) fetch(_ login.IdentityData, client login.ClientData, current []*resource.Pack) []*resource.Pack {
+	want := packDescription(strings.HasPrefix(strings.ToLower(client.LanguageCode), "fr"))
+	kept := current[:0]
+	for _, p := range current {
+		if d := p.Description(); (d == "DevHub fr" || d == "DevHub en") && d != want {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return kept
 }
 
 func (h *packHook) prepare(networkID string) {
@@ -833,10 +863,10 @@ func (h *packHook) prepare(networkID string) {
 	if l == nil {
 		return
 	}
-	if h.last != "" {
-		l.RemoveResourcePack(h.last)
-		h.last = ""
+	for _, id := range h.last {
+		l.RemoveResourcePack(id)
 	}
+	h.last = nil
 	e := h.msgs.peekEntry(networkID)
 	proxied := false
 	if e.token != "" && (xboxChecked || !verifyXbox) {
@@ -848,12 +878,18 @@ func (h *packHook) prepare(networkID string) {
 			return
 		}
 	}
-	pack, err := qrPack(e.text, e.server, proxied)
-	if err != nil {
-		return
+	// The game's language is known only at login: one pack per language, `fetch` keeps one.
+	for _, french := range []bool{true, false} {
+		pack, err := qrPack(e.text, e.server, proxied, french)
+		if err != nil {
+			if h.log != nil && len(qrModules(e.text)) > 0 {
+				h.log.Warn("pack du portail impossible", "err", err)
+			}
+			return
+		}
+		l.AddResourcePack(pack)
+		h.last = append(h.last, pack.UUID().String())
 	}
-	l.AddResourcePack(pack)
-	h.last = pack.UUID().String()
 }
 
 // anonymous is the NetherNet network with the player's NetherNet identity
