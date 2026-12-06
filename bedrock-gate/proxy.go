@@ -308,6 +308,11 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			_, open, _ := check(token)
 			return open
 		})
+		if answered == spinOver {
+			// Still closed after a few seconds: the button reads « J'ai ouvert l'accès » again.
+			waiting = false
+			continue
+		}
 		if answered == autoOpened {
 			log.Info("accès ouvert pendant le formulaire : entrée automatique")
 		} else if answered != opened {
