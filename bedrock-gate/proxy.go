@@ -28,6 +28,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -304,6 +305,20 @@ func revealWhenLoaded(player, server *minecraft.Conn) func(pk packet.Packet) {
 func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, portal string, seen func(packet.Packet)) {
 	done := make(chan string, 3)
 	tr := newTrace(log, 20*time.Second)
+	// The game offers /logout only from the commands list: if the game server sent its own
+	// before the relay (or sends none), the player still gets one with /logout.
+	var gotCommands atomic.Bool
+	fallback := time.AfterFunc(5*time.Second, func() {
+		if gotCommands.Load() {
+			return
+		}
+		log.Info("le serveur n'a pas envoyé ses commandes : liste avec /logout seule envoyée")
+		c := &packet.AvailableCommands{}
+		withLogout(c)
+		_ = player.WritePacket(c)
+		_ = player.Flush()
+	})
+	defer fallback.Stop()
 	go func() {
 		for {
 			pk, err := server.ReadPacket()
@@ -321,7 +336,9 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 			}
 			tr.note("serveur", pk)
 			if c, ok := pk.(*packet.AvailableCommands); ok {
+				gotCommands.Store(true)
 				withLogout(c)
+				log.Info("commandes du serveur relayées, /logout ajoutée", "commandes", len(c.Commands))
 			}
 			ids.apply(pk)
 			if err := player.WritePacket(pk); err != nil {
