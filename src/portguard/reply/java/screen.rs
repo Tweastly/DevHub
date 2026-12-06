@@ -25,7 +25,9 @@ const W: f32 = L + G + CARD;
 const STEP_TEXT: f32 = 17.0;
 const LINK_PAD: f32 = 8.0;
 /// The pictures are drawn at 4 texture pixels per GUI pixel: 1:1 at GUI scale 4 (1080p).
-const TEX: usize = 4;
+/// The largest side of a glyph's picture: the game packs glyphs on 256-pixel pages and
+/// leaves out (missing-glyph box) a picture that does not fit one.
+const MAX_TEX: f32 = 248.0;
 const OVERSAMPLE: f32 = 4.0;
 
 pub const ORANGE: &str = "#E0844F";
@@ -392,34 +394,41 @@ impl Canvas {
     }
 }
 
-/// A box with a border: `border` color around, `fill` inside (texture pixels).
-fn bordered(c: &mut Canvas, w: f32, h: f32, r: f32, fill: &str, border: &str) {
-    let b = TEX as f32;
+/// The size of a glyph's picture for `w`×`h` on screen: up to four texture pixels per
+/// screen pixel (sharp at large interface scales), never past `MAX_TEX`, and with the
+/// proportions the game turns back into exactly `w` (`round(tex_w·h/tex_h)`).
+fn tex_size(w: f32, h: f32) -> (usize, usize, f32) {
+    let mut th = (h * (MAX_TEX / w.max(h)).min(4.0)).floor().max(h);
+    while th > h && (w * th / h).round().max(th) > MAX_TEX {
+        th -= 1.0;
+    }
+    let tw = (w * th / h).round();
+    (tw as usize, th as usize, th / h)
+}
+
+/// A box with a border of one screen pixel: `border` color around, `fill` inside, its
+/// corners rounded by `r` screen pixels; `f` texture pixels per screen pixel.
+fn bordered(w: usize, h: usize, f: f32, r: f32, fill: &str, border: &str) -> Canvas {
+    let mut c = Canvas::new(w, h);
+    let (w, h, r) = (w as f32, h as f32, r * f);
     c.round_rect(0.0, 0.0, w, h, r, rgb(border));
-    c.round_rect(b, b, w - 2.0 * b, h - 2.0 * b, r - b, rgb(fill));
+    c.round_rect(f, f, w - 2.0 * f, h - 2.0 * f, r - f, rgb(fill));
+    c
 }
 
 /// The QR code on a white square, on a dark card.
 fn card_png(qr_text: &str) -> Option<Vec<u8>> {
     let q = Qr::new(qr_text, 0)?;
-    let s = CARD as usize * TEX;
-    let mut c = Canvas::new(s, s);
-    bordered(
-        &mut c,
-        s as f32,
-        s as f32,
-        15.0 * TEX as f32 / 2.0,
-        "#1B1B1B",
-        "#2A2A2A",
-    );
-    let inset = 12 * TEX;
+    let (s, _, f) = tex_size(CARD, CARD);
+    let mut c = bordered(s, s, f, 7.5, "#1B1B1B", "#2A2A2A");
+    let inset = (12.0 * f).round() as usize;
     let white = s - 2 * inset;
     c.round_rect(
         inset as f32,
         inset as f32,
         white as f32,
         white as f32,
-        3.0 * TEX as f32,
+        3.0 * f,
         [255; 3],
     );
     // Modules as large as fit with a margin of two on each side, centred.
@@ -435,31 +444,16 @@ fn card_png(qr_text: &str) -> Option<Vec<u8>> {
     Some(c.png())
 }
 
-fn box_png(width: f32) -> Vec<u8> {
-    let (w, h) = (width as usize * TEX, 17 * TEX);
-    let mut c = Canvas::new(w, h);
-    bordered(
-        &mut c,
-        w as f32,
-        h as f32,
-        3.0 * TEX as f32,
-        "#1B1B1B",
-        "#2E2E2E",
-    );
-    c.png()
+/// A rounded box of `w`×`h` on screen, as a glyph's picture.
+fn panel_png(w: f32, h: f32, fill: &str, border: &str) -> Vec<u8> {
+    let (tw, th, f) = tex_size(w, h);
+    bordered(tw, th, f, 3.0, fill, border).png()
 }
 
-fn button_png(fill: &str, border: &str, w: usize, h: usize) -> Vec<u8> {
-    let mut c = Canvas::new(w * TEX, h * TEX);
-    bordered(
-        &mut c,
-        (w * TEX) as f32,
-        (h * TEX) as f32,
-        3.0 * TEX as f32,
-        fill,
-        border,
-    );
-    c.png()
+/// A button sprite, one texture pixel per screen pixel like the game's own: a nine-slice
+/// sprite larger than its declared size is not drawn (magenta and black, seen in 26.3).
+fn button_png(fill: &str, border: &str) -> Vec<u8> {
+    bordered(200, 20, 1.0, 3.0, fill, border).png()
 }
 
 fn solid_png(w: usize, h: usize, color: Option<&str>) -> Vec<u8> {
@@ -765,7 +759,9 @@ pub fn dialog(r: &Refusal, status: Status) -> Value {
     json!({
         "type": "minecraft:confirmation",
         "title": "",
-        "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 8, "contents": grid(r, status) }],
+        // Wider than the rows: the widget keeps a margin on each side and wraps a row
+        // that reaches it (seen in 26.3); the rows stay centred.
+        "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 40, "contents": grid(r, status) }],
         "can_close_with_escape": false,
         "pause": false,
         "after_action": "wait_for_response",
@@ -843,10 +839,13 @@ pub fn files(qr_text: &str, link: &str) -> Option<Vec<(String, Vec<u8>)>> {
         include_bytes!("../../../../assets/minecraft/logo.png").to_vec(),
     );
     add("assets/devhub/textures/font/card.png", card_png(qr_text)?);
-    add("assets/devhub/textures/font/box.png", box_png(box_w));
+    add(
+        "assets/devhub/textures/font/box.png",
+        panel_png(box_w, 17.0, "#1B1B1B", "#2E2E2E"),
+    );
     add(
         "assets/devhub/textures/font/open.png",
-        button_png(ORANGE, ORANGE, BUTTON as usize, 20),
+        panel_png(BUTTON, 20.0, ORANGE, ORANGE),
     );
     for (i, step) in [
         include_bytes!("../../../../assets/minecraft/step1.png").as_slice(),
@@ -913,7 +912,7 @@ pub fn files(qr_text: &str, link: &str) -> Option<Vec<(String, Vec<u8>)>> {
         );
     }
     // Buttons: dark and rounded, outlined in orange under the pointer.
-    let meta = json!({ "gui": { "scaling": { "type": "nine_slice", "width": 200, "height": 20, "border": 4 } } })
+    let meta = json!({ "gui": { "scaling": { "type": "nine_slice", "width": 200, "height": 20, "border": 3 } } })
         .to_string()
         .into_bytes();
     for (name, fill, border) in [
@@ -922,7 +921,7 @@ pub fn files(qr_text: &str, link: &str) -> Option<Vec<(String, Vec<u8>)>> {
         ("button_disabled", "#161616", "#232323"),
     ] {
         let base = format!("assets/minecraft/textures/gui/sprites/widget/{name}.png");
-        add(&base, button_png(fill, border, 200, 20));
+        add(&base, button_png(fill, border));
         add(&format!("{base}.mcmeta"), meta.clone());
     }
     let (fr, en) = (lang_file(true), lang_file(false));
@@ -945,6 +944,21 @@ mod tests {
             lang: super::super::super::Lang::Fr,
             watch: None,
         }
+    }
+
+    #[test]
+    fn pictures_fit_a_glyph_page_and_keep_their_width() {
+        for (w, h) in [(CARD, CARD), (BUTTON, 20.0), (18.0, 18.0), (11.0, 11.0)]
+            .into_iter()
+            .chain((40..=236).map(|w| (w as f32, 17.0)))
+        {
+            let (tw, th, _) = tex_size(w, h);
+            assert!(tw as f32 <= MAX_TEX && th as f32 <= MAX_TEX, "{w}×{h}");
+            assert_eq!((tw as f32 * h / th as f32).round(), w, "{w}×{h}");
+        }
+        let png = card_png("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
+        let side = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        assert!(side as f32 <= MAX_TEX && side >= 200, "{side}");
     }
 
     #[test]
