@@ -93,7 +93,7 @@ fn zip<N: AsRef<str>>(files: &[(N, Vec<u8>)]) -> Vec<u8> {
             h.extend((name.len() as u16).to_le_bytes());
             h.extend(0u16.to_le_bytes()); // extra
             if central {
-                h.extend([0u8; 8]); // comment, disk, internal attributes
+                h.extend([0u8; 6]); // comment length, disk, internal attributes
                 h.extend(0u32.to_le_bytes()); // external attributes
                 h.extend(offset.to_le_bytes());
             }
@@ -305,18 +305,25 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
         "text": r.say("Ce petit pack affiche le QR code pour te connecter.", "This small pack shows the QR code to sign in."),
     })));
     p.send(C_PACK_PUSH, &push).await.ok()?;
+    tracing::info!("porte Java : joueur refusé (protocole {protocol}), pack proposé");
     let mut ping = Instant::now() + Duration::from_secs(10);
     let until = Instant::now() + Duration::from_secs(90);
     loop {
         let (id, body) = match p.next(ping.min(until)).await {
             Some(x) => x,
-            None if Instant::now() >= until => break,
+            None if Instant::now() >= until => {
+                tracing::info!("porte Java : pas de réponse au pack en 90 s");
+                break;
+            }
             None if Instant::now() >= ping => {
                 p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
                 ping = Instant::now() + Duration::from_secs(10);
                 continue;
             }
-            None => return None,
+            None => {
+                tracing::info!("porte Java : le jeu est parti avant de répondre au pack");
+                return None;
+            }
         };
         if id == S_PACK_RESPONSE && body.len() > 16 && body[..16] == pack_id {
             match (Reader {
@@ -325,9 +332,15 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             })
             .varint()?
             {
-                0 => return menu(p, r, protocol, &host, port).await,
+                0 => {
+                    tracing::info!("porte Java : pack chargé, menu affiché");
+                    return menu(p, r, protocol, &host, port).await;
+                }
                 3 | 4 => continue, // accepted, downloaded
-                _ => break,
+                n => {
+                    tracing::info!("porte Java : pack {} ({n})", pack_status(n));
+                    break;
+                }
             }
         }
     }
@@ -355,6 +368,18 @@ pub fn as_login(mut first: Vec<u8>) -> Vec<u8> {
         first[at] = 2;
     }
     first
+}
+
+/// What a pack response says (the game's codes).
+fn pack_status(n: i32) -> &'static str {
+    match n {
+        1 => "refusé par le joueur (ou packs du serveur désactivés)",
+        2 => "en échec au téléchargement",
+        5 => "adresse refusée par le jeu",
+        6 => "refusé par le jeu au chargement",
+        7 => "écarté",
+        _ => "réponse inconnue",
+    }
 }
 
 /// Whether the refused address has been opened since.
@@ -493,6 +518,39 @@ mod tests {
     /// A game client's side of the whole exchange, packet by packet: login, pack, menu; the
     /// open button while access is still closed, then access opened from elsewhere: the
     /// game is sent back to the address it typed.
+    /// The zip reads as a zip does: from its central directory, each entry pointing at its
+    /// local header (the game opens the pack this way; a wrong central directory made it
+    /// refuse the pack).
+    #[test]
+    fn the_pack_reads_from_its_central_directory() {
+        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ", "dev.example.com/a/K7F3QZ").unwrap();
+        let u16_at = |o: usize| u16::from_le_bytes([z[o], z[o + 1]]) as usize;
+        let u32_at = |o: usize| u32::from_le_bytes([z[o], z[o + 1], z[o + 2], z[o + 3]]) as usize;
+        let end = z.len() - 22;
+        assert_eq!(u32_at(end), 0x0605_4b50);
+        let (count, size, mut at) = (u16_at(end + 10), u32_at(end + 12), u32_at(end + 16));
+        assert_eq!(at + size, end);
+        let mut names = Vec::new();
+        for _ in 0..count {
+            assert_eq!(u32_at(at), 0x0201_4b50, "central header {}", names.len());
+            let (len, name_len) = (u32_at(at + 24), u16_at(at + 28));
+            let extra = u16_at(at + 30) + u16_at(at + 32);
+            let local = u32_at(at + 42);
+            let name = String::from_utf8(z[at + 46..at + 46 + name_len].to_vec()).unwrap();
+            assert_eq!(u32_at(local), 0x0403_4b50, "{name}");
+            assert_eq!(&z[local + 30..local + 30 + name_len], name.as_bytes());
+            let data = local + 30 + name_len;
+            assert_eq!(
+                crc32(&z[data..data + len]),
+                u32_at(at + 16) as u32,
+                "{name}"
+            );
+            names.push(name);
+            at += 46 + name_len + extra;
+        }
+        assert!(names.contains(&"pack.mcmeta".to_string()));
+    }
+
     #[tokio::test]
     async fn a_player_gets_the_menu_then_joins() {
         player_exchange(772).await; // 1.21.7
