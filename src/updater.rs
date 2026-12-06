@@ -773,7 +773,8 @@ async fn pull_when_built(st: &AppState, image: &str) -> anyhow::Result<(i64, i64
             let head = BRANCH_HEAD.lock().unwrap().clone();
             if let Some(newer) = superseded(image, head.as_deref()) {
                 anyhow::bail!(
-                    "une version plus récente ({newer}) est arrivée pendant l'attente : GitHub ne construit que la dernière, elle est installée à la place"
+                    "{} ({newer}) est arrivée pendant l'attente : GitHub ne construit que la dernière, elle est installée à la place",
+                    db::SUPERSEDED
                 );
             }
         }
