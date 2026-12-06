@@ -288,7 +288,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
         }
     }
     let mut french = None;
-    match portal(p, r, protocol, &mut french, PACK_ID, None).await {
+    match portal(p, r, protocol, &mut french, PACK_ID, None, false).await {
         Portal::Open => join(p, r, protocol, &host, port).await,
         Portal::Close => goodbye(p, r, protocol, &host, port, &farewell(r, french)).await,
         Portal::NoPack => end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await,
@@ -322,7 +322,14 @@ pub async fn portal(
     // The server's own pack, offered after the gate's (on top of it) so that the game loads
     // both at once; its answer is written back (0: loaded).
     mut extra: Option<(&proxy::ServerPack, &mut Option<i32>)>,
+    // The game already has the pack (back from the server, /logout): offered again, it
+    // reloaded its resources (the red Mojang screen), so straight to the menu.
+    loaded: bool,
 ) -> Portal {
+    if loaded {
+        tracing::info!("porte Java : pack déjà chargé, menu affiché");
+        return menu(p, r, protocol, *french).await;
+    }
     let (Some(url), Some((_, hash))) = (pack_url(r), pack()) else {
         return Portal::NoPack;
     };

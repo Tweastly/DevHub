@@ -538,6 +538,7 @@ async fn run(p: &mut Packets, door: &Door) -> Option<()> {
         french,
         portal_pack: None,
         server_pack: None,
+        pack_loaded: false,
     };
     game.play(p, door).await
 }
@@ -560,6 +561,8 @@ struct Game {
     /// The server's pack, offered at the portal (`Door::pack`): the game's answer (0: loaded,
     /// DevHub answers the server's offer of it in the game's name).
     server_pack: Option<([u8; 16], Option<i32>)>,
+    /// The game has the gate's pack (it stays loaded on the server, Mathéo).
+    pack_loaded: bool,
 }
 
 /// Why the relay stopped.
@@ -583,7 +586,11 @@ impl Game {
                     (Some(sp), None) => Some((sp, &mut status)),
                     _ => None,
                 };
-                let shown = portal(p, &r, self.protocol, &mut self.french, pack, extra).await;
+                let loaded = self.pack_loaded;
+                let shown =
+                    portal(p, &r, self.protocol, &mut self.french, pack, extra, loaded).await;
+                // A menu was shown, so the game has the pack from now on.
+                self.pack_loaded |= matches!(shown, Portal::Open | Portal::Close);
                 if let (Some(sp), None) = (&door.pack, self.server_pack) {
                     self.server_pack = Some((sp.id, status));
                 }
@@ -1246,13 +1253,9 @@ mod tests {
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x78, "start configuration");
         c.send(0x10, &[]).await.unwrap();
-        let (id, push) = c.next(soon()).await.unwrap();
-        assert_eq!(id, 0x09);
-        let mut loaded = push[..16].to_vec();
-        loaded.push(0);
-        c.send(0x06, &loaded).await.unwrap();
+        // The game still has the pack: no offer again (no reload), the menu at once.
         let (id, _) = c.next(soon()).await.unwrap();
-        assert_eq!(id, 0x13, "the menu");
+        assert_eq!(id, 0x13, "the menu, without the pack offered again");
         let mut close = mc_string("devhub:close");
         close.push(0);
         c.send(S_CUSTOM_CLICK, &close).await.unwrap();
