@@ -553,7 +553,7 @@ pub async fn start(
                         (p.host, !p.udp, p.udp)
                     }
                     PortChoice::Public => (
-                        db::allocate_public_port(&c, p.container, &taken_ports, &[])
+                        db::allocate_public_port(&c, p.container, p.udp, &taken_ports, &[])
                             .map_err(|e| format!("{e:#}"))?,
                         !p.udp,
                         p.udp,

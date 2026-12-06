@@ -1319,9 +1319,13 @@ pub fn set_logo(c: &Connection, name: &str, image: Option<(&[u8], &str)>) -> any
 
 /// Host port for a public TCP port: the container port itself if no project uses it,
 /// else the next free one above. `releasing` = this project's current ports, reusable.
+///
+/// A TCP port and a UDP port can have the same number (a Bedrock server needs both on
+/// 19132): only the ports of the same protocol count (HTTP ones are TCP).
 pub fn allocate_public_port(
     c: &Connection,
     wanted: u16,
+    udp: bool,
     extra_used: &[u16],
     releasing: &[PortMap],
 ) -> anyhow::Result<u16> {
@@ -1330,8 +1334,9 @@ pub fn allocate_public_port(
         used.extend(
             p.ports
                 .iter()
+                .filter(|m| m.udp == udp)
                 .map(|m| m.host)
-                .filter(|h| !releasing.iter().any(|r| r.host == *h)),
+                .filter(|h| !releasing.iter().any(|r| r.host == *h && r.udp == udp)),
         );
     }
     (wanted..=u16::MAX)
