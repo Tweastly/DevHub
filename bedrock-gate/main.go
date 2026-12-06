@@ -702,6 +702,7 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 	// close isn't the player's.
 	var renewing atomic.Int32
 	renewed := make(chan struct{}, 1)
+	escaped := make(chan struct{}, 1)
 	reading := make(chan struct{})
 	go func() {
 		defer close(reading)
@@ -718,6 +719,14 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 					renewing.Add(-1)
 					select {
 					case renewed <- struct{}{}:
+					default:
+					}
+					continue
+				}
+				if pressed(r) < 0 {
+					// Closed with Échap: shown again (only « Fermer » sends the player away).
+					select {
+					case escaped <- struct{}{}:
 					default:
 					}
 					continue
@@ -759,6 +768,11 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			return a, message
 		case <-deadline:
 			return "délai dépassé", message
+		case <-escaped:
+			// The same QR code, its countdown from the time left.
+			waiting = false
+			data = form()
+			sent = time.Time{}
 		case <-renew:
 			m := fresh.renew(message)
 			renewTimer.Reset(qrEvery)

@@ -788,3 +788,39 @@ func TestTheQRCodeRenewsWhileTheFormIsUp(t *testing.T) {
 		return false
 	})
 }
+
+// Échap on the form shows it again: only « Fermer » sends the player away.
+func TestEscapeShowsTheFormAgain(t *testing.T) {
+	game, seen := fakeGame(t)
+	d := devhub
+	d.reset(false, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	<-seen // the probe
+	var first *packet.ModalFormRequest
+	readUntil(t, conn, "the form", func(pk packet.Packet) bool {
+		first, _ = pk.(*packet.ModalFormRequest)
+		return first != nil
+	})
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+	readUntil(t, conn, "the form again", func(pk packet.Packet) bool {
+		switch pk.(type) {
+		case *packet.Disconnect:
+			t.Fatal("Échap sent the player away")
+		case *packet.ModalFormRequest:
+			return true
+		}
+		return false
+	})
+	// « Fermer »: away.
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, ResponseData: protocol.Option([]byte("1"))})
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	for {
+		if _, err := conn.ReadPacket(); err != nil {
+			if !strings.Contains(err.Error(), "See you soon") && !strings.Contains(err.Error(), "À bientôt") {
+				t.Fatalf("not the farewell: %v", err)
+			}
+			return
+		}
+	}
+}

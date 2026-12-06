@@ -82,14 +82,82 @@ pub async fn bedrock_picture(
     State(st): State<AppState>,
     Path((code, name)): Path<(String, String)>,
     Query(q): Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let code = code.to_ascii_uppercase();
     if portguard::lookup(&code).is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
+    // A picture never changes for its address (the code, and the query): drawn once, kept
+    // (the form shown again after « J'ai ouvert l'accès » asks for the same QR code), and
+    // marked as such for the game (immutable, ETag).
+    let mut query: Vec<_> = q.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    query.sort();
+    let key = format!("{code}/{name}?{}", query.join("&"));
+    let png = match picture_cache(&key) {
+        Some(png) => Some(png),
+        None => {
+            let png = draw_picture(&st, &code, &name, &q).await;
+            if let Some(png) = &png {
+                keep_picture(&key, png);
+            }
+            png
+        }
+    };
+    match png {
+        Some(png) => {
+            let tag = format!("\"{}\"", &crate::db::sha256_hex(&key)[..16]);
+            let headers_out = [
+                (axum::http::header::CONTENT_TYPE, "image/png".to_string()),
+                (
+                    axum::http::header::CACHE_CONTROL,
+                    "public, max-age=1800, immutable".to_string(),
+                ),
+                (axum::http::header::ETAG, tag.clone()),
+            ];
+            let same = headers
+                .get(axum::http::header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.split(',').any(|t| t.trim() == tag));
+            if same {
+                return (StatusCode::NOT_MODIFIED, headers_out).into_response();
+            }
+            (headers_out, png.to_vec()).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Pictures already drawn, by address, for as long as a code lasts.
+type Pictures = std::collections::HashMap<String, (std::time::Instant, std::sync::Arc<[u8]>)>;
+static PICTURES: std::sync::LazyLock<std::sync::Mutex<Pictures>> =
+    std::sync::LazyLock::new(Default::default);
+const PICTURE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+fn picture_cache(key: &str) -> Option<std::sync::Arc<[u8]>> {
+    let all = PICTURES.lock().unwrap();
+    all.get(key)
+        .filter(|(at, _)| at.elapsed() < PICTURE_TTL)
+        .map(|(_, png)| png.clone())
+}
+
+fn keep_picture(key: &str, png: &std::sync::Arc<[u8]>) {
+    let mut all = PICTURES.lock().unwrap();
+    all.retain(|_, (at, _)| at.elapsed() < PICTURE_TTL);
+    if all.len() < 2_000 {
+        all.insert(key.to_string(), (std::time::Instant::now(), png.clone()));
+    }
+}
+
+async fn draw_picture(
+    st: &AppState,
+    code: &str,
+    name: &str,
+    q: &std::collections::HashMap<String, String>,
+) -> Option<std::sync::Arc<[u8]>> {
     let origin = st.cfg.origin.trim_end_matches('/');
-    let png = match name.as_str() {
-        "qr.png" => portguard::qr_png(&portguard::qr_text(origin, &code)),
+    let png = match name {
+        "qr.png" => portguard::qr_png(&portguard::qr_text(origin, code)),
         "link.png" => {
             let link = format!("{origin}/a/{code}");
             let short = link
@@ -97,32 +165,20 @@ pub async fn bedrock_picture(
                 .map(|x| x.1)
                 .unwrap_or(&link)
                 .to_string();
-            portguard::gate_picture(&st, "link", &short).await
+            portguard::gate_picture(st, "link", &short).await
         }
         // The countdown under the QR code: every second's frame from r seconds left.
         "timer.png" => match q.get("r").and_then(|r| r.parse::<u32>().ok()) {
-            Some(r) if r <= 24 * 3600 => {
-                portguard::gate_picture(&st, "timer", &r.to_string()).await
-            }
+            Some(r) if r <= 24 * 3600 => portguard::gate_picture(st, "timer", &r.to_string()).await,
             _ => None,
         },
         "addr.png" => match q.get("h").filter(|h| address_text(h)) {
-            Some(h) => portguard::gate_picture(&st, "addr", h).await,
+            Some(h) => portguard::gate_picture(st, "addr", h).await,
             None => None,
         },
         _ => None,
     };
-    match png {
-        Some(png) => (
-            [
-                (axum::http::header::CONTENT_TYPE, "image/png"),
-                (axum::http::header::CACHE_CONTROL, "max-age=1800"),
-            ],
-            png,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+    png.map(Into::into)
 }
 
 /// An address as a player types it (name or IP, and port): nothing else is drawn.
@@ -1014,6 +1070,18 @@ mod picture_tests {
         for bad in ["", "a b", "<script>", "x/y", &"a".repeat(81)] {
             assert!(!super::address_text(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_picture_is_drawn_once_for_its_address() {
+        let png: std::sync::Arc<[u8]> = vec![1u8, 2, 3].into();
+        assert!(super::picture_cache("K7F3QZ/qr.png?").is_none());
+        super::keep_picture("K7F3QZ/qr.png?", &png);
+        assert_eq!(
+            &*super::picture_cache("K7F3QZ/qr.png?").unwrap(),
+            &[1, 2, 3]
+        );
+        assert!(super::picture_cache("K7F3QZ/timer.png?r=4").is_none());
     }
 
     #[test]
