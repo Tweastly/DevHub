@@ -10,14 +10,16 @@
 //! with the text on the disconnect screen. A refused or failed pack ends with the QR code in
 //! squares (`minecraft_disconnect`).
 
+pub mod proxy;
 mod screen;
+pub mod wire;
 
-use super::{mc_string, minecraft_disconnect, packet, varint, Reader, Refusal};
+use super::{mc_string, minecraft_disconnect, varint, Reader, Refusal};
 use crate::portguard::qr::crc32;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{timeout, Instant};
+use wire::Packets;
 
 /// First protocol with dialogs (1.21.6), and the configuration packets below.
 pub const FIRST: i32 = 771;
@@ -217,59 +219,12 @@ fn locale_is_french(body: &[u8]) -> Option<bool> {
     Some(locale.len() >= 2 && locale[..2].eq_ignore_ascii_case(b"fr"))
 }
 
-/// Packets read from the connection, one at a time (uncompressed: none is asked).
-struct Packets {
-    s: TcpStream,
-    buf: Vec<u8>,
-}
-
-impl Packets {
-    async fn next(&mut self, until: Instant) -> Option<(i32, Vec<u8>)> {
-        loop {
-            let mut r = Reader {
-                b: &self.buf,
-                at: 0,
-            };
-            if let Some(len) = r.varint() {
-                let start = r.at;
-                let len = len as usize;
-                if len > 1 << 20 {
-                    return None;
-                }
-                if self.buf.len() >= start + len {
-                    let body: Vec<u8> = self.buf[start..start + len].to_vec();
-                    self.buf.drain(..start + len);
-                    let mut b = Reader { b: &body, at: 0 };
-                    let id = b.varint()?;
-                    return Some((id, body[b.at..].to_vec()));
-                }
-            }
-            let mut chunk = [0u8; 4096];
-            let n = tokio::time::timeout_at(until, self.s.read(&mut chunk))
-                .await
-                .ok()?
-                .ok()?;
-            if n == 0 {
-                return None;
-            }
-            self.buf.extend_from_slice(&chunk[..n]);
-        }
-    }
-    async fn send(&mut self, id: i32, data: &[u8]) -> std::io::Result<()> {
-        self.s.write_all(&packet(id, data)).await
-    }
-}
-
 /// The whole exchange with a refused player: `first` holds the handshake (and usually the
 /// login start). Ends by closing the connection.
 pub async fn serve(s: TcpStream, first: &[u8], r: &Refusal) {
-    let mut p = Packets {
-        s,
-        buf: first.to_vec(),
-    };
+    let mut p = Packets::new(s, first);
     let _ = timeout(WAIT + Duration::from_secs(90), exchange(&mut p, r)).await;
-    let _ = p.s.flush().await;
-    let _ = p.s.shutdown().await;
+    p.shutdown().await;
 }
 
 async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
@@ -310,10 +265,50 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             break; // login acknowledged: configuration
         }
     }
+    let mut french = None;
+    match portal(
+        p,
+        r,
+        protocol,
+        &mut french,
+        *uuid::Uuid::new_v4().as_bytes(),
+    )
+    .await
+    {
+        Portal::Open => join(p, r, protocol, &host, port).await,
+        Portal::Close => end(p, &farewell(r, french)).await,
+        Portal::NoPack => end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await,
+        Portal::Gone => None,
+    }
+}
+
+/// How the portal (the pack, then the menu) ended.
+#[derive(Debug, PartialEq)]
+pub enum Portal {
+    /// Access is open: the game may go to the server.
+    Open,
+    /// « Fermer », or the wait is over: `farewell` next.
+    Close,
+    /// No pack (refused, failed, or no link to serve it): the QR code in squares next.
+    NoPack,
+    /// The game left.
+    Gone,
+}
+
+/// The portal, in the configuration phase: the pack made for this refusal (`pack_id`, so
+/// that a proxy can take it back), then the full-screen menu, until access is open, the
+/// player closes it, or the wait is over. `french`: the game's language, read from its
+/// settings when they come by.
+pub async fn portal(
+    p: &mut Packets,
+    r: &Refusal,
+    protocol: i32,
+    french: &mut Option<bool>,
+    pack_id: [u8; 16],
+) -> Portal {
     let Some(url) = pack_url(r) else {
-        return end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await;
+        return Portal::NoPack;
     };
-    let pack_id = *uuid::Uuid::new_v4().as_bytes();
     let mut push = pack_id.to_vec();
     push.extend(mc_string(&url));
     push.extend(mc_string("")); // no hash: built for this player
@@ -322,11 +317,12 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     push.extend(nbt(&serde_json::json!({
         "text": r.say("Ce petit pack affiche le QR code pour te connecter.", "This small pack shows the QR code to sign in."),
     })));
-    p.send(C_PACK_PUSH, &push).await.ok()?;
+    if p.send(C_PACK_PUSH, &push).await.is_err() {
+        return Portal::Gone;
+    }
     tracing::info!("porte Java : joueur refusé (protocole {protocol}), pack proposé");
     let mut ping = Instant::now() + Duration::from_secs(10);
     let until = Instant::now() + Duration::from_secs(90);
-    let mut french = None;
     loop {
         let (id, body) = match p.next(ping.min(until)).await {
             Some(x) => x,
@@ -335,28 +331,31 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
                 break;
             }
             None if Instant::now() >= ping => {
-                p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
+                if p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.is_err() {
+                    return Portal::Gone;
+                }
                 ping = Instant::now() + Duration::from_secs(10);
                 continue;
             }
             None => {
                 tracing::info!("porte Java : le jeu est parti avant de répondre au pack");
-                return None;
+                return Portal::Gone;
             }
         };
         if id == S_CLIENT_INFO && french.is_none() {
-            french = locale_is_french(&body);
+            *french = locale_is_french(&body);
         }
         if id == S_PACK_RESPONSE && body.len() > 16 && body[..16] == pack_id {
             match (Reader {
                 b: &body[16..],
                 at: 0,
             })
-            .varint()?
+            .varint()
+            .unwrap_or(-1)
             {
                 0 => {
                     tracing::info!("porte Java : pack chargé, menu affiché");
-                    return menu(p, r, protocol, &host, port, french).await;
+                    return menu(p, r, protocol).await;
                 }
                 3 | 4 => continue, // accepted, downloaded
                 n => {
@@ -366,7 +365,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             }
         }
     }
-    end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await
+    Portal::NoPack
 }
 
 /// A transfer's handshake (intent 3) made a plain login's (2), for the game the menu sent
@@ -417,19 +416,16 @@ fn is_open(r: &Refusal) -> bool {
     r.watch.as_ref().is_some_and(|w| (w.open)())
 }
 
-/// The full-screen menu, until access is open (then the game is sent back to the server),
-/// the player closes it, or `WAIT` is over.
-async fn menu(
-    p: &mut Packets,
-    r: &Refusal,
-    protocol: i32,
-    host: &str,
-    port: u16,
-    french: Option<bool>,
-) -> Option<()> {
+/// The full-screen menu, until access is open, the player closes it, or `WAIT` is over.
+async fn menu(p: &mut Packets, r: &Refusal, protocol: i32) -> Portal {
     let show = |status| nbt(&screen::dialog(r, status, protocol >= screen::OBJECTS));
     let mut status = screen::Status::Waiting;
-    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
+    if p.send(c_show_dialog(protocol), &show(status))
+        .await
+        .is_err()
+    {
+        return Portal::Gone;
+    }
     let until = Instant::now() + WAIT;
     let mut ping = Instant::now() + Duration::from_secs(10);
     let mut poll = Instant::now() + POLL;
@@ -442,11 +438,11 @@ async fn menu(
             Some((id, body)) => match click(&body) {
                 Some(b"devhub:close") => {
                     tracing::info!("porte Java : menu fermé par le joueur");
-                    break;
+                    return Portal::Close;
                 }
                 Some(b"devhub:open") if is_open(r) => {
                     tracing::info!("porte Java : bouton « J'ai ouvert l'accès », accès ouvert");
-                    return join(p, r, protocol, host, port).await;
+                    return Portal::Open;
                 }
                 Some(b"devhub:open") => {
                     tracing::info!(
@@ -454,7 +450,12 @@ async fn menu(
                     );
                     status = screen::Status::NotYet;
                     busy = Some(Instant::now() + BUSY);
-                    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
+                    if p.send(c_show_dialog(protocol), &show(status))
+                        .await
+                        .is_err()
+                    {
+                        return Portal::Gone;
+                    }
                 }
                 _ if id == S_CUSTOM_CLICK => {
                     tracing::info!("porte Java : clic inconnu ({} octets)", body.len())
@@ -463,31 +464,37 @@ async fn menu(
             },
             None if Instant::now() < wake => {
                 tracing::info!("porte Java : le jeu a quitté le menu");
-                return None;
+                return Portal::Gone;
             }
-            None if Instant::now() >= until => break,
+            None if Instant::now() >= until => return Portal::Close,
             None => {
                 // The wheel has turned long enough: the button is back (like Bedrock's).
                 if busy.is_some_and(|b| Instant::now() >= b) {
                     busy = None;
                     status = screen::Status::Waiting;
-                    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
+                    if p.send(c_show_dialog(protocol), &show(status))
+                        .await
+                        .is_err()
+                    {
+                        return Portal::Gone;
+                    }
                 }
                 if Instant::now() >= ping {
-                    p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.ok()?;
+                    if p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.is_err() {
+                        return Portal::Gone;
+                    }
                     ping = Instant::now() + Duration::from_secs(10);
                 }
                 if Instant::now() >= poll {
                     if is_open(r) {
                         tracing::info!("porte Java : accès ouvert pendant le menu");
-                        return join(p, r, protocol, host, port).await;
+                        return Portal::Open;
                     }
                     poll = Instant::now() + POLL;
                 }
             }
         }
     }
-    end(p, &farewell(r, french)).await
 }
 
 /// How long the transfer screen shows before the transfer (the game drops the pack, and the
@@ -507,25 +514,27 @@ async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
     varint(&mut t, port as i32);
     p.send(c_transfer(protocol), &t).await.ok()?;
     tracing::info!("porte Java : transfert envoyé vers {host}:{port}");
-    match timeout(Duration::from_secs(5), p.s.read(&mut [0u8; 256])).await {
-        Ok(Ok(0)) | Ok(Err(_)) => tracing::info!("porte Java : le jeu a quitté la porte"),
-        Ok(Ok(n)) => {
+    match p.raw(Duration::from_secs(5)).await {
+        Some(0) => tracing::info!("porte Java : le jeu a quitté la porte"),
+        Some(n) => {
             tracing::info!("porte Java : le jeu répond encore après le transfert ({n} octets)")
         }
-        Err(_) => tracing::info!("porte Java : le jeu n'a pas quitté la porte en 5 s"),
+        None => tracing::info!("porte Java : le jeu n'a pas quitté la porte en 5 s"),
     }
     Some(())
 }
 
-async fn end(p: &mut Packets, text: &serde_json::Value) -> Option<()> {
+/// The configuration phase's disconnect, with `text`, then the game is given time to leave.
+pub async fn end(p: &mut Packets, text: &serde_json::Value) -> Option<()> {
     p.send(C_DISCONNECT, &nbt(text)).await.ok()?;
-    let _ = timeout(Duration::from_secs(2), p.s.read(&mut [0u8; 256])).await;
+    let _ = p.raw(Duration::from_secs(2)).await;
     Some(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::portguard::reply::packet;
 
     #[test]
     fn nbt_writes_text_components() {
@@ -723,10 +732,7 @@ mod tests {
             serve(s, &first, &r).await;
         });
         let c = TcpStream::connect(addr).await.unwrap();
-        let mut p = Packets {
-            s: c,
-            buf: Vec::new(),
-        };
+        let mut p = Packets::new(c, &[]);
         let soon = || Instant::now() + Duration::from_secs(5);
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, 0x02, "login success");
