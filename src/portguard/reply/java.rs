@@ -49,6 +49,9 @@ fn c_transfer(protocol: i32) -> i32 {
 fn c_show_dialog(protocol: i32) -> i32 {
     shifted(protocol, 0x12)
 }
+pub fn c_clear_dialog(protocol: i32) -> i32 {
+    shifted(protocol, 0x11)
+}
 const S_PACK_RESPONSE: i32 = 0x06;
 const S_CLIENT_INFO: i32 = 0x00;
 const S_CUSTOM_CLICK: i32 = 0x08;
@@ -284,7 +287,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     let mut french = None;
     match portal(p, r, protocol, &mut french, PACK_ID).await {
         Portal::Open => join(p, r, protocol, &host, port).await,
-        Portal::Close => end(p, &farewell(r, french)).await,
+        Portal::Close => leave(p, protocol, &farewell(r, french)).await,
         Portal::NoPack => end(p, &serde_json::from_str(&minecraft_disconnect(r)).ok()?).await,
         Portal::Gone => None,
     }
@@ -534,6 +537,15 @@ async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
     Some(())
 }
 
+/// The menu closed (« Fermer », or the wait is over): the game is sent away with `text`.
+/// The menu goes first: the game only acts on a disconnect from the screen under it (the
+/// « Connexion au serveur » screen ticks the connection; with the menu shown, the game
+/// stayed on it, its buttons dead, seen in 26.3).
+pub async fn leave(p: &mut Packets, protocol: i32, text: &serde_json::Value) -> Option<()> {
+    p.send(c_clear_dialog(protocol), &[]).await.ok()?;
+    end(p, text).await
+}
+
 /// The configuration phase's disconnect, with `text`, then the game is given time to leave.
 pub async fn end(p: &mut Packets, text: &serde_json::Value) -> Option<()> {
     p.send(C_DISCONNECT, &nbt(text)).await.ok()?;
@@ -664,6 +676,12 @@ mod tests {
         let mut click = mc_string("devhub:close");
         click.push(0);
         p.send(S_CUSTOM_CLICK, &click).await.unwrap();
+        // The menu goes first: the game acts on a disconnect only from the screen under it.
+        let (id, _) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, c_clear_dialog(772));
         let (id, body) = p
             .next(Instant::now() + Duration::from_secs(5))
             .await
@@ -686,6 +704,11 @@ mod tests {
         let mut click = mc_string("devhub:close");
         click.push(0);
         p.send(S_CUSTOM_CLICK + 1, &click).await.unwrap();
+        let (id, _) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, c_clear_dialog(777));
         let (id, _) = p
             .next(Instant::now() + Duration::from_secs(5))
             .await

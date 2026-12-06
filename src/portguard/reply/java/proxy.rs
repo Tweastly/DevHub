@@ -178,9 +178,7 @@ const S_KEEP_ALIVE: i32 = 0x04;
 const S_PACK_RESPONSE: i32 = 0x06;
 const S_CUSTOM_CLICK: i32 = 0x08;
 
-fn c_clear_dialog(protocol: i32) -> i32 {
-    shifted(protocol, 0x11)
-}
+use super::c_clear_dialog;
 
 /// DevHub's key for the login's encryption (RSA 1024, as the game expects), and its
 /// public half as sent (DER).
@@ -513,7 +511,9 @@ impl Game {
                 self.portal_pack = Some(pack);
                 match portal(p, &r, self.protocol, &mut self.french, pack).await {
                     Portal::Open => {}
-                    Portal::Close => return end(p, &farewell(&r, self.french)).await,
+                    Portal::Close => {
+                        return super::leave(p, self.protocol, &farewell(&r, self.french)).await
+                    }
                     Portal::NoPack => {
                         return end(p, &serde_json::from_str(&minecraft_disconnect(&r)).ok()?).await
                     }
@@ -1075,6 +1075,8 @@ mod tests {
         let mut close = mc_string("devhub:close");
         close.push(0);
         c.send(S_CUSTOM_CLICK, &close).await.unwrap();
+        let (id, _) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x12, "the menu cleared first");
         let (id, body) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x02, "the configuration phase's disconnect");
         assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
