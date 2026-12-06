@@ -317,7 +317,7 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 		goodbye(conn, text)
 		return
 	}
-	hideWorld(conn)
+	defer hideWorld(conn)()
 	log.Info("joueur dans le monde, formulaire envoyé")
 	answered := showForm(conn, message, formWait)
 	if answered == opened && server != "" {
@@ -382,16 +382,51 @@ func farewell(conn *minecraft.Conn, message string) string {
 var goodbyeWait = 3 * time.Second
 
 // hideWorld keeps the empty world out of sight while forms come and go: no HUD (hotbar,
-// crosshair…) and the screen faded to black for as long as the player stays.
-func hideWorld(conn *minecraft.Conn) {
+// crosshair…) and the screen covered by a camera fade the colour of the gate's screens, so
+// that the moment between two forms (the game closes a form as soon as a button is pressed,
+// before the gate can send the next one) looks like the form's own background. The game
+// holds a fade 10 s at most, so the curtain is drawn again every few seconds until the
+// returned stop is called (or the player leaves).
+func hideWorld(conn *minecraft.Conn) (stop func()) {
 	var all []int32
 	for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {
 		all = append(all, e)
 	}
 	_ = conn.WritePacket(&packet.SetHud{Elements: all, Visibility: packet.HudVisibilityHide})
+	curtain(conn)
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		tick := time.NewTicker(curtainEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-conn.Context().Done():
+				return
+			case <-tick.C:
+				curtain(conn)
+			}
+		}
+	}()
+	return func() { once.Do(func() { close(done) }) }
+}
+
+// curtainColour is the gate's background (pack/textures/devhub/bg.png).
+var curtainColour = color.RGBA{R: 18, G: 18, B: 17, A: 255}
+
+// curtainHold is the longest fade the game holds (10 s); curtainEvery draws it again well
+// before it ends.
+const curtainHold = 10
+
+var curtainEvery = 4 * time.Second
+
+// curtain covers the screen at once with the gate's background colour, for curtainHold s.
+func curtain(conn *minecraft.Conn) {
 	_ = conn.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
-		TimeData: protocol.Option(protocol.CameraFadeTimeData{WaitDuration: float32(2 * formWait / time.Second)}),
-		Colour:   protocol.Option(color.RGBA{A: 255}),
+		TimeData: protocol.Option(protocol.CameraFadeTimeData{WaitDuration: curtainHold}),
+		Colour:   protocol.Option(curtainColour),
 	})})
 	_ = conn.Flush()
 }
