@@ -414,7 +414,19 @@ pub async fn tcp(mut s: TcpStream, r: &Refusal) -> std::io::Result<Option<Handof
         Ok(Err(e)) => return Err(e),
         Err(_) => 0,
     };
-    let first = &buf[..n];
+    buf.truncate(n);
+    tcp_after(s, buf, r).await
+}
+
+/// `tcp`, the client's first bytes read already.
+pub async fn tcp_after(
+    mut s: TcpStream,
+    first: Vec<u8>,
+    r: &Refusal,
+) -> std::io::Result<Option<Handoff>> {
+    let n = first.len();
+    let mut buf = vec![0u8; 2048];
+    let first = &first[..];
     if first.starts_with(b"POST /v1/join/") {
         return Ok(Some(Handoff {
             stream: s,

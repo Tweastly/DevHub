@@ -264,6 +264,30 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
         let st = st.clone();
         tokio::spawn(async move {
             let ip = peer.ip().to_canonical();
+            // A Java server behind the Java gate (offline, reachable only through it):
+            // Java logins go through the gate's proxy (account checked, portal, /logout).
+            if let Some(forward) = gate::java_front(&st, &t.container).await {
+                let (s, first) = first_bytes(s).await;
+                let open = allowed(&st, ip, &t.unit);
+                if let reply::Proto::MinecraftLogin { .. } = reply::sniff(&first) {
+                    if !open {
+                        note_refused(&t.unit, ip);
+                    }
+                    return java_proxy(st, s, first, ip, t, forward).await;
+                }
+                if open {
+                    return relay_tcp(st, s, ip, t, first).await;
+                }
+                note_refused(&t.unit, ip);
+                let Ok(_permit) = REFUSING.clone().try_acquire_owned() else {
+                    return;
+                };
+                let r = refusal(&st, ip, &t);
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(10), reply::tcp_after(s, first, &r))
+                        .await;
+                return;
+            }
             let fronted = gate::fronts(&st, &t.container).await;
             if lets_in(&st, ip, &t) {
                 if !fronted && sent_back(ip, &t.unit) {
@@ -318,6 +342,62 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 }
             }
         });
+    }
+}
+
+/// A Java player of a server behind the Java gate: the gate's proxy, with what it needs
+/// from DevHub for this address.
+async fn java_proxy(
+    st: AppState,
+    s: TcpStream,
+    first: Vec<u8>,
+    ip: IpAddr,
+    t: Target,
+    forward: bool,
+) {
+    use reply::java::proxy;
+    let (st1, t1) = (st.clone(), t.clone());
+    let (st2, t2) = (st.clone(), t.clone());
+    let (st3, t3) = (st.clone(), t.clone());
+    let (st4, t4) = (st.clone(), t.clone());
+    let door = proxy::Door {
+        ip,
+        open: Arc::new(move || allowed(&st1, ip, &t1.unit)),
+        refusal: Arc::new(move || refusal(&st2, ip, &t2)),
+        logout: Arc::new(move |r: &reply::Refusal| java_logout(&st3, ip, &t3, r)),
+        backend: Arc::new(move || {
+            let (st, t) = (st4.clone(), t4.clone());
+            Box::pin(async move {
+                match upstream(&st, &t, false).await {
+                    Some(a) => Some(a),
+                    None => upstream(&st, &t, true).await,
+                }
+            })
+        }),
+        forward,
+        session: proxy::MOJANG.to_string(),
+    };
+    tracing::info!(
+        "porte Java (proxy) : connexion sur le port {}",
+        t.container_port
+    );
+    proxy::serve(s, &first, door).await;
+}
+
+/// « /logout » typed in a Java game behind the gate: the address's access closes, the
+/// portal's link stays valid.
+fn java_logout(st: &AppState, ip: IpAddr, t: &Target, r: &reply::Refusal) {
+    if let Some((_, code)) = r.link.rsplit_once("/a/") {
+        renew_code(code, ip, &t.unit);
+    }
+    let c = st.db.lock().unwrap();
+    if db::port_access_close(&c, &ip_key(ip), &t.unit) {
+        db::audit(
+            &c,
+            "joueur (/logout)",
+            "port-access-revoke",
+            &format!("{} ← {}", t.unit, ip_key(ip)),
+        );
     }
 }
 

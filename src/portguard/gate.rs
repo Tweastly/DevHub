@@ -238,6 +238,74 @@ pub async fn fronts(st: &AppState, container: &str) -> bool {
     v
 }
 
+/// What a Java server behind the Java gate is: `None` when it isn't behind it (online, or
+/// not a Java server), else whether it takes BungeeCord's forwarding (`bungeecord: true` in
+/// its `spigot.yml`: real UUID, skin and address). A Java server in `online-mode=false`
+/// (`/data/server.properties`, without Bedrock's `server-portv6`), or a Velocity or
+/// BungeeCord proxy in offline mode (`/server/velocity.toml`, `/server/config.yml`).
+pub async fn java_front(st: &AppState, container: &str) -> Option<bool> {
+    static JAVA: LazyLock<Mutex<HashMap<String, (Option<bool>, Instant)>>> =
+        LazyLock::new(Default::default);
+    if let Some((v, at)) = JAVA.lock().unwrap().get(container) {
+        if at.elapsed() < Duration::from_secs(30) {
+            return *v;
+        }
+    }
+    let read = |path: &'static str| async move {
+        match tokio::time::timeout(
+            Duration::from_secs(3),
+            docker::read_file(&st.docker, container, path),
+        )
+        .await
+        {
+            Ok(Ok(b)) => Some(String::from_utf8_lossy(&b).into_owned()),
+            _ => None,
+        }
+    };
+    let v = match read("/data/server.properties").await {
+        Some(props) if offline_mode(&props) && !props.contains("server-portv6") => Some(
+            read("/data/spigot.yml")
+                .await
+                .is_some_and(|y| bungeecord_forwarding(&y)),
+        ),
+        Some(_) => None,
+        None => match read("/server/velocity.toml").await {
+            Some(t) => velocity_offline(&t).then_some(false),
+            None => read("/server/config.yml")
+                .await
+                .filter(|y| {
+                    y.lines()
+                        .any(|l| l.trim().replace(' ', "") == "online_mode:false")
+                })
+                .map(|_| false),
+        },
+    };
+    let mut all = JAVA.lock().unwrap();
+    if all.len() > 1000 {
+        all.clear();
+    }
+    all.insert(container.to_string(), (v, Instant::now()));
+    v
+}
+
+/// `bungeecord: true` under `settings:` of a `spigot.yml`.
+pub fn bungeecord_forwarding(yml: &str) -> bool {
+    yml.lines().any(|l| {
+        l.trim()
+            .replace(' ', "")
+            .eq_ignore_ascii_case("bungeecord:true")
+    })
+}
+
+/// `online-mode = false` in a `velocity.toml`.
+pub fn velocity_offline(toml: &str) -> bool {
+    toml.lines().any(|l| {
+        l.split_once('=').is_some_and(|(k, v)| {
+            k.trim() == "online-mode" && v.trim().eq_ignore_ascii_case("false")
+        })
+    })
+}
+
 /// `online-mode=false` in a `server.properties`.
 pub fn offline_mode(props: &str) -> bool {
     props.lines().any(|l| {
@@ -368,6 +436,19 @@ mod tests {
             ),
             "{out}"
         );
+    }
+
+    #[test]
+    fn java_fronts_are_read_from_their_settings() {
+        use super::{bungeecord_forwarding, velocity_offline};
+        assert!(bungeecord_forwarding(
+            "settings:\n  debug: false\n  bungeecord: true\n"
+        ));
+        assert!(!bungeecord_forwarding("settings:\n  bungeecord: false\n"));
+        assert!(velocity_offline(
+            "bind = \"0.0.0.0:25577\"\nonline-mode = false\n"
+        ));
+        assert!(!velocity_offline("online-mode = true\n"));
     }
 
     #[test]
