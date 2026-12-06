@@ -276,6 +276,27 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
         let st = st.clone();
         tokio::spawn(async move {
             let ip = peer.ip().to_canonical();
+            // A Java game sent back by « Fermer »: « À bientôt ! » at its login.
+            if leaving(ip, &t.unit) {
+                let (s, first) = first_bytes(s).await;
+                if let reply::Proto::MinecraftLogin { .. } = reply::sniff(&first) {
+                    let text = LEAVING.lock().unwrap().remove(&(ip, t.unit.clone()));
+                    if let Some((text, _)) = text {
+                        tracing::info!("porte Java : « À bientôt ! » au retour après « Fermer »");
+                        reply::java::farewell_login(s, &first, &text).await;
+                        return;
+                    }
+                }
+                // Anything else (the server list): as usual for this address.
+                if allowed(&st, ip, &t.unit) {
+                    return relay_tcp(st, s, ip, t, first).await;
+                }
+                let r = refusal(&st, ip, &t);
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(10), reply::tcp_after(s, first, &r))
+                        .await;
+                return;
+            }
             // A Java server behind the Java gate (offline, reachable only through it):
             // Java logins go through the gate's proxy (account checked, portal, /logout).
             if let Some(forward) = gate::java_front(&st, &t.container).await {
@@ -667,6 +688,16 @@ pub fn lookup(code: &str) -> Option<Code> {
 /// Java games the menu sent back to the server, by address and project, until when.
 static SENT_BACK: LazyLock<Mutex<HashMap<(IpAddr, String), i64>>> = LazyLock::new(Default::default);
 
+/// Java games sent back after « Fermer », with the text to show at their login (30 s).
+static LEAVING: LazyLock<Mutex<HashMap<(IpAddr, String), (String, i64)>>> =
+    LazyLock::new(Default::default);
+
+fn leaving(ip: IpAddr, unit: &str) -> bool {
+    let mut all = LEAVING.lock().unwrap();
+    all.retain(|_, (_, until)| *until > db::now());
+    all.contains_key(&(ip, unit.to_string()))
+}
+
 fn sent_back(ip: IpAddr, unit: &str) -> bool {
     let mut all = SENT_BACK.lock().unwrap();
     all.retain(|_, until| *until > db::now());
@@ -678,6 +709,7 @@ fn sent_back(ip: IpAddr, unit: &str) -> bool {
 fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
     let (st, u) = (st.clone(), unit.to_string());
     let unit = unit.to_string();
+    let left = unit.clone();
     reply::Watch {
         open: Arc::new(move || allowed(&st, ip, &u)),
         transferring: Arc::new(move || {
@@ -685,6 +717,12 @@ fn watch(st: &AppState, ip: IpAddr, unit: &str) -> reply::Watch {
                 .lock()
                 .unwrap()
                 .insert((ip, unit.clone()), db::now() + 60);
+        }),
+        leaving: Arc::new(move |text| {
+            LEAVING
+                .lock()
+                .unwrap()
+                .insert((ip, left.clone()), (text, db::now() + 30));
         }),
     }
 }

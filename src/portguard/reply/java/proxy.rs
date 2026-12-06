@@ -17,7 +17,7 @@
 use super::super::{mc_string, varint, Reader, Refusal};
 use super::minecraft_disconnect;
 use super::wire::Packets;
-use super::{c_show_dialog, end, farewell, nbt, portal, screen, shifted, Portal};
+use super::{c_show_dialog, end, farewell, nbt, portal, screen, Portal};
 use openssl::pkey::Private;
 use openssl::rsa::{Padding, Rsa};
 use serde_json::{json, Value};
@@ -512,7 +512,9 @@ impl Game {
                 match portal(p, &r, self.protocol, &mut self.french, pack).await {
                     Portal::Open => {}
                     Portal::Close => {
-                        return super::leave(p, self.protocol, &farewell(&r, self.french)).await
+                        let text = farewell(&r, self.french);
+                        let (host, port) = (self.host.clone(), self.port);
+                        return super::goodbye(p, &r, self.protocol, &host, port, &text).await;
                     }
                     Portal::NoPack => {
                         return end(p, &serde_json::from_str(&minecraft_disconnect(&r)).ok()?).await
@@ -931,6 +933,7 @@ mod tests {
                     watch: Some(super::super::super::Watch {
                         open: Arc::new(move || o.load(Ordering::SeqCst)),
                         transferring: Arc::new(|| {}),
+                        leaving: Arc::new(|_| {}),
                     }),
                 }
             }),
@@ -1075,11 +1078,12 @@ mod tests {
         let mut close = mc_string("devhub:close");
         close.push(0);
         c.send(S_CUSTOM_CLICK, &close).await.unwrap();
-        let (id, _) = c.next(soon()).await.unwrap();
-        assert_eq!(id, 0x12, "the menu cleared first");
+        // Sent back to the address it typed, where its login hears « À bientôt ! ».
         let (id, body) = c.next(soon()).await.unwrap();
-        assert_eq!(id, 0x02, "the configuration phase's disconnect");
-        assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        assert_eq!(id, 0x0C, "transfer (26.3)");
+        let mut want = mc_string("play.example.com");
+        varint(&mut want, 25565);
+        assert_eq!(body, want);
         // The connection closes (the game leaves on its own, or DevHub closes after 2 s).
         drop(c);
         let _ = tokio::time::timeout(Duration::from_secs(5), gate).await;

@@ -33,6 +33,11 @@ pub struct Watch {
     pub open: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
     /// Called just before the game is sent back: its next connection is a transfer.
     pub transferring: std::sync::Arc<dyn Fn() + Send + Sync>,
+    /// Called just before the game is sent back after « Fermer », with the login disconnect
+    /// (JSON text) to show it when it comes back: the game shows a disconnect for sure only
+    /// in the login phase (« Connexion au serveur » screen); in the configuration phase,
+    /// with the menu, it stayed on it (seen in 26.3, even with the menu cleared first).
+    pub leaving: std::sync::Arc<dyn Fn(String) + Send + Sync>,
 }
 
 /// Language of the refusals: the game doesn't say the player's before DevHub answers, so the
