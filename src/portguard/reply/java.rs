@@ -404,9 +404,18 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
                 let mut b = Reader { b: &body, at: 0 };
                 let n = b.varint()? as usize;
                 match body.get(b.at..b.at + n)? {
-                    b"devhub:close" => break,
-                    b"devhub:open" if is_open(r) => return join(p, r, protocol, host, port).await,
+                    b"devhub:close" => {
+                        tracing::info!("porte Java : menu fermé par le joueur");
+                        break;
+                    }
+                    b"devhub:open" if is_open(r) => {
+                        tracing::info!("porte Java : bouton « J'ai ouvert l'accès », accès ouvert");
+                        return join(p, r, protocol, host, port).await;
+                    }
                     b"devhub:open" => {
+                        tracing::info!(
+                            "porte Java : bouton « J'ai ouvert l'accès », accès pas encore ouvert"
+                        );
                         p.send(c_show_dialog(protocol), &show(screen::Status::NotYet))
                             .await
                             .ok()?;
@@ -424,6 +433,7 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
                 }
                 if Instant::now() >= poll {
                     if is_open(r) {
+                        tracing::info!("porte Java : accès ouvert pendant le menu");
                         return join(p, r, protocol, host, port).await;
                     }
                     poll = Instant::now() + POLL;
@@ -447,7 +457,14 @@ async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
     let mut t = mc_string(host);
     varint(&mut t, port as i32);
     p.send(c_transfer(protocol), &t).await.ok()?;
-    let _ = timeout(Duration::from_secs(5), p.s.read(&mut [0u8; 256])).await;
+    tracing::info!("porte Java : transfert envoyé vers {host}:{port}");
+    match timeout(Duration::from_secs(5), p.s.read(&mut [0u8; 256])).await {
+        Ok(Ok(0)) | Ok(Err(_)) => tracing::info!("porte Java : le jeu a quitté la porte"),
+        Ok(Ok(n)) => {
+            tracing::info!("porte Java : le jeu répond encore après le transfert ({n} octets)")
+        }
+        Err(_) => tracing::info!("porte Java : le jeu n'a pas quitté la porte en 5 s"),
+    }
     Some(())
 }
 
