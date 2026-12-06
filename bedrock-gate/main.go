@@ -37,7 +37,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -524,13 +523,13 @@ func transferForm(message, server string) []byte {
 		title = "Connecting to the server…"
 	}
 	if base := imageBase(message); base != "" && len(qrModules(message)) > 0 {
-		// The pack's screen: the address the player typed is an image DevHub serves (the
-		// pack is the same for everyone), carried by a button the pack doesn't show.
+		// The pack's screen (no address any more, Mathéo's choice: logo, text and a bar that
+		// slides, the card fading in over the portal's background).
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",
 			"title":   tr("devhub.transfer.title"), // the pack's text, in the game's language
 			"content": "",
-			"buttons": []map[string]any{carrier("addr", base+"addr.png?h="+url.QueryEscape(server))},
+			"buttons": []map[string]any{},
 		})
 		return data
 	}
@@ -963,7 +962,7 @@ func formLang(message, server string, french bool) map[string]string {
 		"devhub.loading": say("Chargement…", "Loading…"),
 		// The transfer screen, after « J'ai ouvert l'accès ».
 		"devhub.transfer.title":  say("Connexion au serveur…", "Connecting to the server…"),
-		"devhub.transfer.text":   say("Tu vas être renvoyé sur le serveur. Si ton accès est ouvert, tu entres directement dans le monde.", "You're being sent back to the server. If your access is open, you'll go straight into the world."),
+		"devhub.transfer.text":   say("Ton accès est ouvert. Chargement du monde.", "Your access is open. Loading the world."),
 		"devhub.transfer.server": server,
 	}
 }

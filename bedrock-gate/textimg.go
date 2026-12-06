@@ -210,18 +210,13 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 	}
 	mark(ui)
 	// While the game downloads a picture: a spinner on the QR code's card, « Chargement… »
-	// in the link's box and the address's.
+	// in the link's box.
 	data, w, h, err := textImage(texts["devhub.loading"], false, 1, 0, false)
 	if err != nil {
 		return nil, err
 	}
 	files["textures/devhub/t/loading.png"] = data
 	text := map[string]any{"type": "image", "texture": "textures/devhub/t/loading", "size": []any{w, h}, "color": countdownColor, "anchor_from": "left_middle", "anchor_to": "left_middle"}
-	centered := map[string]any{}
-	for k, v := range text {
-		centered[k] = v
-	}
-	centered["anchor_from"], centered["anchor_to"] = "center", "center"
 	loading := map[string]map[string]any{
 		"qr": {
 			"type": "image", "texture": "textures/devhub/spin_btn", "uv_size": []any{64, 64},
@@ -229,9 +224,8 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 			"anchor_from": "center", "anchor_to": "center", // near black (#111), as on the button
 		},
 		"link": text,
-		"addr": centered,
 	}
-	for _, n := range []string{"qr", "link", "addr"} {
+	for _, n := range []string{"qr", "link"} {
 		ui["devhub_carried_"+n] = carriedItem(n, loading[n])
 	}
 	return json.Marshal(ui)

@@ -91,6 +91,40 @@
     "duration": 1.5,
     "next": "@server_form.devhub_glow_up"
   },
+  "devhub_t_in_fade": {
+    "anim_type": "alpha",
+    "easing": "out_cubic",
+    "from": 0.0,
+    "to": 1.0,
+    "duration": 0.3
+  },
+  "devhub_t_in_rise": {
+    "anim_type": "offset",
+    "easing": "out_cubic",
+    "from": [
+      0,
+      8
+    ],
+    "to": [
+      0,
+      0
+    ],
+    "duration": 0.3
+  },
+  "devhub_t_bar_slide": {
+    "anim_type": "offset",
+    "easing": "in_out_sine",
+    "from": [
+      -80,
+      0
+    ],
+    "to": [
+      192,
+      0
+    ],
+    "duration": 1.3,
+    "next": "@server_form.devhub_t_bar_slide"
+  },
   "third_party_server_screen@common.base_screen": {
     "$screen_animations": []
   },
@@ -954,7 +988,7 @@
                       "type": "panel",
                       "size": [
                         "100%",
-                        18
+                        22
                       ],
                       "controls": [
                         {
@@ -962,8 +996,8 @@
                             "type": "image",
                             "texture": "textures/devhub/logo",
                             "size": [
-                              18,
-                              18
+                              22,
+                              22
                             ],
                             "anchor_from": "center",
                             "anchor_to": "center"
@@ -974,43 +1008,6 @@
                   },
                   {
                     "devhub_t_p1": {
-                      "type": "panel",
-                      "size": [
-                        "100%",
-                        8
-                      ]
-                    }
-                  },
-                  {
-                    "devhub_t_spin_row": {
-                      "type": "panel",
-                      "size": [
-                        "100%",
-                        20
-                      ],
-                      "controls": [
-                        {
-                          "devhub_t_spin": {
-                            "type": "image",
-                            "texture": "textures/devhub/spin_anim",
-                            "uv_size": [
-                              64,
-                              64
-                            ],
-                            "uv": "@server_form.devhub_spin_anim",
-                            "size": [
-                              20,
-                              20
-                            ],
-                            "anchor_from": "center",
-                            "anchor_to": "center"
-                          }
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "devhub_t_p2": {
                       "type": "panel",
                       "size": [
                         "100%",
@@ -1096,27 +1093,29 @@
                     }
                   },
                   {
-                    "devhub_t_addr": {
+                    "devhub_t_bar_track": {
                       "type": "image",
-                      "texture": "textures/devhub/card",
+                      "texture": "textures/devhub/bar_track",
                       "size": [
                         "100%",
-                        18
+                        3
                       ],
+                      "clips_children": true,
                       "controls": [
                         {
-                          "devhub_t_addr_text": {
-                            "type": "label",
-                            "text": "devhub.transfer.server",
-                            "font_type": "default",
-                            "color": [
-                              0.95,
-                              0.945,
-                              0.93
+                          "devhub_t_bar": {
+                            "type": "image",
+                            "texture": "textures/devhub/bar",
+                            "size": [
+                              80,
+                              3
                             ],
-                            "anchor_from": "center",
-                            "anchor_to": "center",
-                            "layer": 1
+                            "anchor_from": "left_middle",
+                            "anchor_to": "left_middle",
+                            "layer": 1,
+                            "anims": [
+                              "@server_form.devhub_t_bar_slide"
+                            ]
                           }
                         }
                       ]
@@ -1125,6 +1124,12 @@
                 ]
               }
             }
+          ],
+          "propagate_alpha": true,
+          "alpha": 0.0,
+          "anims": [
+            "@server_form.devhub_t_in_fade",
+            "@server_form.devhub_t_in_rise"
           ]
         }
       },
