@@ -529,8 +529,10 @@ func withLogout(c *packet.AvailableCommands) {
 		}
 	}
 	c.Commands = append(c.Commands, protocol.Command{
-		Name:          "logout",
-		Description:   "DevHub : se déconnecter et revenir au portail / sign out and go back to the portal",
+		Name:        "logout",
+		Description: "DevHub : se déconnecter et revenir au portail / sign out and go back to the portal",
+		// Not a cheat (0x80): without it, the game hides the command in a world without cheats.
+		Flags:         0x80,
 		AliasesOffset: ^uint32(0), // no aliases
 		Overloads:     []protocol.CommandOverload{{}},
 	})
