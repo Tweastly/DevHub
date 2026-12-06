@@ -683,13 +683,18 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			title = tr("devhub.title") // the pack's text, in the game's language
 		}
 		buttons := formButtons(message, waiting)
-		if base := imageBase(message); fresh != nil && base != "" {
+		drawn := drawnContent(message)
+		if drawn != "" {
+			// The QR code and the link, drawn by the pack (`drawnQR`, `drawnLink`), and the
+			// countdown (`drawnCountdown`): nothing to download.
+			body = drawn
+			if fresh != nil {
+				body += timerMark(int(fresh.left() / time.Second))
+			}
+		} else if base := imageBase(message); fresh != nil && base != "" {
 			// The countdown: the picture of the time left (`timerPicture`), whole seconds.
 			left := max(int(fresh.left()/time.Second), 0)
 			buttons = append(buttons, carrier("timer", fmt.Sprintf("%stimer.png?r=%d", base, left)))
-		}
-		if drawn := drawnContent(message); drawn != "" {
-			body = drawn // the QR code and the link, drawn by the pack (`drawnQR`, `drawnLink`)
 		}
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",
@@ -706,6 +711,10 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 	// close isn't the player's.
 	var renewing atomic.Int32
 	renewed := make(chan struct{}, 1)
+	// The game refused a form (busy): right after a renewal, it is sent again at once.
+	refused := make(chan struct{}, 1)
+	var renewedAt time.Time
+	var retry <-chan time.Time
 	escaped := make(chan struct{}, 1)
 	reading := make(chan struct{})
 	go func() {
@@ -717,6 +726,10 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			}
 			if r, ok := pk.(*packet.ModalFormResponse); ok && r.FormID == formID {
 				if reason, busy := r.CancelReason.Value(); busy && reason == packet.ModalFormCancelReasonUserBusy {
+					select {
+					case refused <- struct{}{}:
+					default:
+					}
 					continue
 				}
 				if pressed(r) < 0 && renewing.Load() > 0 {
@@ -787,16 +800,20 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			message, waiting = m, false
 			data = form()
 			// The game shows a form sent while one is up only once that one is closed: close
-			// it, wait for the game's answer, then send the new one at once.
+			// it and send the new one in the same batch, without waiting for the game's
+			// answer to the close (a round trip, and the empty screen meanwhile).
 			renewing.Add(1)
 			_ = conn.WritePacket(&packet.ClientBoundCloseForm{})
+			_ = conn.WritePacket(&packet.ModalFormRequest{FormID: formID, FormData: data})
 			_ = conn.Flush()
-			select {
-			case <-renewed:
-			case a := <-answers:
-				return a, message
-			case <-time.After(time.Second):
+			sent, renewedAt = time.Now(), time.Now()
+		case <-renewed:
+			// The game's answer to the close: nothing to do.
+		case <-refused:
+			if time.Since(renewedAt) < 2*time.Second {
+				retry = time.After(100 * time.Millisecond)
 			}
+		case <-retry:
 			sent = time.Time{}
 		case <-tick.C:
 			if ready != nil && ready() {

@@ -241,3 +241,88 @@ func TestThePackDrawsTheQRCodeAndTheLink(t *testing.T) {
 		t.Fatal("drawn anyway")
 	}
 }
+
+// The countdown drawn by the pack: for each time left, only its copy of the strip shows,
+// started at that second of the countdown's chain.
+func TestThePackDrawsTheCountdown(t *testing.T) {
+	p, err := gatePack(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, p.Len())
+	if _, err := p.ReadAt(data, 0); err != nil && err != io.EOF {
+		t.Fatal(err)
+	}
+	z, _ := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	f, err := z.Open("ui/server_form.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ui map[string]any
+	if err := json.NewDecoder(f).Decode(&ui); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := z.Open("textures/devhub/t/timer.png"); err != nil {
+		t.Fatal(err)
+	}
+	period := int(qrEvery.Seconds())
+	blank := make([][]bool, 21)
+	for y := range blank {
+		blank[y] = make([]bool, 21)
+	}
+	base := drawnContent(glyphMessage("dev.example.com/a/K7F3QZ", blank))
+	for left := 0; left <= period; left++ {
+		text := base + timerMark(left)
+		shown := 0
+		for m := 0; m <= period/60; m++ {
+			panel := find(ui, fmt.Sprintf("devhub_cd_min_%d", m))
+			if _, s := bindingsOf(panel); !evalShown(t, s, text) {
+				continue
+			}
+			for name, c := range children(panel) {
+				if _, s := bindingsOf(c); evalShown(t, s, text) {
+					shown++
+					if name != fmt.Sprintf("devhub_cd_at_%d", left) || c["offset"] != fmt.Sprintf("@server_form.devhub_cd_%d", period-left) {
+						t.Fatalf("%d s left: %s from %v", left, name, c["offset"])
+					}
+				}
+			}
+		}
+		if shown != 1 {
+			t.Fatalf("%d s left: %d countdowns shown", left, shown)
+		}
+	}
+	// No countdown without a time in the text.
+	for m := 0; m <= period/60; m++ {
+		if _, s := bindingsOf(find(ui, fmt.Sprintf("devhub_cd_min_%d", m))); evalShown(t, s, base) {
+			t.Fatal("a countdown without a time")
+		}
+	}
+}
+
+// Past a minute, the countdown's copies are found by minute then second.
+func TestTheDrawnCountdownPastAMinute(t *testing.T) {
+	const period = 605
+	c, err := drawnCountdown(formLang("", "", true), map[string][]byte{}, period)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, left := range []int{0, 9, 59, 60, 61, 119, 600, 605} {
+		text := "devhub|21|0|" + timerMark(left)
+		shown := []string{}
+		for m := 0; m <= period/60; m++ {
+			panel := find(c, fmt.Sprintf("devhub_cd_min_%d", m))
+			if _, s := bindingsOf(panel); !evalShown(t, s, text) {
+				continue
+			}
+			for name, x := range children(panel) {
+				if _, s := bindingsOf(x); evalShown(t, s, text) {
+					shown = append(shown, name)
+				}
+			}
+		}
+		if fmt.Sprint(shown) != fmt.Sprintf("[devhub_cd_at_%d]", left) {
+			t.Fatalf("%d s left: %v", left, shown)
+		}
+	}
+}
