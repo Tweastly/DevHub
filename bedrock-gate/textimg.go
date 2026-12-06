@@ -352,6 +352,13 @@ func carriedImage() []any {
 			"binding_type":            "collection",
 			"binding_collection_name": "form_buttons",
 		},
+		// While the game downloads a picture its texture is "loading" (as in the game's own
+		// form buttons): hidden until then, or the missing texture (pink and black) shows.
+		map[string]any{
+			"binding_type":         "view",
+			"source_property_name": "(not ((#texture = '') or (#texture = 'loading')))",
+			"target_property_name": "#visible",
+		},
 	}
 }
 
