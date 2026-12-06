@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
-	"image/color"
 	"log/slog"
 	"math/big"
 	"net"
@@ -299,7 +298,8 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		goodbye(player, "")
 		return
 	}
-	hideWorld(player)
+	unhide := hideWorld(player)
+	defer func() { unhide() }()
 	log.Info("joueur sur le portail, formulaire envoyé")
 	waiting := false
 	for {
@@ -308,11 +308,6 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			_, open, _ := check(token)
 			return open
 		})
-		if answered == spinOver {
-			// Still closed after a few seconds: the button reads « J'ai ouvert l'accès » again.
-			waiting = false
-			continue
-		}
 		if answered == autoOpened {
 			log.Info("accès ouvert pendant le formulaire : entrée automatique")
 		} else if answered != opened {
@@ -325,7 +320,8 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			log.Warn("DevHub ne répond pas", "err", err)
 		}
 		if !open {
-			// The button turns into a spinner until the access opens (then in by itself).
+			// The button turns into a spinner for 3 s, then reads « J'ai ouvert l'accès »
+			// again, all in the pack (no form closed and sent again: the world showed).
 			log.Info("accès pas encore ouvert : bouton en attente")
 			waiting = true
 			continue
@@ -361,7 +357,7 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		// is over (the player's own went to the gate): no abilities, no blocks broken.
 		_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
 		_ = server.Flush()
-		seen, revealed := revealWhenLoaded(player, server)
+		seen, revealed := revealWhenLoaded(player, server, unhide)
 		keep := func() {
 			if !revealed() {
 				reopenTransfer(player, message)
@@ -370,7 +366,7 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 		if !backToPortal(log, player, message, relay(log, l, player, server, ids, token, linkCode(message), seen, keep)) {
 			return
 		}
-		hideWorld(player)
+		unhide = hideWorld(player)
 		log.Info("joueur revenu sur le portail, formulaire envoyé")
 	}
 }
@@ -401,19 +397,21 @@ func switchWorld(player *minecraft.Conn, gate, real minecraft.GameData) {
 
 // revealWhenLoaded closes the gate's screen and shows the world once the game server has
 // sent its first chunks and a moment has passed for the game to draw them (8 s at most).
-func revealWhenLoaded(player, server *minecraft.Conn) (func(pk packet.Packet), func() bool) {
+// unhide stops the curtain hideWorld keeps drawn.
+func revealWhenLoaded(player, server *minecraft.Conn, unhide func()) (func(pk packet.Packet), func() bool) {
 	var once sync.Once
 	var done atomic.Bool
 	reveal := func() {
 		once.Do(func() {
 			done.Store(true)
+			unhide()
 			_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd})
 			_ = server.Flush()
 			_ = player.WritePacket(&packet.ClientBoundCloseForm{})
 			_ = player.WritePacket(&packet.CameraInstruction{Clear: protocol.Option(true)})
 			_ = player.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
 				TimeData: protocol.Option(protocol.CameraFadeTimeData{FadeOutDuration: 0.5}),
-				Colour:   protocol.Option(color.RGBA{A: 255}),
+				Colour:   protocol.Option(curtainColour),
 			})})
 			var all []int32
 			for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {

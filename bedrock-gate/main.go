@@ -317,7 +317,7 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 		goodbye(conn, text)
 		return
 	}
-	hideWorld(conn)
+	defer hideWorld(conn)()
 	log.Info("joueur dans le monde, formulaire envoyé")
 	answered := showForm(conn, message, formWait)
 	if answered == opened && server != "" {
@@ -382,16 +382,51 @@ func farewell(conn *minecraft.Conn, message string) string {
 var goodbyeWait = 3 * time.Second
 
 // hideWorld keeps the empty world out of sight while forms come and go: no HUD (hotbar,
-// crosshair…) and the screen faded to black for as long as the player stays.
-func hideWorld(conn *minecraft.Conn) {
+// crosshair…) and the screen covered by a camera fade the colour of the gate's screens, so
+// that the moment between two forms (the game closes a form as soon as a button is pressed,
+// before the gate can send the next one) looks like the form's own background. The game
+// holds a fade 10 s at most, so the curtain is drawn again every few seconds until the
+// returned stop is called (or the player leaves).
+func hideWorld(conn *minecraft.Conn) (stop func()) {
 	var all []int32
 	for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {
 		all = append(all, e)
 	}
 	_ = conn.WritePacket(&packet.SetHud{Elements: all, Visibility: packet.HudVisibilityHide})
+	curtain(conn)
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		tick := time.NewTicker(curtainEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-conn.Context().Done():
+				return
+			case <-tick.C:
+				curtain(conn)
+			}
+		}
+	}()
+	return func() { once.Do(func() { close(done) }) }
+}
+
+// curtainColour is the gate's background (pack/textures/devhub/bg.png).
+var curtainColour = color.RGBA{R: 18, G: 18, B: 17, A: 255}
+
+// curtainHold is the longest fade the game holds (10 s); curtainEvery draws it again well
+// before it ends.
+const curtainHold = 10
+
+var curtainEvery = 4 * time.Second
+
+// curtain covers the screen at once with the gate's background colour, for curtainHold s.
+func curtain(conn *minecraft.Conn) {
 	_ = conn.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
-		TimeData: protocol.Option(protocol.CameraFadeTimeData{WaitDuration: float32(2 * formWait / time.Second)}),
-		Colour:   protocol.Option(color.RGBA{A: 255}),
+		TimeData: protocol.Option(protocol.CameraFadeTimeData{WaitDuration: curtainHold}),
+		Colour:   protocol.Option(curtainColour),
 	})})
 	_ = conn.Flush()
 }
@@ -512,13 +547,6 @@ func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 	return showFormUntil(conn, message, wait, false, nil)
 }
 
-// spinShown is how long the button's spinner stays when the access is still closed: then
-// the button is « J'ai ouvert l'accès » again (showFormUntil answers spinOver).
-var spinShown = 3 * time.Second
-
-// spinOver is showFormUntil's answer when the spinner's time is up.
-const spinOver = "fin de la roue"
-
 // resend is how often the form is sent again (the game drops one sent while it loads).
 var resend = 3 * time.Second
 
@@ -567,10 +595,6 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 		}
 	}()
 	deadline := time.After(wait)
-	var spin <-chan time.Time
-	if waiting {
-		spin = time.After(spinShown)
-	}
 	every := resend
 	if waiting {
 		every = resend / 3
@@ -588,18 +612,6 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			return a
 		case <-deadline:
 			return "délai dépassé"
-		case <-spin:
-			// The game refuses a form while one is up (busy): this one is closed first, and the
-			// reader waits for the game's answer (closed), which must not reach the next form's
-			// reader: taken there for « Fermer », it sent the player away.
-			_ = conn.WritePacket(&packet.ClientBoundCloseForm{})
-			_ = conn.Flush()
-			select {
-			case <-reading:
-			case <-time.After(2 * time.Second):
-				stopped.Store(true)
-			}
-			return spinOver
 		case <-tick.C:
 			if ready != nil && ready() {
 				stopped.Store(true)
