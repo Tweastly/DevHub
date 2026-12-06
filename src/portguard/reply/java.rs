@@ -45,6 +45,7 @@ fn c_show_dialog(protocol: i32) -> i32 {
     shifted(protocol, 0x12)
 }
 const S_PACK_RESPONSE: i32 = 0x06;
+const S_CLIENT_INFO: i32 = 0x00;
 const S_CUSTOM_CLICK: i32 = 0x08;
 
 /// Where the pack of a refusal is served (`/a/<code>/pack.zip`), when it has a code.
@@ -187,15 +188,30 @@ fn mutf8(out: &mut Vec<u8>, s: &str) {
     out.extend(b);
 }
 
-/// The disconnect screen after the menu: the text and the link, without the QR code (the
-/// project's language: the game may have dropped the pack by then).
-pub fn farewell(r: &Refusal) -> serde_json::Value {
+/// The disconnect screen after the menu (« Fermer », or the wait over), like the Bedrock
+/// gate's: « À bientôt ! » and the link to join later, in plain text (the game may have
+/// dropped the pack by then). `french`: the game's language, from its settings (`locale`),
+/// else the project's.
+pub fn farewell(r: &Refusal, french: Option<bool>) -> serde_json::Value {
+    let say = |fr: &str, en: &str| match french {
+        Some(true) => fr.to_string(),
+        Some(false) => en.to_string(),
+        None => r.say(fr, en),
+    };
     serde_json::json!({ "text": "", "extra": [
-        { "text": format!("{}\n", r.say("Serveur privé", "Private server")), "color": "gold", "bold": true },
-        { "text": format!("{} ", r.say("Connecte-toi à DevHub :", "Sign in to DevHub:")), "color": "white" },
-        { "text": format!("{}\n", r.short()), "color": "aqua" },
-        { "text": r.say("Puis reviens et rejoins le serveur.", "Then come back and join the server."), "color": "gray" },
+        { "text": format!("{}\n\n", say("À bientôt !", "See you soon!")), "color": "white", "bold": true },
+        { "text": say("Pour entrer, connecte-toi sur ", "To join, sign in at "), "color": "gray" },
+        { "text": r.short(), "color": "aqua" },
     ]})
+}
+
+/// The language of the game, from its settings (configuration's first serverbound packet,
+/// `client_information`: the locale first, as "fr_fr").
+fn locale_is_french(body: &[u8]) -> Option<bool> {
+    let mut b = Reader { b: body, at: 0 };
+    let len = b.varint()? as usize;
+    let locale = body.get(b.at..b.at + len)?;
+    Some(locale.len() >= 2 && locale[..2].eq_ignore_ascii_case(b"fr"))
 }
 
 /// Packets read from the connection, one at a time (uncompressed: none is asked).
@@ -307,6 +323,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
     tracing::info!("porte Java : joueur refusé (protocole {protocol}), pack proposé");
     let mut ping = Instant::now() + Duration::from_secs(10);
     let until = Instant::now() + Duration::from_secs(90);
+    let mut french = None;
     loop {
         let (id, body) = match p.next(ping.min(until)).await {
             Some(x) => x,
@@ -324,6 +341,9 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
                 return None;
             }
         };
+        if id == S_CLIENT_INFO && french.is_none() {
+            french = locale_is_french(&body);
+        }
         if id == S_PACK_RESPONSE && body.len() > 16 && body[..16] == pack_id {
             match (Reader {
                 b: &body[16..],
@@ -333,7 +353,7 @@ async fn exchange(p: &mut Packets, r: &Refusal) -> Option<()> {
             {
                 0 => {
                     tracing::info!("porte Java : pack chargé, menu affiché");
-                    return menu(p, r, protocol, &host, port).await;
+                    return menu(p, r, protocol, &host, port, french).await;
                 }
                 3 | 4 => continue, // accepted, downloaded
                 n => {
@@ -396,7 +416,14 @@ fn is_open(r: &Refusal) -> bool {
 
 /// The full-screen menu, until access is open (then the game is sent back to the server),
 /// the player closes it, or `WAIT` is over.
-async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
+async fn menu(
+    p: &mut Packets,
+    r: &Refusal,
+    protocol: i32,
+    host: &str,
+    port: u16,
+    french: Option<bool>,
+) -> Option<()> {
     let show = |status| nbt(&screen::dialog(r, status, protocol >= screen::OBJECTS));
     let mut status = screen::Status::Waiting;
     p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
@@ -424,10 +451,6 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
                     status = screen::Status::NotYet;
                     p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
                 }
-                // « Protégé par DevHub », the dialog's own button: the menu again.
-                Some(b"devhub:menu") => {
-                    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
-                }
                 _ if id == S_CUSTOM_CLICK => {
                     tracing::info!("porte Java : clic inconnu ({} octets)", body.len())
                 }
@@ -453,16 +476,19 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
             }
         }
     }
-    end(p, &farewell(r)).await
+    end(p, &farewell(r, french)).await
 }
 
-/// Access is open: « Accès ouvert ! » for a moment, then the game is sent back to the address
+/// How long the transfer screen shows before the transfer (the game drops the pack, and the
+/// screen, as it leaves).
+const TRANSFER_SHOWN: Duration = Duration::from_millis(800);
+
+/// Access is open: the transfer screen (« Connexion au serveur… ») for a moment, then the game is sent back to the address
 /// the player typed, where DevHub relays them to the server.
 async fn join(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
-    p.send(c_show_dialog(protocol), &nbt(&screen::opened(r)))
-        .await
-        .ok()?;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let screen = screen::transfer(r, protocol >= screen::OBJECTS);
+    p.send(c_show_dialog(protocol), &nbt(&screen)).await.ok()?;
+    tokio::time::sleep(TRANSFER_SHOWN).await;
     if let Some(w) = &r.watch {
         (w.transferring)();
     }
@@ -540,8 +566,11 @@ mod tests {
             pack_url(&r).unwrap(),
             "https://dev.example.com/a/K7F3QZ/pack.zip"
         );
-        let bye = farewell(&r).to_string();
-        assert!(bye.contains("dev.example.com/a/K7F3QZ") && bye.contains("Serveur privé"));
+        let bye = farewell(&r, None).to_string();
+        assert!(bye.contains("dev.example.com/a/K7F3QZ") && bye.contains("À bientôt !"));
+        assert!(farewell(&r, Some(false))
+            .to_string()
+            .contains("See you soon!"));
     }
 
     /// A game client's side of the whole exchange, packet by packet: login, pack, menu; the
@@ -608,6 +637,8 @@ mod tests {
             .unwrap();
         assert_eq!(id, C_DISCONNECT);
         assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        // In the game's language, like the Bedrock gate's « À bientôt ! ».
+        assert!(body.windows(13).any(|w| w == b"See you soon!"));
         drop(p);
         server.await.unwrap();
     }
@@ -692,7 +723,8 @@ mod tests {
         let session = if protocol >= 776 { 16 } else { 0 };
         assert_eq!(body.len(), 16 + 1 + 5 + 1 + session, "login success size");
         p.send(0x03, &[]).await.unwrap(); // login acknowledged
-        p.send(0x00, &mc_string("fr_fr")).await.unwrap(); // client information (ignored)
+                                          // Client information: a game in English, for a project in French.
+        p.send(0x00, &mc_string("en_us")).await.unwrap();
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, C_PACK_PUSH);
         let pack_id = body[..16].to_vec();
@@ -749,7 +781,8 @@ mod tests {
         open.store(true, Ordering::SeqCst);
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, dialog);
-        assert!(body.windows(13).any(|w| w == b"devhub.opened"));
+        assert!(body.windows(21).any(|w| w == b"devhub.transfer.title"));
+        assert!(!body.windows(11).any(|w| w == b"exit_action"));
         let (id, body) = p.next(soon()).await.unwrap();
         assert_eq!(id, if protocol >= 777 { 0x0C } else { 0x0B }, "transfer");
         let mut t = mc_string("play.example.com");
