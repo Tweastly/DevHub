@@ -515,6 +515,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/live/events", get(live::events))
         .route("/a/{code}", get(web::access::short))
         .route("/a/{code}/pack.zip", get(web::access::java_pack))
+        .route("/a/{code}/b/{name}", get(web::access::bedrock_picture))
         .route("/A/{code}", get(web::access::short))
         .route(
             "/access",

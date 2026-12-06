@@ -84,15 +84,23 @@ func TestTheQRCodeIsReadFromTheMessage(t *testing.T) {
 	}
 }
 
-// The pack the game downloads: the QR code texture and the form that shows it.
-func TestTheQRPack(t *testing.T) {
-	a, err := qrPack(qrMessage, "play.example.com:19132", false, true)
+// linkMessage is a refusal with a link of DevHub's (`/a/<code>`) and its QR code.
+const linkMessage = "Serveur privé\n\nPour entrer, connecte-toi à DevHub sur :\ndev.example.com/a/K7F3QZ\n\nOu scanne ce QR code :\n\uE903\uE900\uE902\n\uE902\uE900\uE900"
+
+// The pack the game downloads: the same for every player (downloaded once, kept by the game),
+// the player's own QR code, link and address coming as pictures DevHub serves.
+func TestTheGatePack(t *testing.T) {
+	a, err := gatePack(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := qrPack(qrMessage, "play.example.com:19132", false, true)
-	if !a.HasTextures() || a.UUID() == b.UUID() {
-		t.Fatal("each player needs a pack of its own")
+	b, _ := gatePack(true)
+	en, _ := gatePack(false)
+	if !a.HasTextures() || a.UUID() != b.UUID() || a.Version() != b.Version() {
+		t.Fatal("a new pack for each player: the game keeps them all")
+	}
+	if a.UUID() == en.UUID() {
+		t.Fatal("the French and English packs share a UUID")
 	}
 	data := make([]byte, a.Len())
 	if _, err := a.ReadAt(data, 0); err != nil && err != io.EOF {
@@ -102,10 +110,13 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "textures/devhub/t/title.png", "textures/devhub/t/button_open.png"} {
+	for _, name := range []string{"ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "textures/devhub/t/title.png", "textures/devhub/t/button_open.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+	if _, err := z.Open("textures/devhub/qr.png"); err == nil {
+		t.Fatal("a QR code in the pack")
 	}
 	f, err := z.Open("ui/server_form.json")
 	if err != nil {
@@ -116,7 +127,7 @@ func TestTheQRPack(t *testing.T) {
 		t.Fatal("ui/server_form.json isn't JSON")
 	}
 	// Every image the form names is in the pack (a missing one shows as nothing).
-	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_/]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé", false), formButtons(qrMessage, false), formButtons(qrMessage, true)), -1) {
+	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_/]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé", false), formButtons(qrMessage, false), formButtons(linkMessage, true)), -1) {
 		if _, err := z.Open(m + ".png"); err != nil {
 			t.Fatalf("%s: %v", m, err)
 		}
@@ -134,7 +145,11 @@ func TestTheQRPack(t *testing.T) {
 	if !bytes.Equal(read("textures/devhub/t/button_wait.png"), read("textures/devhub/t/button_open.png")) {
 		t.Fatal("waiting, the button's text isn't « J'ai ouvert l'accès »")
 	}
-	for _, want := range []string{`"alpha": "@server_form.devhub_spin_hold"`, `"alpha": "@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))"} {
+	for _, want := range []string{
+		`"alpha": "@server_form.devhub_spin_hold"`, `"alpha": "@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
+		// The QR code and the link from the form's carrying buttons, which never show.
+		`"collection_index": 2`, `"collection_index": 3`, "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system",
+	} {
 		if !strings.Contains(string(ui), want) {
 			t.Fatalf("the form has no %s", want)
 		}
@@ -146,12 +161,57 @@ func TestTheQRPack(t *testing.T) {
 			t.Fatal(err)
 		}
 		lang, _ := io.ReadAll(f)
-		if !strings.Contains(string(lang), "devhub.link=") || !strings.Contains(string(lang), want) {
+		if !strings.Contains(string(lang), want) || strings.Contains(string(lang), "K7F3QZ") {
 			t.Fatalf("%s: %s", file, lang)
 		}
 	}
-	if _, err := qrPack("no QR code here", "", false, true); err == nil {
-		t.Fatal("a pack without a code")
+}
+
+// The player's own pictures: the form's buttons carry them after its two buttons, from
+// DevHub's link, and the transfer screen carries the address the player typed.
+func TestThePlayersPicturesComeFromDevHub(t *testing.T) {
+	b := formButtons(linkMessage, false)
+	if len(b) != 4 || b[0]["text"] != buttonText("open") || b[1]["text"] != buttonText("close") {
+		t.Fatalf("buttons: %v", b)
+	}
+	for i, want := range map[int]string{2: "https://dev.example.com/a/K7F3QZ/b/qr.png", 3: "https://dev.example.com/a/K7F3QZ/b/link.png"} {
+		img, _ := b[i]["image"].(map[string]any)
+		if img["type"] != "url" || img["data"] != want || !strings.HasPrefix(fmt.Sprint(b[i]["text"]), "devhub:") {
+			t.Fatalf("button %d: %v", i, b[i])
+		}
+	}
+	var form struct {
+		Type, Title string
+		Buttons     []map[string]any
+	}
+	if err := json.Unmarshal(transferForm(linkMessage, "play.example.com:19132"), &form); err != nil {
+		t.Fatal(err)
+	}
+	if form.Type != "form" || form.Title != "devhub.transfer.title" || len(form.Buttons) != 1 {
+		t.Fatalf("transfer screen: %+v", form)
+	}
+	if img, _ := form.Buttons[0]["image"].(map[string]any); img["data"] != "https://dev.example.com/a/K7F3QZ/b/addr.png?h=play.example.com%3A19132" {
+		t.Fatalf("transfer screen's address: %v", form.Buttons[0])
+	}
+	// Without a link of DevHub's, nothing to download.
+	if len(formButtons(qrMessage, false)) != 2 {
+		t.Fatal("pictures without a link")
+	}
+	// Drawn as wide as the pack's box, whatever the text.
+	for kind, u := range map[string]int{"link": pictures["devhub.link"].width, "addr": pictures["devhub.transfer.server"].width} {
+		for _, text := range []string{"a", "dev.example.com/a/K7F3QZ", strings.Repeat("very-long-address.", 8)} {
+			data, err := picture(kind, text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil || img.Bounds().Dx() != u*textScale {
+				t.Fatalf("%s %q: %v %v", kind, text, img.Bounds(), err)
+			}
+		}
+	}
+	if _, err := picture("other", "x"); err == nil {
+		t.Fatal("a picture of any kind")
 	}
 }
 
@@ -159,11 +219,11 @@ func TestTheQRPack(t *testing.T) {
 // after the switch): every text of the gate's screens is an image, drawn in the player's
 // language.
 func TestThePortalTextsAreImagesInThePlayersLanguage(t *testing.T) {
-	fr, err := qrPack(qrMessage, "play.example.com:19132", false, true)
+	fr, err := gatePack(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	en, _ := qrPack(qrMessage, "play.example.com:19132", false, false)
+	en, _ := gatePack(false)
 	ff, ef := packContents(t, fr), packContents(t, en)
 	for name := range ff {
 		if strings.HasPrefix(name, "font/") {
@@ -195,11 +255,11 @@ func TestThePortalTextsAreImagesInThePlayersLanguage(t *testing.T) {
 	if len(labels) > 0 {
 		t.Fatalf("labels left in the game's font: %v", labels)
 	}
-	for _, name := range []string{"textures/devhub/t/title.png", "textures/devhub/t/intro.png", "textures/devhub/t/link_text.png", "textures/devhub/t/button_close.png", "textures/devhub/t/t_title.png"} {
+	for _, name := range []string{"textures/devhub/t/title.png", "textures/devhub/t/intro.png", "textures/devhub/t/button_close.png", "textures/devhub/t/t_title.png"} {
 		if len(ff[name]) == 0 || len(ef[name]) == 0 {
 			t.Fatalf("%s missing", name)
 		}
-		if name != "textures/devhub/t/link_text.png" && bytes.Equal(ff[name], ef[name]) {
+		if bytes.Equal(ff[name], ef[name]) {
 			t.Fatalf("%s is the same in French and in English", name)
 		}
 	}

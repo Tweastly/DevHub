@@ -23,6 +23,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"embed"
 	"encoding/base64"
@@ -31,13 +32,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"image"
 	"image/color"
-	"image/png"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -178,7 +178,11 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	msgs := &messages{m: map[string]entry{}}
 	signalLog = log
 
-	hook := &packHook{msgs: msgs, log: log}
+	hook := &packHook{log: log}
+	packs, err := gatePacks()
+	if err != nil {
+		return fmt.Errorf("pack: %w", err)
+	}
 	network := minecraft.NetherNet{Signaling: handler, ListenConfig: nethernet.ListenConfig{
 		Log: log,
 		API: api,
@@ -196,7 +200,8 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 			DisableReaderLimits:    true, // a big world asks for more than 1024 sub-chunks at once
 			FetchResourcePacks:     hook.fetch,
 			ErrorLog:               log,
-		}.ListenNetwork(anonymous{network, hook}, "")
+			ResourcePacks:          packs,
+		}.ListenNetwork(anonymous{network}, "")
 	}
 	l, err := listen(verifyXbox)
 	xboxChecked = err == nil && verifyXbox
@@ -207,7 +212,6 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	if err != nil {
 		return fmt.Errorf("listen NetherNet: %w", err)
 	}
-	hook.l.Store(l)
 	// Signaling opens only now: a join that came while the listener was still starting (the
 	// Xbox keys take a moment to fetch) had its offer dropped, and the game showed « Door ».
 	// DevHub waits for this port before it hands a join over.
@@ -245,6 +249,8 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 // built from the game server's own, to switch to it once they open their access; otherwise
 // the message and the transfer, as for any game server.
 func admit(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, e entry) {
+	typed.Store(conn, e.server)
+	defer typed.Delete(conn)
 	if e.token != "" && (xboxChecked || !verifyXbox) {
 		upstream, open, err := check(e.token)
 		if err != nil {
@@ -276,6 +282,19 @@ var signalLog *slog.Logger
 // name: DevHub's, written before the player's own).
 func withMessage(next http.Handler, msgs *messages) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/devhub/picture.png" {
+			// A player's own text as the pack draws it (`picture`), for DevHub, which serves
+			// it to the game (`/a/<code>/b/…`): this port only answers on the server itself.
+			text := r.URL.Query().Get("t")
+			data, err := picture(r.URL.Query().Get("kind"), text)
+			if err != nil || len(text) > 200 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(data)
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/join/") {
 			// One request per connection (DevHub relays each one after checking the address).
 			w.Header().Set("Connection", "close")
@@ -480,13 +499,21 @@ const transferID = 2
 // wait beyond the moment the game needs to draw it (Mathéo's choice).
 // transferForm is the transfer screen's form: « Connexion au serveur… » and the pack's
 // spinner (`devhub_transfer`).
-func transferForm(message string) []byte {
+func transferForm(message, server string) []byte {
 	title := "Connexion au serveur…"
 	if !strings.Contains(message, "Serveur privé") {
 		title = "Connecting to the server…"
 	}
-	if len(qrModules(message)) > 0 {
-		title = tr("devhub.transfer.title") // the pack's text, in the game's language
+	if base := imageBase(message); base != "" && len(qrModules(message)) > 0 {
+		// The pack's screen: the address the player typed is an image DevHub serves (the
+		// pack is the same for everyone), carried by a button the pack doesn't show.
+		data, _ := json.Marshal(map[string]any{
+			"type":    "form",
+			"title":   tr("devhub.transfer.title"), // the pack's text, in the game's language
+			"content": "",
+			"buttons": []map[string]any{carrier("addr", base+"addr.png?h="+url.QueryEscape(server))},
+		})
+		return data
 	}
 	data, _ := json.Marshal(map[string]any{
 		"type":    "custom_form",
@@ -494,6 +521,37 @@ func transferForm(message string) []byte {
 		"content": []map[string]any{{"type": "label", "text": ""}},
 	})
 	return data
+}
+
+// imageBase is where DevHub serves the pictures of this message's link (its QR code, the
+// link and the address as text, `/a/<code>/b/…`), or "" without a link of that kind. The
+// game downloads them: the gate's pack stays the same for every player, and a new QR code
+// never adds a pack to the game's cache.
+func imageBase(message string) string {
+	link := formLang(message, "", true)["devhub.link"]
+	if !strings.Contains(link, "/a/") {
+		return ""
+	}
+	if !strings.Contains(link, "://") {
+		link = "https://" + link
+	}
+	return link + "/b/"
+}
+
+// carrier is a button the pack never shows as one: its image, downloaded by the game, is
+// drawn where the pack puts that name (`devhub:qr` on the card, `devhub:link` in the link's
+// box, `devhub:addr` on the transfer screen).
+func carrier(name, src string) map[string]any {
+	return map[string]any{"text": "devhub:" + name, "image": map[string]any{"type": "url", "data": src}}
+}
+
+// typed is the address each player typed, by connection: the transfer screen shows it.
+var typed sync.Map
+
+func typedServer(conn *minecraft.Conn) string {
+	s, _ := typed.Load(conn)
+	v, _ := s.(string)
+	return v
 }
 
 // showTransfer shows the transfer screen and leaves the game the time to draw it.
@@ -505,7 +563,7 @@ func showTransfer(conn *minecraft.Conn, message string) {
 // reopenTransfer sends the transfer screen: again when the player closed it (Échap), so
 // that the gate's empty world never shows while the game server is joined.
 func reopenTransfer(conn *minecraft.Conn, message string) {
-	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: transferForm(message)})
+	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: transferForm(message, typedServer(conn))})
 	_ = conn.Flush()
 }
 
@@ -545,7 +603,13 @@ func formButtons(message string, waiting bool) []map[string]any {
 		if waiting {
 			open = buttonText("wait")
 		}
-		return []map[string]any{{"text": open, "image": first}, {"text": buttonText("close"), "image": other}}
+		buttons := []map[string]any{{"text": open, "image": first}, {"text": buttonText("close"), "image": other}}
+		if base := imageBase(message); base != "" {
+			// The QR code and the link: pictures DevHub serves, drawn by the pack on the card
+			// and in the link's box (`qrIndex`, `linkIndex`).
+			buttons = append(buttons, carrier("qr", base+"qr.png"), carrier("link", base+"link.png"))
+		}
+		return buttons
 	}
 	if !strings.Contains(message, "Serveur privé") {
 		return []map[string]any{{"text": "I've opened access", "image": first}, {"text": "Close", "image": other}}
@@ -689,13 +753,7 @@ func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// The QR code pack, made for each player: the QR code as a texture, and the server form
-// redrawn with that image, large, under the message (`ui/server_form.json` adds it to the
-// game's own form through "modifications"). The game keeps a pack by its UUID and version:
-// each pack has its own UUID.
-const moduleSize = 8 // pixels per module of the texture, drawn without smoothing
-
-// packFiles are the files every QR code pack shares: the full-screen form in DevHub's look
+// packFiles are the gate's pack (`gatePack`): the full-screen form in DevHub's look
 // (`ui/server_form.json`: dark background, text and buttons on the left, the QR code on a
 // white card on the right) and its images (rounded nine-slices, logo).
 //
@@ -793,38 +851,17 @@ func langFile(texts map[string]string) []byte {
 // for the others.
 var packLanguages = []string{"en_US", "en_GB", "fr_FR", "fr_CA", "de_DE", "es_ES", "es_MX", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL", "ru_RU", "uk_UA", "tr_TR", "sv_SE", "da_DK", "nb_NO", "fi_FI", "cs_CZ", "sk_SK", "hu_HU", "el_GR", "bg_BG", "ja_JP", "ko_KR", "zh_CN", "zh_TW", "id_ID"}
 
-// qrPack is a refused player's pack. With proxied, the player will play on the game server
-// in the same connection, with this pack still loaded: it then keeps the game's own font,
-// and the game server's forms keep the game's look (`onlyOurForms`).
-func qrPack(message, server string, proxied, french bool) (*resource.Pack, error) {
-	rows := qrModules(message)
-	n := len(rows)
-	if n == 0 {
-		return nil, errors.New("no QR code")
-	}
-	size := n * moduleSize
-	qr := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			v := uint8(255)
-			if row := rows[y/moduleSize]; x/moduleSize < len(row) && row[x/moduleSize] {
-				v = 0
-			}
-			qr.SetNRGBA(x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
-		}
-	}
-	var img bytes.Buffer
-	if err := png.Encode(&img, qr); err != nil {
-		return nil, err
-	}
-	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":%q,"uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, packDescription(french), newUUID(), newUUID())
-	fr, en := langFile(formLang(message, server, true)), langFile(formLang(message, server, false))
+// gatePack is the gate's pack in one language: the same for every player (its UUID is
+// drawn from its content), so the game downloads it once. What is the player's own (the QR
+// code, the link, the address they typed) comes as pictures DevHub serves (`imageBase`). It
+// restyles only the gate's forms (`onlyOurForms`): a player who goes on to the game server
+// in the same connection keeps the game's look for that server's forms, and its font.
+func gatePack(french bool) (*resource.Pack, error) {
+	fr, en := langFile(formLang("", "", true)), langFile(formLang("", "", false))
 	images := map[string][]byte{}
 	languages, _ := json.Marshal(packLanguages)
 	files := map[string][]byte{
-		"manifest.json":          []byte(manifest),
-		"textures/devhub/qr.png": img.Bytes(),
-		"texts/languages.json":   languages,
+		"texts/languages.json": languages,
 	}
 	for _, l := range packLanguages {
 		files["texts/"+l+".lang"] = en
@@ -840,28 +877,44 @@ func qrPack(message, server string, proxied, french bool) (*resource.Pack, error
 		data, err := packFiles.ReadFile(path)
 		if err == nil && name == "ui/server_form.json" {
 			// The texts as images (`textScreens`): the pack never changes the game's font.
-			data, err = textScreens(data, formLang(message, server, french), images)
-			if err == nil && proxied {
+			data, err = textScreens(data, formLang("", "", french), images)
+			if err == nil {
 				data, err = onlyOurForms(data)
 			}
 		}
 		files[name] = data
 		return err
 	})
-	for name, data := range images {
-		files[name] = data
-	}
 	if err != nil {
 		return nil, err
 	}
+	for name, data := range images {
+		files[name] = data
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	sum := sha256.New()
+	for _, name := range names {
+		sum.Write([]byte(name))
+		sum.Write(files[name])
+	}
+	digest := sum.Sum([]byte(packDescription(french)))
+	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":%q,"uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, packDescription(french), uuidOf(digest, "header"), uuidOf(digest, "module"))
+	files["manifest.json"] = []byte(manifest)
+	names = append(names, "manifest.json")
+	sort.Strings(names)
 	var zipped bytes.Buffer
 	z := zip.NewWriter(&zipped)
-	for name, data := range files {
-		w, err := z.Create(name)
+	for _, name := range names {
+		// A fixed time: the same files make the same zip.
+		w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
 		if err != nil {
 			return nil, err
 		}
-		if _, err := w.Write(data); err != nil {
+		if _, err := w.Write(files[name]); err != nil {
 			return nil, err
 		}
 	}
@@ -869,6 +922,15 @@ func qrPack(message, server string, proxied, french bool) (*resource.Pack, error
 		return nil, err
 	}
 	return resource.Read(bytes.NewReader(zipped.Bytes()))
+}
+
+// uuidOf is a UUID drawn from a digest of the pack's content (and what it names).
+func uuidOf(digest []byte, what string) string {
+	h := sha256.Sum256(append(append([]byte{}, digest...), what...))
+	b := h[:16]
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // onlyOurForms makes the pack's forms apply to the gate's own forms only (their title is one
@@ -889,7 +951,7 @@ func onlyOurForms(screen []byte) ([]byte, error) {
 	}
 	factory["control_ids"] = map[string]any{
 		"long_form":   "@server_form.devhub_or_long_form",
-		"custom_form": "@server_form.devhub_or_custom_form",
+		"custom_form": "@server_form.custom_form",
 	}
 	shown := func(cond string) []any {
 		return []any{
@@ -897,41 +959,26 @@ func onlyOurForms(screen []byte) ([]byte, error) {
 			map[string]any{"binding_type": "view", "source_property_name": cond, "target_property_name": "#visible"},
 		}
 	}
-	either := func(ours, game, key string) map[string]any {
-		is := "(#title_text = '" + key + "')"
-		return map[string]any{
-			"type": "panel",
-			"size": []any{"100%", "100%"},
-			"controls": []any{
-				map[string]any{"devhub@server_form." + ours: map[string]any{"bindings": shown(is)}},
-				map[string]any{"game@server_form." + game: map[string]any{"bindings": shown("(not " + is + ")")}},
-			},
-		}
+	// Both of the gate's screens are long forms: the portal and the transfer screen.
+	portal, transfer := "(#title_text = 'devhub.title')", "(#title_text = 'devhub.transfer.title')"
+	ui["devhub_or_long_form"] = map[string]any{
+		"type": "panel",
+		"size": []any{"100%", "100%"},
+		"controls": []any{
+			map[string]any{"devhub@server_form.devhub_form": map[string]any{"bindings": shown(portal)}},
+			map[string]any{"transfer@server_form.devhub_transfer": map[string]any{"bindings": shown(transfer)}},
+			map[string]any{"game@server_form.long_form": map[string]any{"bindings": shown("(not (" + portal + " or " + transfer + "))")}},
+		},
 	}
-	ui["devhub_or_long_form"] = either("devhub_form", "long_form", "devhub.title")
-	ui["devhub_or_custom_form"] = either("devhub_transfer", "custom_form", "devhub.transfer.title")
 	return json.MarshalIndent(ui, "", "  ")
 }
 
-func newUUID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
-// packHook gives each connection its own pack: gophertunnel copies the listener's packs
-// for a connection right after the network listener's Accept returns, in the same
-// goroutine, so the pack set there is that player's.
+// packHook gives each player the gate's pack in their game's language.
 type packHook struct {
-	l    atomic.Pointer[minecraft.Listener]
-	msgs *messages
-	log  *slog.Logger
-	last []string // UUIDs of the packs set for the previous player
+	log *slog.Logger
 }
 
-// packDescription tells a player's two packs apart (`fetch`).
+// packDescription tells the gate's two packs apart (`fetch`).
 func packDescription(french bool) string {
 	if french {
 		return "DevHub fr"
@@ -939,8 +986,8 @@ func packDescription(french bool) string {
 	return "DevHub en"
 }
 
-// fetch keeps, of a player's two packs (one per language, `prepare`), the one in the game's
-// language, read at login.
+// fetch keeps, of the gate's two packs (one per language, `gatePacks`), the one in the
+// game's language, read at login.
 func (h *packHook) fetch(_ login.IdentityData, client login.ClientData, current []*resource.Pack) []*resource.Pack {
 	want := packDescription(strings.HasPrefix(strings.ToLower(client.LanguageCode), "fr"))
 	kept := current[:0]
@@ -953,38 +1000,17 @@ func (h *packHook) fetch(_ login.IdentityData, client login.ClientData, current 
 	return kept
 }
 
-func (h *packHook) prepare(networkID string) {
-	l := h.l.Load()
-	if l == nil {
-		return
-	}
-	for _, id := range h.last {
-		l.RemoveResourcePack(id)
-	}
-	h.last = nil
-	e := h.msgs.peekEntry(networkID)
-	proxied := false
-	if e.token != "" && (xboxChecked || !verifyXbox) {
-		upstream, open, _ := check(e.token)
-		// Straight to the game server, or to its world once open: the pack restyles only the
-		// gate's forms (« /logout » brings the portal back in the same connection).
-		proxied = open || upstream != ""
-		if open && e.text == "" {
-			return
-		}
-	}
-	// The game's language is known only at login: one pack per language, `fetch` keeps one.
+// gatePacks are the gate's packs, French and English.
+func gatePacks() ([]*resource.Pack, error) {
+	var packs []*resource.Pack
 	for _, french := range []bool{true, false} {
-		pack, err := qrPack(e.text, e.server, proxied, french)
+		p, err := gatePack(french)
 		if err != nil {
-			if h.log != nil && len(qrModules(e.text)) > 0 {
-				h.log.Warn("pack du portail impossible", "err", err)
-			}
-			return
+			return nil, err
 		}
-		l.AddResourcePack(pack)
-		h.last = append(h.last, pack.UUID().String())
+		packs = append(packs, p)
 	}
+	return packs, nil
 }
 
 // anonymous is the NetherNet network with the player's NetherNet identity
@@ -994,7 +1020,6 @@ func (h *packHook) prepare(networkID string) {
 // checks nobody: it only shows a message.
 type anonymous struct {
 	minecraft.NetherNet
-	hook *packHook
 }
 
 func (n anonymous) Listen(address string) (minecraft.NetworkListener, error) {
@@ -1002,12 +1027,11 @@ func (n anonymous) Listen(address string) (minecraft.NetworkListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return anonymousListener{l, n.hook}, nil
+	return anonymousListener{l}, nil
 }
 
 type anonymousListener struct {
 	minecraft.NetworkListener
-	hook *packHook
 }
 
 func (l anonymousListener) Accept() (net.Conn, error) {
@@ -1018,9 +1042,6 @@ func (l anonymousListener) Accept() (net.Conn, error) {
 	nc, ok := c.(*nethernet.Conn)
 	if !ok {
 		return c, nil
-	}
-	if a, ok := nc.RemoteAddr().(*nethernet.Addr); ok && l.hook != nil {
-		l.hook.prepare(a.NetworkID)
 	}
 	return anonymousConn{nc}, nil
 }
