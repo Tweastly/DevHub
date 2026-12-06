@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 	"io"
 	"log/slog"
@@ -63,6 +64,7 @@ var gameData = minecraft.GameData{
 type joined struct {
 	name, xuid string
 	spawned    bool
+	selfSigned string // the self-signed ID: an offline server finds the player's data by it
 }
 
 // fakeGame is a game server in offline mode (gophertunnel, NetherNet), as BDS with
@@ -104,10 +106,10 @@ func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
 				defer conn.Close()
 				id := conn.IdentityData()
 				if err := conn.StartGameTimeout(gameData, 10*time.Second); err != nil {
-					ch <- joined{id.DisplayName, id.XUID, false}
+					ch <- joined{id.DisplayName, id.XUID, false, conn.ClientData().SelfSignedID}
 					return
 				}
-				ch <- joined{id.DisplayName, id.XUID, true}
+				ch <- joined{id.DisplayName, id.XUID, true, conn.ClientData().SelfSignedID}
 				_ = conn.WritePacket(&packet.AvailableCommands{})
 				_ = conn.WritePacket(&packet.SetActorData{EntityRuntimeID: gameData.EntityRuntimeID, Tick: 1})
 				_ = conn.WritePacket(&packet.LevelChunk{Position: protocol.ChunkPos{0, 1}, SubChunkCount: 0, RawPayload: []byte{0}})
@@ -215,6 +217,9 @@ func startGate(t *testing.T) string {
 }
 
 // player joins the gate as the game does, with their name and XUID.
+// deviceID is the test player's game's own self-signed ID.
+const deviceID = "6f1b3a52-9c1e-4d2a-8b7e-3f0c5d9a1e24"
+
 func player(t *testing.T, gate string) *minecraft.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -231,6 +236,7 @@ func player(t *testing.T, gate string) *minecraft.Conn {
 	network := minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{Identity: id}}
 	conn, err := minecraft.Dialer{
 		IdentityData:        login.IdentityData{DisplayName: "Steve", XUID: "2535400000000001"},
+		ClientData:          login.ClientData{SelfSignedID: deviceID},
 		KeepXBLIdentityData: true,
 	}.DialContextNetwork(ctx, network, "http://"+gate)
 	if err != nil {
@@ -312,6 +318,11 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 		if !strings.HasPrefix(j.name, "DevHub") || j.xuid != "" {
 			t.Fatalf("the probe logged in as %q (XUID %q)", j.name, j.xuid)
 		}
+		// With the player's self-signed ID, an offline server takes the probe for the player:
+		// it loads their data, then saves it as an empty player's when the probe leaves.
+		if j.selfSigned == deviceID || j.selfSigned == playerID(login.IdentityData{XUID: "2535400000000001"}) {
+			t.Fatal("the probe logs in as the player (their self-signed ID)")
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the gate didn't read the game server's world")
 	}
@@ -365,6 +376,10 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 	case j := <-seen:
 		if j.name != "Steve" || j.xuid != "2535400000000001" || !j.spawned {
 			t.Fatalf("the game server got %+v", j)
+		}
+		// The account's own ID, the same on every device and at every entry.
+		if want := playerID(login.IdentityData{XUID: "2535400000000001"}); want == "" || j.selfSigned != want {
+			t.Fatalf("the game server saw the self-signed ID %q, not the account's %q", j.selfSigned, want)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the game server saw nobody")
@@ -546,6 +561,12 @@ func TestAPlayerAlwaysLogsInWithTheSameKey(t *testing.T) {
 	}
 	if !a1.Curve.IsOnCurve(a1.X, a1.Y) {
 		t.Fatal("not a valid key")
+	}
+	if id := playerID(login.IdentityData{XUID: "2535400000000001"}); id == "" || id != playerID(login.IdentityData{XUID: "2535400000000001"}) || id == playerID(login.IdentityData{XUID: "2535400000000002"}) {
+		t.Fatal("the self-signed ID isn't the account's own")
+	}
+	if _, err := uuid.Parse(playerID(login.IdentityData{XUID: "2535400000000001"})); err != nil {
+		t.Fatal(err)
 	}
 	sig, err := ecdsa.SignASN1(rand.Reader, a1, make([]byte, 48))
 	if err != nil || !ecdsa.VerifyASN1(&a1.PublicKey, make([]byte, 48), sig) {
