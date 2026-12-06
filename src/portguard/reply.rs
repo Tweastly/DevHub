@@ -22,6 +22,17 @@ pub struct Refusal {
     pub mysql: bool,
     /// The language of the message, chosen for the project (`Lang::of`).
     pub lang: Lang,
+    /// What the Java menu asks about this address while the player waits.
+    pub watch: Option<Watch>,
+}
+
+/// The refused address, watched while a Java player waits on the menu (`java`).
+#[derive(Clone)]
+pub struct Watch {
+    /// Whether the address has been opened since.
+    pub open: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Called just before the game is sent back: its next connection is a transfer.
+    pub transferring: std::sync::Arc<dyn Fn() + Send + Sync>,
 }
 
 /// Language of the refusals: the game doesn't say the player's before DevHub answers, so the
@@ -558,6 +569,7 @@ mod tests {
             qr: "HTTPS://DEV.EXAMPLE.COM/A/K7F3QZ2M".into(),
             mysql: false,
             lang: Lang::Fr,
+            watch: None,
         }
     }
 
