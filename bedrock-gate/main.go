@@ -153,6 +153,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 	if err != nil {
 		return fmt.Errorf("identity key: %w", err)
 	}
+	gateKey = key
 	udpConn, err := net.ListenPacket("udp4", udpAddr)
 	if err != nil {
 		return fmt.Errorf("listen UDP: %w", err)
