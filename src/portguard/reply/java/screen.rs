@@ -34,13 +34,17 @@ const W: f32 = L + G + CARD;
 /// Bedrock, then an unseen button under the card (without it the game would centre the two
 /// buttons under the whole menu), and on a row of its own, centred under the whole menu
 /// like Bedrock's foot, « Protégé par DevHub » alone (choices of Mathéo). Those two have no
-/// action (the game greys them out: no click, no sound), and their label starts with
-/// `MASK`, the menu's background as big as the button, so only the text shows.
+/// action (a click does nothing), and their label starts with `MASK`, the menu's background
+/// a little wider than the button, so only the text shows.
 const BUTTON_GAP: f32 = 2.0;
 const BUTTON: f32 = (L + G - 2.0 * BUTTON_GAP) / 2.0;
 const CLOSE_W: f32 = BUTTON;
 const FOOT_W: f32 = CARD;
 const MASK: char = '\u{E00A}';
+/// The mask overlaps its button by 2 on each side: the label does not start exactly where
+/// DevHub counts, and the button's left edge showed (orange under the pointer, seen in 26.3:
+/// a button without action is still drawn as a live one).
+const MASK_W: f32 = FOOT_W + 4.0;
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -388,7 +392,7 @@ fn glyph(c: char) -> Option<Glyph> {
         // Behind a button's label: the whole button.
         MASK => Glyph {
             file: "mask",
-            w: FOOT_W,
+            w: MASK_W,
             h: 20.0,
             ascent: 13,
         },
@@ -704,7 +708,7 @@ pub fn lang_file(french: bool) -> Vec<u8> {
     let label = Font::Sans.width(text_of("devhub.open", french));
     m.insert(OPEN_BG.into(), open_bg(label).into());
     let foot = Font::Sans.width(text_of("devhub.footer", french));
-    m.insert(FOOT_BG.into(), behind(MASK, FOOT_W, foot).into());
+    m.insert(FOOT_BG.into(), behind(MASK, MASK_W, foot).into());
     Value::Object(m).to_string().into_bytes()
 }
 
@@ -950,7 +954,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
             {
-                "label": { "text": behind(MASK, FOOT_W, 0.0), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
+                "label": { "text": behind(MASK, MASK_W, 0.0), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
                 "width": FOOT_W as i32,
             },
             {
@@ -1068,7 +1072,7 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
     );
     add(
         "assets/devhub/textures/font/mask.png",
-        solid_png(FOOT_W as usize, 20, Some("#121212")),
+        solid_png(MASK_W as usize, 20, Some("#121212")),
     );
     add(
         "assets/devhub/textures/font/busy.png",
