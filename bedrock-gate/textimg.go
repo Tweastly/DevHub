@@ -184,8 +184,10 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 			files[buttonText(key)+".png"] = data
 		}
 		// While the player waits for their access, the first button shows the pack's
-		// spinner (`devhub_button_spin`) and no text: its text names an empty image.
-		files[buttonText("wait")+".png"] = emptyPNG()
+		// spinner (`devhub_button_spin`) for 3 s, then its text again
+		// (`devhub_button_label_wait`), in the game itself: closing and sending the form
+		// again showed the world for a few frames.
+		files[buttonText("wait")+".png"] = files[buttonText("open")+".png"]
 		return keep(map[string]any{
 			"type":       "image",
 			"size":       []any{"100% - 8px", 10},
@@ -195,6 +197,15 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 				"binding_name_override":   "#texture",
 				"binding_type":            "collection",
 				"binding_collection_name": "form_buttons",
+			}, map[string]any{
+				"binding_name":            "#form_button_text",
+				"binding_type":            "collection",
+				"binding_collection_name": "form_buttons",
+			}, map[string]any{
+				// Waiting, the spinner then `devhub_button_label_wait` take its place.
+				"binding_type":         "view",
+				"source_property_name": "(not (#form_button_text = '" + buttonText("wait") + "'))",
+				"target_property_name": "#visible",
 			}},
 		}, "color", "layer", "anchor_from", "anchor_to", "offset"), nil
 	}
@@ -232,11 +243,4 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 		}
 	}
 	return keep(img, "anchor_from", "anchor_to", "offset"), nil
-}
-
-// emptyPNG is a fully transparent image.
-func emptyPNG() []byte {
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
-	return buf.Bytes()
 }

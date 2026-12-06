@@ -44,7 +44,6 @@ func TestMain(m *testing.M) {
 	go devhub.serve(l)
 	control = l.Addr().String()
 	recheck = 500 * time.Millisecond
-	spinShown = time.Second
 	os.Exit(m.Run())
 }
 
@@ -366,20 +365,6 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 	readUntil(t, conn, "the form with the spinner", func(pk packet.Packet) bool {
 		f, ok := pk.(*packet.ModalFormRequest)
 		return ok && strings.Contains(string(f.FormData), "textures/devhub/t/button_wait")
-	})
-	// Still closed a moment later: the spinner's form is closed (the game answers it) and
-	// the button reads « J'ai ouvert l'accès » again.
-	readUntil(t, conn, "the spinner's form closed", func(pk packet.Packet) bool {
-		_, ok := pk.(*packet.ClientBoundCloseForm)
-		return ok
-	})
-	// As a game does: its input (every tick) before the closed form's answer.
-	_ = conn.WritePacket(&packet.PlayerAuthInput{Tick: 1})
-	time.Sleep(100 * time.Millisecond)
-	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
-	readUntil(t, conn, "the form with the button again", func(pk packet.Packet) bool {
-		f, ok := pk.(*packet.ModalFormRequest)
-		return ok && strings.Contains(string(f.FormData), "textures/devhub/t/button_open")
 	})
 	d.set(true)
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, ResponseData: protocol.Option([]byte("0"))})

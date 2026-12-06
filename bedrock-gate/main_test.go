@@ -121,6 +121,24 @@ func TestTheQRPack(t *testing.T) {
 			t.Fatalf("%s: %v", m, err)
 		}
 	}
+	// Waiting, the button's text comes back in the game after the spinner (3 s), without the
+	// form closed and sent again: the same image as « J'ai ouvert l'accès ».
+	read := func(name string) []byte {
+		f, err := z.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(f)
+		return b
+	}
+	if !bytes.Equal(read("textures/devhub/t/button_wait.png"), read("textures/devhub/t/button_open.png")) {
+		t.Fatal("waiting, the button's text isn't « J'ai ouvert l'accès »")
+	}
+	for _, want := range []string{`"alpha": "@server_form.devhub_spin_hold"`, `"alpha": "@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))"} {
+		if !strings.Contains(string(ui), want) {
+			t.Fatalf("the form has no %s", want)
+		}
+	}
 	// Each game reads the texts in its language: French for French, English otherwise.
 	for file, want := range map[string]string{"texts/fr_FR.lang": "devhub.title=Serveur privé", "texts/fr_CA.lang": "devhub.step1=Ouvre ce lien", "texts/en_US.lang": "devhub.title=Private server", "texts/de_DE.lang": "devhub.close=Close"} {
 		f, err := z.Open(file)

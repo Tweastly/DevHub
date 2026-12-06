@@ -308,11 +308,6 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			_, open, _ := check(token)
 			return open
 		})
-		if answered == spinOver {
-			// Still closed after a few seconds: the button reads « J'ai ouvert l'accès » again.
-			waiting = false
-			continue
-		}
 		if answered == autoOpened {
 			log.Info("accès ouvert pendant le formulaire : entrée automatique")
 		} else if answered != opened {
@@ -325,7 +320,8 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			log.Warn("DevHub ne répond pas", "err", err)
 		}
 		if !open {
-			// The button turns into a spinner until the access opens (then in by itself).
+			// The button turns into a spinner for 3 s, then reads « J'ai ouvert l'accès »
+			// again, all in the pack (no form closed and sent again: the world showed).
 			log.Info("accès pas encore ouvert : bouton en attente")
 			waiting = true
 			continue
