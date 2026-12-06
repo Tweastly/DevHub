@@ -426,7 +426,9 @@ func revealWhenLoaded(player, server *minecraft.Conn, unhide func()) (func(pk pa
 	return func(pk packet.Packet) {
 		switch pk.(type) {
 		case *packet.LevelChunk, *packet.SubChunk:
-			first.Do(func() { time.AfterFunc(1500*time.Millisecond, reveal) })
+			// The curtain stops being drawn now: it is gone when the world shows (it can't be
+			// cut short, and held over the game server's world for seconds).
+			first.Do(func() { unhide(); time.AfterFunc(1500*time.Millisecond, reveal) })
 		}
 	}, done.Load
 }
