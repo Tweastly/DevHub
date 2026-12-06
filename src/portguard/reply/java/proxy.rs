@@ -17,7 +17,7 @@
 use super::super::{mc_string, varint, Reader, Refusal};
 use super::minecraft_disconnect;
 use super::wire::Packets;
-use super::{c_show_dialog, end, farewell, nbt, portal, screen, shifted, Portal};
+use super::{c_show_dialog, end, farewell, nbt, portal, screen, Portal};
 use openssl::pkey::Private;
 use openssl::rsa::{Padding, Rsa};
 use serde_json::{json, Value};
