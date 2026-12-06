@@ -289,9 +289,11 @@ async fn answer(st: &AppState, line: &str) -> String {
         (_, Some(id)) => (true, id),
         _ => return "CLOSED".into(),
     };
+    // "LOGOUT <ticket> <code>": the code of the portal's link, kept valid.
+    let (id, code) = id.trim().split_once(' ').unwrap_or((id.trim(), ""));
     let found = {
         let mut all = TICKETS.lock().unwrap();
-        all.get_mut(id.trim()).map(|k| {
+        all.get_mut(id).map(|k| {
             k.used = Instant::now();
             (k.ip, k.target.clone())
         })
@@ -300,6 +302,9 @@ async fn answer(st: &AppState, line: &str) -> String {
         return "CLOSED".into();
     };
     if logout {
+        if !code.is_empty() {
+            super::renew_code(code, ip, &t.unit);
+        }
         let c = st.db.lock().unwrap();
         if db::port_access_close(&c, &super::ip_key(ip), &t.unit) {
             db::audit(

@@ -272,8 +272,14 @@ func TestAnOpenPlayerPlaysThroughTheGate(t *testing.T) {
 	d.reset(true, game)
 	gate := startGate(t)
 	conn := player(t, gate)
-	if len(conn.ResourcePacks()) != 0 {
-		t.Fatal("an open player gets none of the gate's packs")
+	// The gate's pack comes for the portal that « /logout » brings back, and it leaves the
+	// game server alone: no font, its forms untouched (only the gate's are restyled).
+	for _, p := range conn.ResourcePacks() {
+		for name := range packContents(t, p) {
+			if strings.HasPrefix(name, "font/") {
+				t.Fatalf("an open player's pack changes the game's font (%s)", name)
+			}
+		}
 	}
 	if got := conn.GameData().WorldName; got != gameData.WorldName {
 		t.Fatalf("the player is in %q, not in the game server's world", got)
@@ -504,19 +510,22 @@ func TestLogoutClosesTheAccessAndGoesBackToThePortal(t *testing.T) {
 		return false
 	})
 	_ = conn.WritePacket(&packet.CommandRequest{CommandLine: "/logout", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer}})
-	readUntil(t, conn, "the transfer to the portal", func(pk packet.Packet) bool {
-		tr, ok := pk.(*packet.Transfer)
-		if ok {
-			host, port, _ := net.SplitHostPort(gate)
-			if tr.Address != host || fmt.Sprint(tr.Port) != port {
-				t.Fatalf("sent to %s:%d, not to the address the player typed (%s)", tr.Address, tr.Port, gate)
-			}
+	// The portal, in the same connection: no transfer (the game's loading screens).
+	readUntil(t, conn, "the portal's form", func(pk packet.Packet) bool {
+		if _, ok := pk.(*packet.Transfer); ok {
+			t.Fatal("the player is transferred to the portal")
 		}
+		_, ok := pk.(*packet.ModalFormRequest)
 		return ok
 	})
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.logouts != 1 || d.open {
-		t.Fatalf("the access wasn't closed (%d logouts, open %v)", d.logouts, d.open)
+	logouts, open := d.logouts, d.open
+	d.mu.Unlock()
+	if logouts != 1 || open {
+		t.Fatalf("the access wasn't closed (%d logouts, open %v)", logouts, open)
 	}
+	// Opened again: back in the game, still in the same connection.
+	d.set(true)
+	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
 }
+

@@ -245,10 +245,10 @@ func admit(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, e entr
 		}
 		switch {
 		case open:
-			proxyDirect(log, l, conn, upstream, e.token, e.server)
+			proxyDirect(log, l, conn, e.text, upstream, e.token, e.server)
 			return
 		case upstream != "":
-			data, err := probe(upstream, conn)
+			data, err := probeCached(upstream, conn)
 			if err == nil {
 				turnAwayThenSwitch(log, l, conn, e.text, e.token, e.server, data)
 				return
@@ -837,10 +837,12 @@ func (h *packHook) prepare(networkID string) {
 	proxied := false
 	if e.token != "" && (xboxChecked || !verifyXbox) {
 		upstream, open, _ := check(e.token)
-		if open {
-			return // straight to the game server: none of the gate's screens, no pack
+		// Straight to the game server, or to its world once open: the pack restyles only the
+		// gate's forms (« /logout » brings the portal back in the same connection).
+		proxied = open || upstream != ""
+		if open && e.text == "" {
+			return
 		}
-		proxied = upstream != ""
 	}
 	pack, err := qrPack(e.text, e.server, proxied)
 	if err != nil {
