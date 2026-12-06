@@ -244,12 +244,12 @@ func admit(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, e entr
 		}
 		switch {
 		case open:
-			proxyDirect(log, l, conn, upstream, e.token)
+			proxyDirect(log, l, conn, upstream, e.token, e.server)
 			return
 		case upstream != "":
 			data, err := probe(upstream, conn)
 			if err == nil {
-				turnAwayThenSwitch(log, l, conn, e.text, e.token, data)
+				turnAwayThenSwitch(log, l, conn, e.text, e.token, e.server, data)
 				return
 			}
 			log.Warn("serveur de jeu injoignable", "err", err)

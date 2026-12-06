@@ -57,6 +57,12 @@ var recheck = 10 * time.Second
 // "CLOSED <host:port>" (refused, the game server is behind the gate) or "CLOSED" (not a
 // game server the gate fronts: the player gets the message and the transfer, as before).
 func check(token string) (upstream string, open bool, err error) {
+	return ask("CHECK", token)
+}
+
+// ask sends DevHub one request about a ticket: CHECK, or LOGOUT (closes the address's access
+// first); both answer as CHECK does.
+func ask(verb, token string) (upstream string, open bool, err error) {
 	if control == "" || token == "" {
 		return "", false, errors.New("no DevHub to ask")
 	}
@@ -66,7 +72,7 @@ func check(token string) (upstream string, open bool, err error) {
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := fmt.Fprintf(c, "CHECK %s\n", token); err != nil {
+	if _, err := fmt.Fprintf(c, "%s %s\n", verb, token); err != nil {
 		return "", false, err
 	}
 	line, err := bufio.NewReader(c).ReadString('\n')
@@ -144,7 +150,7 @@ func probeName() string {
 }
 
 // proxyDirect lets an open player straight into the game server, through the gate.
-func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, upstream, token string) {
+func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, upstream, token, portal string) {
 	defer player.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -166,13 +172,13 @@ func proxyDirect(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn
 		return
 	}
 	log.Info("joueur relayé vers le serveur de jeu", "joueur", player.IdentityData().DisplayName)
-	relay(log, l, player, server, swap{}, token, nil)
+	relay(log, l, player, server, swap{}, token, portal, nil)
 }
 
 // turnAwayThenSwitch is a refused player's way in when the gate is the game server's
 // proxy: the gate's world (the game server's data), the form, then, once their access is
 // open, the game server's world in the same connection.
-func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token string, data minecraft.GameData) {
+func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn, message, token, portal string, data minecraft.GameData) {
 	defer player.Close()
 	world := data
 	world.WorldName = "DevHub"
@@ -216,9 +222,15 @@ func turnAwayThenSwitch(log *slog.Logger, l *minecraft.Listener, player *minecra
 			runtime: [2]uint64{real.EntityRuntimeID, world.EntityRuntimeID},
 			unique:  [2]int64{real.EntityUniqueID, world.EntityUniqueID},
 		}
+		log.Info("bascule", "monde porte", fmt.Sprintf("entité %d/%d mode %d/%d perm %d", world.EntityUniqueID, world.EntityRuntimeID, world.PlayerGameMode, world.WorldGameMode, world.PlayerPermissions),
+			"monde jeu", fmt.Sprintf("entité %d/%d mode %d/%d perm %d", real.EntityUniqueID, real.EntityRuntimeID, real.PlayerGameMode, real.WorldGameMode, real.PlayerPermissions))
 		switchWorld(player, world, real)
 		log.Info("joueur passé dans le monde du serveur de jeu, sans transfert", "joueur", player.IdentityData().DisplayName)
-		relay(log, l, player, server, ids, token, revealWhenLoaded(player))
+		// The game server holds a player as loading until their game says its loading screen
+		// is over (the player's own went to the gate): no abilities, no blocks broken.
+		_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
+		_ = server.Flush()
+		relay(log, l, player, server, ids, token, portal, revealWhenLoaded(player, server))
 		return
 	}
 }
@@ -249,10 +261,12 @@ func switchWorld(player *minecraft.Conn, gate, real minecraft.GameData) {
 
 // revealWhenLoaded closes the gate's screen and shows the world once the game server has
 // sent its first chunks and a moment has passed for the game to draw them (8 s at most).
-func revealWhenLoaded(player *minecraft.Conn) func(pk packet.Packet) {
+func revealWhenLoaded(player, server *minecraft.Conn) func(pk packet.Packet) {
 	var once sync.Once
 	reveal := func() {
 		once.Do(func() {
+			_ = server.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd})
+			_ = server.Flush()
 			_ = player.WritePacket(&packet.ClientBoundCloseForm{})
 			_ = player.WritePacket(&packet.CameraInstruction{Clear: protocol.Option(true)})
 			_ = player.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
@@ -278,9 +292,12 @@ func revealWhenLoaded(player *minecraft.Conn) func(pk packet.Packet) {
 }
 
 // relay carries the game both ways until either side ends, or the access ends (asked every
-// `recheck`). `seen` (optional) looks at what the game server sends.
-func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token string, seen func(packet.Packet)) {
+// `recheck`). `seen` (optional) looks at what the game server sends. The player's « /logout »
+// never reaches the game server: their access closes and they go back to the portal (the
+// address they typed, `portal`).
+func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Conn, ids swap, token, portal string, seen func(packet.Packet)) {
 	done := make(chan string, 3)
+	tr := newTrace(log, 20*time.Second)
 	go func() {
 		for {
 			pk, err := server.ReadPacket()
@@ -295,6 +312,10 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 			}
 			if seen != nil {
 				seen(pk)
+			}
+			tr.note("serveur", pk)
+			if c, ok := pk.(*packet.AvailableCommands); ok {
+				withLogout(c)
 			}
 			ids.apply(pk)
 			if err := player.WritePacket(pk); err != nil {
@@ -312,6 +333,14 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 			}
 			if r, ok := pk.(*packet.ModalFormResponse); ok && (r.FormID == formID || r.FormID == transferID) {
 				continue // the gate's own forms, closed by the switch
+			}
+			tr.note("joueur", pk)
+			if c, ok := pk.(*packet.CommandRequest); ok && isLogout(c.CommandLine) {
+				if _, _, err := ask("LOGOUT", token); err != nil {
+					log.Warn("DevHub ne répond pas", "err", err)
+				}
+				done <- "logout"
+				return
 			}
 			ids.apply(pk)
 			if err := server.WritePacket(pk); err != nil {
@@ -331,6 +360,15 @@ func relay(log *slog.Logger, l *minecraft.Listener, player, server *minecraft.Co
 	}()
 	why := <-done
 	switch why {
+	case "logout":
+		log.Info("/logout : accès fermé, retour au portail", "joueur", player.IdentityData().DisplayName)
+		if portal == "" || !transfer(player, portal) {
+			goodbye(player, "")
+		} else {
+			_ = player.Flush()
+			time.Sleep(2 * time.Second) // let the game read the transfer
+			_ = player.Close()
+		}
 	case "closed":
 		log.Info("accès terminé : partie coupée", "joueur", player.IdentityData().DisplayName)
 		_ = player.Close()
@@ -408,4 +446,69 @@ func entityField(name string) bool {
 	}
 	return strings.Contains(name, "RuntimeID") || strings.Contains(name, "UniqueID") ||
 		strings.HasSuffix(name, "EntityID") || strings.HasSuffix(name, "ActorID")
+}
+
+// trace notes, for the first moments of a relayed game, which packets go each way (counted
+// by type, written once) and the player's abilities and game mode as the game server sends
+// them: what the game is told it may do.
+type trace struct {
+	mu     sync.Mutex
+	log    *slog.Logger
+	counts map[string]map[string]int
+	open   bool
+}
+
+func newTrace(log *slog.Logger, d time.Duration) *trace {
+	t := &trace{log: log, counts: map[string]map[string]int{}, open: true}
+	time.AfterFunc(d, t.write)
+	return t
+}
+
+func (t *trace) note(from string, pk packet.Packet) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.open {
+		return
+	}
+	if t.counts[from] == nil {
+		t.counts[from] = map[string]int{}
+	}
+	t.counts[from][strings.TrimPrefix(fmt.Sprintf("%T", pk), "*packet.")]++
+	switch pk := pk.(type) {
+	case *packet.UpdateAbilities:
+		t.log.Info("droits du joueur", "de", from, "entité", pk.AbilityData.EntityUniqueID, "permissions", pk.AbilityData.PlayerPermissions, "couches", len(pk.AbilityData.Layers))
+	case *packet.SetPlayerGameType:
+		t.log.Info("mode de jeu", "de", from, "mode", pk.GameType)
+	case *packet.UpdatePlayerGameType:
+		t.log.Info("mode de jeu", "de", from, "mode", pk.GameType, "entité", pk.PlayerUniqueID)
+	}
+}
+
+func (t *trace) write() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.open = false
+	for from, c := range t.counts {
+		t.log.Info("paquets après l'entrée", "de", from, "types", fmt.Sprint(c))
+	}
+}
+
+// isLogout says if a command line is « /logout ».
+func isLogout(line string) bool {
+	return strings.EqualFold(strings.TrimSpace(line), "/logout")
+}
+
+// withLogout adds « /logout » to the game server's commands, for the game to offer it.
+func withLogout(c *packet.AvailableCommands) {
+	for _, cmd := range c.Commands {
+		if cmd.Name == "logout" {
+			return
+		}
+	}
+	c.Commands = append(c.Commands, protocol.Command{
+		Name:          "logout",
+		Description:   "DevHub : se déconnecter et revenir au portail / sign out and go back to the portal",
+		AliasesOffset: ^uint32(0), // no aliases
+		Overloads:     []protocol.CommandOverload{{}},
+	})
 }

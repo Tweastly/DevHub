@@ -108,6 +108,7 @@ func fakeGame(t *testing.T) (addr string, seen <-chan joined) {
 					return
 				}
 				ch <- joined{id.DisplayName, id.XUID, true}
+				_ = conn.WritePacket(&packet.AvailableCommands{})
 				_ = conn.WritePacket(&packet.SetActorData{EntityRuntimeID: gameData.EntityRuntimeID, Tick: 1})
 				_ = conn.WritePacket(&packet.LevelChunk{Position: protocol.ChunkPos{0, 1}, SubChunkCount: 0, RawPayload: []byte{0}})
 				_ = conn.WritePacket(&packet.Text{TextType: packet.TextTypeRaw, Message: "bienvenue sur le jeu"})
@@ -138,6 +139,7 @@ type fakeDevHub struct {
 	mu       sync.Mutex
 	open     bool
 	upstream string
+	logouts  int
 }
 
 var devhub = &fakeDevHub{}
@@ -167,6 +169,11 @@ func (d *fakeDevHub) serve(l net.Listener) {
 			word := "CLOSED"
 			if d.open {
 				word = "OPEN"
+			}
+			if strings.TrimSpace(line) == "LOGOUT jeton-du-joueur" {
+				d.open = false
+				d.logouts++
+				line = "CHECK jeton-du-joueur"
 			}
 			if strings.TrimSpace(line) == "CHECK jeton-du-joueur" {
 				fmt.Fprintf(c, "%s %s\n", word, d.upstream)
@@ -424,4 +431,43 @@ func packContents(t *testing.T, p *resource.Pack) map[string][]byte {
 		_ = r.Close()
 	}
 	return files
+}
+
+// « /logout » in game closes the player's access and sends them back to the portal; the
+// game offers the command, and the game server never sees it.
+func TestLogoutClosesTheAccessAndGoesBackToThePortal(t *testing.T) {
+	game, _ := fakeGame(t)
+	d := devhub
+	d.reset(true, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	readUntil(t, conn, "the commands with /logout", func(pk packet.Packet) bool {
+		c, ok := pk.(*packet.AvailableCommands)
+		if !ok {
+			return false
+		}
+		for _, cmd := range c.Commands {
+			if cmd.Name == "logout" {
+				return true
+			}
+		}
+		t.Fatal("the game isn't offered /logout")
+		return false
+	})
+	_ = conn.WritePacket(&packet.CommandRequest{CommandLine: "/logout", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer}})
+	readUntil(t, conn, "the transfer to the portal", func(pk packet.Packet) bool {
+		tr, ok := pk.(*packet.Transfer)
+		if ok {
+			host, port, _ := net.SplitHostPort(gate)
+			if tr.Address != host || fmt.Sprint(tr.Port) != port {
+				t.Fatalf("sent to %s:%d, not to the address the player typed (%s)", tr.Address, tr.Port, gate)
+			}
+		}
+		return ok
+	})
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.logouts != 1 || d.open {
+		t.Fatalf("the access wasn't closed (%d logouts, open %v)", d.logouts, d.open)
+	}
 }

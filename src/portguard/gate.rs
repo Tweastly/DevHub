@@ -19,7 +19,7 @@
 //! game server is reached by no one else: its joins all come through DevHub.
 
 use super::Target;
-use crate::{docker, AppState};
+use crate::{db, docker, AppState};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::process::Stdio;
@@ -280,10 +280,14 @@ pub fn ticket(ip: IpAddr, t: &Target) -> String {
     id
 }
 
-/// The answer to the gate's "CHECK <ticket>".
+/// The answer to the gate's "CHECK <ticket>", or to "LOGOUT <ticket>" (the player typed
+/// « /logout » in game: their address's access closes, then the answer is the CHECK's).
 async fn answer(st: &AppState, line: &str) -> String {
-    let Some(id) = line.trim().strip_prefix("CHECK ") else {
-        return "CLOSED".into();
+    let line = line.trim();
+    let (logout, id) = match (line.strip_prefix("CHECK "), line.strip_prefix("LOGOUT ")) {
+        (Some(id), _) => (false, id),
+        (_, Some(id)) => (true, id),
+        _ => return "CLOSED".into(),
     };
     let found = {
         let mut all = TICKETS.lock().unwrap();
@@ -295,6 +299,17 @@ async fn answer(st: &AppState, line: &str) -> String {
     let Some((ip, t)) = found else {
         return "CLOSED".into();
     };
+    if logout {
+        let c = st.db.lock().unwrap();
+        if db::port_access_close(&c, &super::ip_key(ip), &t.unit) {
+            db::audit(
+                &c,
+                "joueur (/logout)",
+                "port-access-revoke",
+                &format!("{} ← {}", t.unit, super::ip_key(ip)),
+            );
+        }
+    }
     let open = super::allowed(st, ip, &t.unit);
     match super::upstream(st, &t, false).await {
         Some(addr) if open => format!("OPEN {addr}"),
