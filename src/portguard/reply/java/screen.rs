@@ -1001,6 +1001,9 @@ pub fn lang_file(french: bool) -> Vec<u8> {
     m.insert(OPEN_BG.into(), open_bg(label).into());
     let foot = Font::Sans.width(text_of("devhub.footer", french));
     m.insert(FOOT_BG.into(), behind(MASK, MASK_W, foot).into());
+    // The game's tooltip on the hidden ⚠ button: empty (language files of every namespace
+    // are merged, ours come after the game's).
+    m.insert("menu.custom_screen_info.tooltip".into(), "".into());
     Value::Object(m).to_string().into_bytes()
 }
 
@@ -1658,6 +1661,14 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             solid_png(20, 20, None),
         );
     }
+    // Its tooltip on hover (« Ceci est un écran personnalisé… »): no text (the language
+    // files below) and no box, Mathéo wants it gone; no other tooltip shows at the gate.
+    for name in ["background", "frame"] {
+        add(
+            &format!("assets/minecraft/textures/gui/sprites/tooltip/{name}.png"),
+            solid_png(100, 100, None),
+        );
+    }
     let (fr, en) = (lang_file(true), lang_file(false));
     add("assets/devhub/lang/en_us.json", en);
     for l in ["fr_fr", "fr_ca", "fr_be", "fr_ch"] {
@@ -2178,6 +2189,8 @@ mod tests {
             "assets/minecraft/textures/gui/sprites/widget/button.png.mcmeta",
             "assets/minecraft/textures/gui/sprites/dialog/warning_button.png",
             "assets/minecraft/textures/gui/sprites/dialog/warning_button_highlighted.png",
+            "assets/minecraft/textures/gui/sprites/tooltip/background.png",
+            "assets/minecraft/textures/gui/sprites/tooltip/frame.png",
             "assets/devhub/lang/fr_fr.json",
         ] {
             assert!(names.contains(&n), "{n}");
