@@ -72,6 +72,24 @@ impl Qr {
         out
     }
 
+    /// Greyscale PNG, `module` pixels per module, light margin included (the Bedrock gate's
+    /// card, `/a/<code>/b/qr.png`: drawn without smoothing by the game).
+    pub fn png_modules(&self, module: usize) -> Vec<u8> {
+        let size = self.width * module;
+        let mut raw = Vec::with_capacity(size * (size + 1));
+        for y in 0..size {
+            raw.push(0); // filter: none
+            for x in 0..size {
+                raw.push(if self.dark(x / module, y / module) {
+                    0
+                } else {
+                    255
+                });
+            }
+        }
+        png(size as u32, size as u32, &raw)
+    }
+
     /// 64×64 greyscale PNG (Minecraft's server icon), modules as large as fit, centred.
     pub fn png64(&self) -> Vec<u8> {
         const SIZE: usize = 64;
