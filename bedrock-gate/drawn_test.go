@@ -374,3 +374,44 @@ func TestTheWaitingFormIsNotAnimated(t *testing.T) {
 		t.Fatalf("spinner fade-in %v", in)
 	}
 }
+
+// « Nouveau code dans 9:12 »: one normal space between « dans » and the first digit, as on
+// Java, whatever the number of digits. Each minute's frame is the whole text up to the
+// minutes, right-aligned: nothing empty between the text and the digits. Mathéo's ask.
+func TestTheCountdownTextTouchesItsDigits(t *testing.T) {
+	texts := formLang("", "", true)
+	files := map[string][]byte{}
+	if _, err := drawnCountdown(texts, files, map[string]any{}, 900); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["textures/devhub/t/renew.png"]; ok {
+		t.Fatal("the text is still apart from the minutes")
+	}
+	strip, err := png.Decode(bytes.NewReader(files["textures/devhub/t/timer_m.png"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw := strip.Bounds().Dx()
+	fh := strip.Bounds().Dy() / 16
+	for _, k := range []int{0, 9, 10, 15} {
+		want := renewText(texts, k)
+		if !strings.HasPrefix(want, "Nouveau code dans ") || !strings.HasSuffix(want, fmt.Sprintf(" %d:", k)) || strings.Contains(want, "  ") {
+			t.Fatalf("%q", want)
+		}
+		data, _, _, err := textImage(want, false, timerScale, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, _ := png.Decode(bytes.NewReader(data))
+		x0 := fw - img.Bounds().Dx()
+		for y := 0; y < img.Bounds().Dy(); y++ {
+			for x := 0; x < img.Bounds().Dx(); x++ {
+				_, _, _, a := img.At(x, y).RGBA()
+				_, _, _, b := strip.At(x0+x, k*fh+y).RGBA()
+				if a != b {
+					t.Fatalf("minute %d: the frame isn't « %s » right-aligned (%d,%d)", k, want, x, y)
+				}
+			}
+		}
+	}
+}
