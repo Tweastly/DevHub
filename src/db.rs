@@ -2513,6 +2513,15 @@ pub fn port_access_get(c: &Connection, id: i64) -> Option<PortAccess> {
     .flatten()
 }
 
+/// Closes the address's access to `project` (a player's « /logout » in game).
+pub fn port_access_close(c: &Connection, ip: &str, project: &str) -> bool {
+    c.execute(
+        "DELETE FROM port_access WHERE ip = ?1 AND project = ?2",
+        params![ip, project],
+    )
+    .is_ok_and(|n| n > 0)
+}
+
 pub fn port_access_revoke(c: &Connection, id: i64) {
     let _ = c.execute("DELETE FROM port_access WHERE id = ?1", [id]);
 }
