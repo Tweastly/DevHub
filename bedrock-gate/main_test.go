@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"image/png"
 
@@ -425,5 +426,32 @@ func TestThePackIsEncrypted(t *testing.T) {
 	}
 	if !json.Valid(packContents(t, p)["ui/server_form.json"]) {
 		t.Fatal("decrypted, the form isn't JSON")
+	}
+}
+
+// A game that comes back within its link's life keeps the same QR code: DevHub says how old
+// the link is (X-DevHub-Age), and the countdown starts from what it has left.
+func TestLinkAgeKeepsTheTimeLeft(t *testing.T) {
+	was := qrEvery
+	qrEvery = 15 * time.Minute
+	defer func() { qrEvery = was }()
+	for raw, want := range map[string]time.Duration{
+		"312":  312 * time.Second,
+		" 0 ":  0,
+		"":     0,
+		"-5":   0,
+		"abc":  0,
+		"9000": 0, // past a QR code's life
+	} {
+		if got := linkAge(raw); got != want {
+			t.Errorf("linkAge(%q) = %v, want %v", raw, got, want)
+		}
+	}
+	var m messages
+	m.m = map[string]entry{}
+	m.put("1", "msg", "play.example.com:19132", "tok", 312*time.Second)
+	e := m.take("1")
+	if left := qrEvery - time.Since(e.issued); left > qrEvery-311*time.Second || left < qrEvery-314*time.Second {
+		t.Errorf("time left %v", left)
 	}
 }

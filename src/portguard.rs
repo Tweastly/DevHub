@@ -352,8 +352,10 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 }
                 // With the portal's message: « /logout » brings it back in the same connection.
                 let ticket = gate::ticket(ip, &t);
-                let message = reply::bedrock_disconnect(&refusal(&st, ip, &t));
-                gate::relay(&st, s, first, Some(&message), Some(&ticket)).await;
+                let r = refusal(&st, ip, &t);
+                let message = reply::bedrock_disconnect(&r);
+                let age = r.watch.as_ref().map_or(0, |w| w.age);
+                gate::relay(&st, s, first, Some(&message), age, Some(&ticket)).await;
             } else {
                 note_refused(&t.unit, ip);
                 let Ok(_permit) = REFUSING.clone().try_acquire_owned() else {
@@ -373,7 +375,16 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                     // for a server behind it, switches them to its world once they're open).
                     let ticket = fronted.then(|| gate::ticket(ip, &t));
                     let message = reply::bedrock_disconnect(&r);
-                    gate::relay(&st, h.stream, h.first, Some(&message), ticket.as_deref()).await;
+                    let age = r.watch.as_ref().map_or(0, |w| w.age);
+                    gate::relay(
+                        &st,
+                        h.stream,
+                        h.first,
+                        Some(&message),
+                        age,
+                        ticket.as_deref(),
+                    )
+                    .await;
                 }
             }
         });

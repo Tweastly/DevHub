@@ -97,9 +97,12 @@ type entry struct {
 	server string // host:port the player typed (the join's Host), where "J'ai ouvert l'accès" sends them
 	token  string // what DevHub knows the player by (X-DevHub-Check), to ask about their access
 	at     time.Time
+	// issued is when the message's link was given (now - X-DevHub-Age): a game that comes back
+	// gets the same QR code, and its countdown the time it has left.
+	issued time.Time
 }
 
-func (s *messages) put(id, text, server, token string) {
+func (s *messages) put(id, text, server, token string, age time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -109,7 +112,7 @@ func (s *messages) put(id, text, server, token string) {
 		}
 	}
 	if len(s.m) < 10000 {
-		s.m[id] = entry{text, server, token, now}
+		s.m[id] = entry{text, server, token, now, now.Add(-age)}
 	}
 }
 
@@ -132,6 +135,19 @@ func (s *messages) take(id string) entry {
 		return entry{text: unknownMessage}
 	}
 	return e
+}
+
+// linkAge reads X-DevHub-Age (seconds since DevHub gave the message's link), within a QR
+// code's life: 0 when missing or wrong.
+func linkAge(raw string) time.Duration {
+	n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32)
+	if err != nil {
+		return 0
+	}
+	if age := time.Duration(n) * time.Second; age < qrEvery {
+		return age
+	}
+	return 0
 }
 
 // serverOf is the address a join's Host header names (the server the player typed, which
@@ -265,7 +281,7 @@ func admit(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, e entr
 		case upstream != "":
 			data, err := probeCached(upstream, conn)
 			if err == nil {
-				turnAwayThenSwitch(log, l, conn, e.text, e.token, e.server, data)
+				turnAwayThenSwitch(log, l, conn, e.text, e.token, e.server, e.issued, data)
 				return
 			}
 			log.Warn("serveur de jeu injoignable", "err", err)
@@ -317,7 +333,7 @@ func withMessage(next http.Handler, msgs *messages) http.Handler {
 				if text == "" {
 					text = unknownMessage
 				}
-				msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), text, serverOf(r.Host), token)
+				msgs.put(strings.TrimPrefix(r.URL.Path, "/v1/join/"), text, serverOf(r.Host), token, linkAge(r.Header.Get("X-DevHub-Age")))
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -475,8 +491,9 @@ func curtain(conn *minecraft.Conn) {
 	_ = conn.Flush()
 }
 
-// formWait is how long the form stays before the player is sent away anyway.
-var formWait = 5 * time.Minute
+// formWait is how long the form stays before the player is sent away anyway (20 min,
+// Mathéo's choice).
+var formWait = 20 * time.Minute
 
 // transfer sends the player to the server they typed: if their address is open by now, DevHub
 // lets them in; if not, they are shown the message again.
