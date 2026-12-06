@@ -111,9 +111,9 @@ const QR_BASE: u32 = 0xE100;
 /// The QR code's white square (GUI pixels), in the right column, 20 from the line between
 /// the columns and from the card's edge, the countdown under it, on the row of the first
 /// row's labels (its digits are sprites: only in a label; the square comes down to it).
-const QR_WHITE: f32 = 160.0;
+const QR_WHITE: f32 = 152.0;
 const QR_X: f32 = W + SHEET_SIDE - 20.0 - QR_WHITE;
-const QR_Y: f32 = 8.0;
+const QR_Y: f32 = 10.0;
 /// The first row's labels sit on this line (6 under their button's top, on pixel 7).
 const ROW1_BASE: f32 = ROW1 + 13.0;
 const ROW2_BASE: f32 = ROW2 + 13.0;
@@ -624,7 +624,7 @@ struct Piece {
 /// open button's label, the unseen first-row button's (over its button, then over the focus
 /// frame, two pieces each: a picture is at most `MAX_TEX` wide), and the second row's.
 const SHEET_W: f32 = W + 2.0 * SHEET_SIDE;
-fn sheet() -> [Piece; 10] {
+fn sheet() -> [Piece; 11] {
     let half = SHEET_W / 2.0;
     let left = -SHEET_SIDE;
     let body = (ROWS * 9) as f32 + 4.0;
@@ -649,12 +649,15 @@ fn sheet() -> [Piece; 10] {
             7.0,
             false,
         ),
+        // The body wraps a row whose pen goes past `W` (seen in 26.3: the menu one row
+        // taller, the buttons and labels 9 lower): the second piece ends at `W`, the
+        // card's right margin is drawn by the label under the QR code (`sheet_right`).
         p(
             0xE021,
             "sheet_top2",
             left + half,
             SHEET_TOP,
-            half,
+            W - 1.0 - (left + half),
             body - SHEET_TOP,
             7.0,
             false,
@@ -737,6 +740,16 @@ fn sheet() -> [Piece; 10] {
             SPACER_W + 4.0,
             20.0,
             ROW2_BASE,
+            false,
+        ),
+        p(
+            0xE02A,
+            "sheet_right",
+            W - 1.0,
+            SHEET_TOP,
+            SHEET_SIDE + 1.0,
+            body - SHEET_TOP,
+            ROW1_BASE,
             false,
         ),
     ]
@@ -1132,7 +1145,7 @@ pub fn grid(r: &Refusal) -> Value {
 /// character), spaces between.
 fn qr_label(qr: &str) -> String {
     let start = L + BUTTON_GAP + SPACER_W / 2.0;
-    let mut out = place(start, &[at(4), at(5), at(6)]);
+    let mut out = place(start, &[at(4), at(10), at(5), at(6)]);
     let mut x = start;
     out.push_str(&pad(QR_X - x));
     out.push(QR_CARD);
@@ -2085,7 +2098,7 @@ mod tests {
             }
         };
         let start = L + BUTTON_GAP + SPACER_W / 2.0;
-        check(&qr_label(&r.qr), start, &[4, 5, 6]);
+        check(&qr_label(&r.qr), start, &[4, 10, 5, 6]);
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
             let label_w = Font::Sans.width(text_of("devhub.open", french));
@@ -2098,7 +2111,9 @@ mod tests {
         // Upper and lower parts side by side, edge to edge, top to bottom.
         assert_eq!(sheet[0].x + sheet[0].w, sheet[1].x);
         assert_eq!(sheet[0].x, -SHEET_SIDE);
-        assert_eq!(sheet[1].x + sheet[1].w, W + SHEET_SIDE);
+        assert_eq!(sheet[1].x + sheet[1].w + 1.0, W);
+        assert_eq!(sheet[1].x + sheet[1].w, sheet[10].x);
+        assert_eq!(sheet[10].x + sheet[10].w, W + SHEET_SIDE);
         assert_eq!(sheet[0].y + sheet[0].h, sheet[2].y);
         assert_eq!(sheet[2].y + sheet[2].h, SHEET_BOTTOM);
         // The card: page outside, edge, fill, the line between the columns.
