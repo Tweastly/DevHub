@@ -74,10 +74,10 @@ pub const ORANGE: &str = "#E0844F";
 const TEXT: &str = "#ECECEC";
 const DIM: &str = "#A9A9A9";
 const STEP: &str = "#C9C9C9";
-const DARK: &str = "#1A1A1A";
+const DARK: &str = "#111111";
 const BUSY: &str = "#AE6A44";
 const WHEEL_RING: &str = "#6E4126";
-const WHEEL_ARC: &str = "#2B1A10";
+const WHEEL_ARC: &str = "#111111";
 
 // Bitmap glyphs (in every font of the pack, before the TrueType one).
 const LOGO: char = '\u{E001}';
