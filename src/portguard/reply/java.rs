@@ -404,7 +404,7 @@ fn pack_status(n: i32) -> &'static str {
 }
 
 /// The `devhub:…` action of a click on the menu (a string at the start of the packet).
-fn click(body: &[u8]) -> Option<&[u8]> {
+pub(super) fn click(body: &[u8]) -> Option<&[u8]> {
     let mut b = Reader { b: body, at: 0 };
     let n = b.varint()? as usize;
     let id = body.get(b.at..b.at + n)?;
