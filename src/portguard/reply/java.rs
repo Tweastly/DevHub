@@ -457,6 +457,8 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32) -> Portal {
                         return Portal::Gone;
                     }
                 }
+                // The card's foot: a button only so that the others sit under the steps.
+                Some(b"devhub:none") => {}
                 _ if id == S_CUSTOM_CLICK => {
                     tracing::info!("porte Java : clic inconnu ({} octets)", body.len())
                 }
