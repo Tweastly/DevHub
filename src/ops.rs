@@ -466,8 +466,19 @@ fn map_ports(
                 .any(|m| m.host == *h && !wanted.iter().any(|w| w.same(m)))
         });
         let host = if w.tcp || w.udp {
+            // The same number in the other protocol is free (Bedrock: TCP and UDP 19132).
+            let mut taken: Vec<u16> = out
+                .iter()
+                .filter(|m| m.udp == w.udp)
+                .map(|m| m.host)
+                .filter(|h| {
+                    !existing.iter().any(|m| {
+                        m.host == *h && m.udp == w.udp && !wanted.iter().any(|w| w.same(m))
+                    })
+                })
+                .collect();
             taken.extend(kept_from_projects(w, crate::portguard::gate_udp_port()));
-            db::allocate_public_port(&c, w.container, &taken, existing)?
+            db::allocate_public_port(&c, w.container, w.udp, &taken, existing)?
         } else {
             db::allocate_port(&c, st.cfg.port_range, &taken)?
         };
@@ -1018,7 +1029,21 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
         }
         Change::Ports(wanted) => {
+            let before = p.ports.clone();
             p.ports = map_ports(st, &p.ports, &wanted).map_err(internal)?;
+            // A new public port of a game server behind the Bedrock gate stays behind it, as
+            // « Ouvert à tous » does there (published, nobody could join).
+            let added = |m: &db::PortMap| {
+                m.is_public() && !before.iter().any(|b| b.host == m.host && b.udp == m.udp)
+            };
+            if p.ports.iter().any(added)
+                && crate::portguard::supported(st)
+                && crate::portguard::behind_gate(st, &p.name).await
+            {
+                for m in p.ports.iter_mut().filter(|m| added(m) && !m.guarded) {
+                    m.everyone = true;
+                }
+            }
             db::save_project(&st.db.lock().unwrap(), &p).map_err(internal)?;
             // DevHub lets a private port go before Docker takes it, and takes one once Docker
             // has let it go.
@@ -1533,6 +1558,28 @@ mod tests {
         assert_eq!(kept_from_projects(&udp, 19140), [19140]);
         assert!(kept_from_projects(&tcp, 19140).is_empty());
         assert!(kept_from_projects(&PortSpec::http(19140), 19140).is_empty());
+    }
+
+    /// A Bedrock server needs TCP and UDP 19132: the UDP one doesn't push the TCP one to 19133.
+    #[test]
+    fn tcp_and_udp_share_a_port_number() {
+        let c = db::open(":memory:").unwrap();
+        let mut p = crate::compose::tests::row("bedrock");
+        p.ports = vec![db::PortMap {
+            container: 19132,
+            host: 19132,
+            udp: true,
+            ..Default::default()
+        }];
+        db::save_project(&c, &p).unwrap();
+        assert_eq!(
+            db::allocate_public_port(&c, 19132, false, &[], &[]).unwrap(),
+            19132
+        );
+        assert_eq!(
+            db::allocate_public_port(&c, 19132, true, &[], &[]).unwrap(),
+            19133
+        );
     }
 
     #[test]
