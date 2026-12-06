@@ -174,6 +174,9 @@ const C_REMOVE_PACK: i32 = 0x08;
 const S_SETTINGS: i32 = 0x00;
 const S_PAYLOAD: i32 = 0x02;
 const S_FINISH: i32 = 0x03;
+const S_KEEP_ALIVE: i32 = 0x04;
+const S_PACK_RESPONSE: i32 = 0x06;
+const S_CUSTOM_CLICK: i32 = 0x08;
 
 fn c_clear_dialog(protocol: i32) -> i32 {
     shifted(protocol, 0x11)
@@ -471,6 +474,7 @@ async fn run(p: &mut Packets, door: &Door) -> Option<()> {
         settings,
         payloads,
         french,
+        portal_pack: None,
     };
     game.play(p, door).await
 }
@@ -488,6 +492,8 @@ struct Game {
     settings: Option<Vec<u8>>,
     payloads: Vec<Vec<u8>>,
     french: Option<bool>,
+    /// The portal's last pack: the game's answers about it are the portal's, not the server's.
+    portal_pack: Option<[u8; 16]>,
 }
 
 /// Why the relay stopped.
@@ -504,6 +510,7 @@ impl Game {
                 let r = (door.refusal)();
                 self.back_to_config(p).await?;
                 let pack = *uuid::Uuid::new_v4().as_bytes();
+                self.portal_pack = Some(pack);
                 match portal(p, &r, self.protocol, &mut self.french, pack).await {
                     Portal::Open => {}
                     Portal::Close => return end(p, &farewell(&r, self.french)).await,
@@ -683,6 +690,10 @@ impl Game {
                         Phase::Config if id == S_FINISH => self.phase = Phase::Play,
                         Phase::Config if id == S_SETTINGS => self.settings = Some(data.clone()),
                         Phase::Play if id == self.ids.settings => self.settings = Some(data.clone()),
+                        // Late answers to the portal (its keep-alive, a click on its menu,
+                        // its pack): the server never asked, and Paper kicks for a keep-alive
+                        // it didn't send (« without matching challenge »).
+                        Phase::Config if self.for_portal(id, &data) => continue,
                         _ => {}
                     }
                     if b.send(id, &data).await.is_err() {
@@ -721,6 +732,17 @@ impl Game {
                     }
                 }
             }
+        }
+    }
+
+    /// Whether a configuration packet from the game answers the portal, not the server.
+    fn for_portal(&self, id: i32, data: &[u8]) -> bool {
+        match id {
+            // The portal's keep-alive is 0; a server's is its clock.
+            S_KEEP_ALIVE => data == 0i64.to_be_bytes(),
+            S_CUSTOM_CLICK => super::click(data).is_some(),
+            S_PACK_RESPONSE => self.portal_pack.is_some_and(|u| data.starts_with(&u)),
+            _ => false,
         }
     }
 
@@ -823,6 +845,7 @@ mod tests {
         joins: Arc<AtomicUsize>,
         saw_logout: Arc<AtomicBool>,
         hosts: Arc<std::sync::Mutex<Vec<String>>>,
+        stray: Arc<AtomicBool>,
     ) -> SocketAddr {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
@@ -830,7 +853,7 @@ mod tests {
             loop {
                 let Ok((s, _)) = l.accept().await else { return };
                 joins.fetch_add(1, Ordering::SeqCst);
-                let (saw_logout, hosts) = (saw_logout.clone(), hosts.clone());
+                let (saw_logout, hosts, stray) = (saw_logout.clone(), hosts.clone(), stray.clone());
                 tokio::spawn(async move {
                     let mut b = Packets::new(s, &[]);
                     let soon = || Instant::now() + Duration::from_secs(5);
@@ -853,11 +876,17 @@ mod tests {
                     let (id, _) = b.next(soon()).await.unwrap();
                     assert_eq!(id, S_LOGIN_ACK);
                     b.send(0x03, &[]).await.unwrap(); // finish configuration
+                    let mut config = true;
                     loop {
                         let Some((id, data)) = b.next(soon()).await else {
                             return;
                         };
+                        // It never sent a keep-alive, a pack or a menu.
+                        if config && [S_KEEP_ALIVE, S_PACK_RESPONSE, S_CUSTOM_CLICK].contains(&id) {
+                            stray.store(true, Ordering::SeqCst);
+                        }
                         if id == S_FINISH {
+                            config = false;
                             b.send(0x40, &[1u8; 300]).await.unwrap(); // a play packet
                         }
                         if data == mc_string("logout") {
@@ -878,7 +907,14 @@ mod tests {
         let joins = Arc::new(AtomicUsize::new(0));
         let saw_logout = Arc::new(AtomicBool::new(false));
         let hosts = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let backend = server(joins.clone(), saw_logout.clone(), hosts.clone()).await;
+        let stray = Arc::new(AtomicBool::new(false));
+        let backend = server(
+            joins.clone(),
+            saw_logout.clone(),
+            hosts.clone(),
+            stray.clone(),
+        )
+        .await;
         let open = Arc::new(AtomicBool::new(true));
         let logged_out = Arc::new(AtomicBool::new(false));
         let (o1, o2, o3, lo) = (open.clone(), open.clone(), open.clone(), logged_out.clone());
@@ -1006,7 +1042,43 @@ mod tests {
         let (id, _) = c.next(soon()).await.unwrap();
         assert_eq!(id, 0x03, "the server's « finish configuration », again");
         assert_eq!(joins.load(Ordering::SeqCst), 2);
+        // Late answers to the portal: its keep-alive, a click, its pack gone. The server
+        // never hears them (Paper kicks for a keep-alive it didn't send).
+        c.send(S_KEEP_ALIVE, &0i64.to_be_bytes()).await.unwrap();
+        let mut click = mc_string("devhub:open");
+        click.push(0);
+        c.send(S_CUSTOM_CLICK, &click).await.unwrap();
+        let mut gone = pack.clone();
+        gone.push(0);
+        c.send(S_PACK_RESPONSE, &gone).await.unwrap();
+        c.send(S_FINISH, &[]).await.unwrap();
+        let (id, _) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x40);
+        assert!(
+            !stray.load(Ordering::SeqCst),
+            "the server heard the portal's answers"
+        );
         assert!(!saw_logout.load(Ordering::SeqCst));
+
+        // « /logout » again, then « Fermer » on the menu: « À bientôt ! » and the link.
+        c.send(0x07, &mc_string("logout")).await.unwrap();
+        let (id, _) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x78, "start configuration");
+        c.send(0x10, &[]).await.unwrap();
+        let (id, push) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x09);
+        let mut loaded = push[..16].to_vec();
+        loaded.push(0);
+        c.send(0x06, &loaded).await.unwrap();
+        let (id, _) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x13, "the menu");
+        let mut close = mc_string("devhub:close");
+        close.push(0);
+        c.send(S_CUSTOM_CLICK, &close).await.unwrap();
+        let (id, body) = c.next(soon()).await.unwrap();
+        assert_eq!(id, 0x02, "the configuration phase's disconnect");
+        assert!(body.windows(23).any(|w| w == b"dev.example.com/a/K7F3Q"));
+        // The connection closes (the game leaves on its own, or DevHub closes after 2 s).
         drop(c);
         let _ = tokio::time::timeout(Duration::from_secs(5), gate).await;
     }
