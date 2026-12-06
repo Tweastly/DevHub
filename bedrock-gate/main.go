@@ -457,6 +457,16 @@ const formID = 1
 // drops a form sent while it is still loading the world, so it is sent again every few
 // seconds until it is answered.
 func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
+	return showFormUntil(conn, message, wait, nil)
+}
+
+// autoOpened is showFormUntil's answer when ready said the access was opened (from a phone,
+// say) while the form was up: the gate closed the form itself.
+const autoOpened = "accès ouvert ailleurs"
+
+// showFormUntil is showForm that also asks ready, every few seconds, whether the player may
+// go on without pressing anything: then it closes the form and answers autoOpened.
+func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, ready func() bool) string {
 	title, body, _ := strings.Cut(formText(message), "\n")
 	if len(qrModules(message)) > 0 {
 		title = tr("devhub.title") // the pack's text, in the game's language
@@ -468,10 +478,13 @@ func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 		"buttons": formButtons(message),
 	})
 	answers := make(chan string, 1)
+	var stopped atomic.Bool
+	reading := make(chan struct{})
 	go func() {
+		defer close(reading)
 		for {
 			pk, err := conn.ReadPacket()
-			if err != nil {
+			if err != nil || stopped.Load() {
 				return
 			}
 			if r, ok := pk.(*packet.ModalFormResponse); ok && r.FormID == formID {
@@ -501,6 +514,18 @@ func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 		case <-deadline:
 			return "délai dépassé"
 		case <-tick.C:
+			if ready != nil && ready() {
+				stopped.Store(true)
+				_ = conn.WritePacket(&packet.ClientBoundCloseForm{})
+				_ = conn.Flush()
+				// The game answers the closed form: that answer ends the reader, which must
+				// not read the packets meant for what comes next.
+				select {
+				case <-reading:
+				case <-time.After(2 * time.Second):
+				}
+				return autoOpened
+			}
 		}
 	}
 }
