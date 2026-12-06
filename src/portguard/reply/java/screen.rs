@@ -1633,6 +1633,18 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         add(&base, bordered(200, 20, 1.0, 3.0, fill, border).png());
         add(&format!("{base}.mcmeta"), meta.clone());
     }
+    // The ⚠ button the game puts at the top of a server's dialog (it opens its own warning
+    // screen): drawn transparent, Mathéo wants it hidden; it stays there, and clickable.
+    for name in [
+        "warning_button",
+        "warning_button_highlighted",
+        "warning_button_disabled",
+    ] {
+        add(
+            &format!("assets/minecraft/textures/gui/sprites/dialog/{name}.png"),
+            solid_png(20, 20, None),
+        );
+    }
     let (fr, en) = (lang_file(true), lang_file(false));
     add("assets/devhub/lang/en_us.json", en);
     for l in ["fr_fr", "fr_ca", "fr_be", "fr_ch"] {
@@ -2149,6 +2161,8 @@ mod tests {
             "assets/devhub/textures/font/card.png",
             "assets/minecraft/textures/gui/menu_background.png",
             "assets/minecraft/textures/gui/sprites/widget/button.png.mcmeta",
+            "assets/minecraft/textures/gui/sprites/dialog/warning_button.png",
+            "assets/minecraft/textures/gui/sprites/dialog/warning_button_highlighted.png",
             "assets/devhub/lang/fr_fr.json",
         ] {
             assert!(names.contains(&n), "{n}");
