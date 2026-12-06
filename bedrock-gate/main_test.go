@@ -149,6 +149,8 @@ func TestTheGatePack(t *testing.T) {
 		`"alpha": "@server_form.devhub_spin_hold"`, `"alpha": "@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
 		// The QR code and the link from the form's carrying buttons, which never show.
 		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "@server_form.devhub_carried_addr", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
+		// The countdown under the QR code, and its carrying button never shown as a button.
+		"@server_form.devhub_carried_timer", "(#form_button_text = 'devhub:timer')", "devhub_cd_s1_0_0",
 	} {
 		if !strings.Contains(string(ui), want) {
 			t.Fatalf("the form has no %s", want)
@@ -383,5 +385,75 @@ func TestTheFormHasNoAnimation(t *testing.T) {
 	}
 	if got := string(d["third_party_server_screen@common.base_screen"]); !strings.Contains(got, `"$screen_animations": []`) {
 		t.Fatalf("%s", got)
+	}
+}
+
+// The countdown under the QR code reads the right time all along, in the game itself: each
+// digit shown by its chain of alpha animations, from the form's start.
+func TestTheCountdownUnderTheQRCode(t *testing.T) {
+	for _, period := range []int{10, 75, 605} {
+		ui := map[string]any{}
+		files := map[string][]byte{}
+		item, err := countdown(formLang("", "", true), files, ui, period)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if files["textures/devhub/t/renew.png"] == nil || files["textures/devhub/t/digit_7.png"] == nil {
+			t.Fatal("no text images")
+		}
+		// What a digit's chain gives at time at: shown, hidden or gone.
+		shown := func(first string, at float64) bool {
+			name := strings.TrimPrefix(first, "@server_form.")
+			for {
+				a, ok := ui[name].(map[string]any)
+				if !ok {
+					t.Fatalf("no animation %s", name)
+				}
+				d := a["duration"].(float64)
+				next, more := a["next"].(string)
+				if at < d || !more {
+					if !more && at >= d && a["destroy_at_end"] != nil {
+						return false
+					}
+					return a["to"].(float64) == 1
+				}
+				at -= d
+				name = strings.TrimPrefix(next, "@server_form.")
+			}
+		}
+		row := item["controls"].([]any)[0].(map[string]any)["devhub_cd_row"].(map[string]any)
+		read := func(at float64) string {
+			var b strings.Builder
+			for _, c := range row["controls"].([]any) {
+				for name, v := range c.(map[string]any) {
+					switch name {
+					case "devhub_cd_prefix":
+					case "devhub_cd_colon":
+						b.WriteString(":")
+					default:
+						got := ""
+						for _, dc := range v.(map[string]any)["controls"].([]any) {
+							for dn, dv := range dc.(map[string]any) {
+								if shown(dv.(map[string]any)["alpha"].(string), at) {
+									got += dn[len(dn)-1:]
+								}
+							}
+						}
+						if len(got) > 1 {
+							t.Fatalf("%d s, at %.1f: digits %q at once", period, at, got)
+						}
+						b.WriteString(got)
+					}
+				}
+			}
+			return b.String()
+		}
+		for s := 0; s <= period+3; s++ {
+			r := max(period-s, 0)
+			want := fmt.Sprintf("%d:%02d", r/60, r%60)
+			if got := read(float64(s) + 0.5); got != want {
+				t.Fatalf("%d s, after %d s: %q, want %q", period, s, got, want)
+			}
+		}
 	}
 }

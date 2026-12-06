@@ -13,7 +13,8 @@
 //! thing set on it) is behind the gate (`fronts`): every join goes to the gate, refused or
 //! not, with a ticket (`X-DevHub-Check`). The gate checks the player's Xbox account, asks
 //! DevHub about the ticket on loopback (`CONTROL`: "CHECK <ticket>", answered "OPEN
-//! <host:port>", "CLOSED <host:port>" or "CLOSED"), and logs in to the game server for the
+//! <host:port>", "CLOSED <host:port>" or "CLOSED" ; "RENEW <ticket>", answered "MESSAGE
+//! <base64>": a new link and QR code for the form), and logs in to the game server for the
 //! player: straight in when open, or from its own world to the game server's in the same
 //! connection once they open their access (no transfer: no loading screen of the game). The
 //! game server is reached by no one else: its joins all come through DevHub.
@@ -383,6 +384,25 @@ pub fn ticket(ip: IpAddr, t: &Target) -> String {
 /// « /logout » in game: their address's access closes, then the answer is the CHECK's).
 async fn answer(st: &AppState, line: &str) -> String {
     let line = line.trim();
+    // "RENEW <ticket>": the message again with a new link and QR code ("MESSAGE <base64>"),
+    // for the form the player sees (its pack counts down to it).
+    if let Some(id) = line.strip_prefix("RENEW ") {
+        let found = {
+            let mut all = TICKETS.lock().unwrap();
+            all.get_mut(id.trim()).map(|k| {
+                k.used = Instant::now();
+                (k.ip, k.target.clone())
+            })
+        };
+        let Some((ip, t)) = found else {
+            return "CLOSED".into();
+        };
+        let message = super::fresh_message(st, ip, &t);
+        return format!(
+            "MESSAGE {}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, message)
+        );
+    }
     let (logout, id) = match (line.strip_prefix("CHECK "), line.strip_prefix("LOGOUT ")) {
         (Some(id), _) => (false, id),
         (_, Some(id)) => (true, id),

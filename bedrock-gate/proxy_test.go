@@ -45,6 +45,8 @@ func TestMain(m *testing.M) {
 	control = l.Addr().String()
 	recheck = 500 * time.Millisecond
 	curtainEvery = 200 * time.Millisecond
+	// The fake DevHub gives a new QR code only to the test that asks for it (`renews`).
+	qrEvery = time.Second
 	os.Exit(m.Run())
 }
 
@@ -143,6 +145,9 @@ type fakeDevHub struct {
 	open     bool
 	upstream string
 	logouts  int
+	// renews: RENEW answered (a new link each time), counted.
+	renews  bool
+	renewed int
 	// ticket is the current test's player's: a player left from an earlier test (its gate
 	// goes on in the background) has another one, so that it neither opens nor counts here.
 	ticket string
@@ -161,6 +166,7 @@ func (d *fakeDevHub) set(open bool) {
 func (d *fakeDevHub) reset(open bool, upstream string) {
 	d.mu.Lock()
 	d.open, d.upstream, d.logouts = open, upstream, 0
+	d.renews, d.renewed = false, 0
 	d.tests++
 	d.ticket = fmt.Sprintf("jeton-du-joueur-%d", d.tests)
 	d.mu.Unlock()
@@ -190,7 +196,11 @@ func (d *fakeDevHub) serve(l net.Listener) {
 				d.logouts++
 				line = "CHECK " + d.ticket
 			}
-			if strings.TrimSpace(line) == "CHECK "+d.ticket {
+			if strings.TrimSpace(line) == "RENEW "+d.ticket && d.renews {
+				d.renewed++
+				m := strings.Replace(linkMessage, "K7F3QZ", fmt.Sprintf("NEW%03d", d.renewed), 1)
+				fmt.Fprintf(c, "MESSAGE %s\n", base64.StdEncoding.EncodeToString([]byte(m)))
+			} else if strings.TrimSpace(line) == "CHECK "+d.ticket {
 				fmt.Fprintf(c, "%s %s\n", word, d.upstream)
 			} else {
 				fmt.Fprintln(c, "CLOSED")
@@ -697,4 +707,65 @@ func TestTheWorldStaysCoveredBetweenForms(t *testing.T) {
 			t.Fatal("the HUD is hidden again in the game server's world")
 		}
 	}
+}
+
+// The QR code and the link renew while the form shows them: the form is closed and shown
+// again with the new ones, and with the countdown under the QR code.
+func TestTheQRCodeRenewsWhileTheFormIsUp(t *testing.T) {
+	game, seen := fakeGame(t)
+	d := devhub
+	d.reset(false, game)
+	d.mu.Lock()
+	d.renews = true
+	d.mu.Unlock()
+	gate := startGate(t)
+	conn := player(t, gate)
+	<-seen // the probe
+	var first *packet.ModalFormRequest
+	readUntil(t, conn, "the form", func(pk packet.Packet) bool {
+		first, _ = pk.(*packet.ModalFormRequest)
+		return first != nil
+	})
+	if strings.Contains(string(first.FormData), "devhub:timer") {
+		t.Fatal("a countdown without a link: no QR code to renew")
+	}
+	start := time.Now()
+	closed := false
+	var next *packet.ModalFormRequest
+	readUntil(t, conn, "the form with a new QR code", func(pk packet.Packet) bool {
+		switch pk := pk.(type) {
+		case *packet.ClientBoundCloseForm:
+			closed = true
+			_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+		case *packet.ModalFormRequest:
+			if strings.Contains(string(pk.FormData), "NEW001") {
+				next = pk
+				return true
+			}
+		}
+		return false
+	})
+	if !closed {
+		t.Fatal("the new form came without closing the one up: the game wouldn't show it")
+	}
+	if e := time.Since(start); e > 3*qrEvery {
+		t.Fatalf("renewed after %v", e)
+	}
+	for _, want := range []string{"https://dev.example.com/a/NEW001/b/qr.png", "https://dev.example.com/a/NEW001/b/link.png", `"devhub:timer"`} {
+		if !strings.Contains(string(next.FormData), want) {
+			t.Fatalf("the new form has no %s: %s", want, next.FormData)
+		}
+	}
+	// The gate's answer to its own close is no player's answer: the form stays, renewed again.
+	readUntil(t, conn, "the next QR code", func(pk packet.Packet) bool {
+		switch pk := pk.(type) {
+		case *packet.ClientBoundCloseForm:
+			_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+		case *packet.Disconnect:
+			t.Fatal("the player was sent away")
+		case *packet.ModalFormRequest:
+			return strings.Contains(string(pk.FormData), "NEW002")
+		}
+		return false
+	})
 }

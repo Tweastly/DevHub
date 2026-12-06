@@ -517,28 +517,84 @@
           "anchor_to": "center",
           "controls": [
             {
-              "devhub_qr_bg": {
-                "type": "image",
-                "texture": "textures/devhub/qr_bg",
+              "devhub_card_stack": {
+                "type": "stack_panel",
+                "orientation": "vertical",
                 "size": [
-                  "84%",
-                  "84%"
+                  "100%",
+                  "100%"
                 ],
-                "anchor_from": "center",
-                "anchor_to": "center",
-                "layer": 1,
                 "controls": [
                   {
-                    "devhub_qr": {
+                    "devhub_card_pad": {
                       "type": "panel",
                       "size": [
-                        "90%",
-                        "90%"
+                        "100%",
+                        "7%"
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_qr_row": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        "78%"
                       ],
-                      "anchor_from": "center",
-                      "anchor_to": "center",
-                      "layer": 1,
-                      "devhub_carrier": "qr"
+                      "controls": [
+                        {
+                          "devhub_qr_bg": {
+                            "type": "image",
+                            "texture": "textures/devhub/qr_bg",
+                            "size": [
+                              "100%y",
+                              "100%"
+                            ],
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "layer": 1,
+                            "controls": [
+                              {
+                                "devhub_qr": {
+                                  "type": "panel",
+                                  "size": [
+                                    "90%",
+                                    "90%"
+                                  ],
+                                  "anchor_from": "center",
+                                  "anchor_to": "center",
+                                  "layer": 1,
+                                  "devhub_carrier": "qr"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "devhub_timer_row": {
+                      "type": "panel",
+                      "size": [
+                        "100%",
+                        "15%"
+                      ],
+                      "controls": [
+                        {
+                          "devhub_timer": {
+                            "type": "panel",
+                            "size": [
+                              "100%",
+                              "100%"
+                            ],
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "layer": 1,
+                            "devhub_carrier": "timer"
+                          }
+                        }
+                      ]
                     }
                   }
                 ]
@@ -723,7 +779,7 @@
       },
       {
         "binding_type": "view",
-        "source_property_name": "(not ((#form_button_text = 'devhub:qr') or (#form_button_text = 'devhub:link') or (#form_button_text = 'devhub:addr')))",
+        "source_property_name": "(not ((#form_button_text = 'devhub:qr') or (#form_button_text = 'devhub:link') or (#form_button_text = 'devhub:addr') or (#form_button_text = 'devhub:timer')))",
         "target_property_name": "#visible"
       }
     ]
