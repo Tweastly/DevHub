@@ -42,6 +42,14 @@ pub fn udp_port() -> u16 {
         .unwrap_or(19140)
 }
 
+/// Starts the gate with DevHub, so that the first join after an update or a restart doesn't
+/// wait for it (nothing happens without the gate's program, in tests).
+pub async fn warm(st: &AppState) {
+    if ready(st).await.is_some() {
+        tracing::info!("porte Bedrock prête");
+    }
+}
+
 /// Started once (then supervised): None if it can't run here (no binary, no public IPv4).
 static STARTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
 static PUBLIC_IP: OnceLock<IpAddr> = OnceLock::new();
@@ -83,7 +91,9 @@ async fn ready(st: &AppState) -> Option<SocketAddr> {
         return None;
     }
     let addr: SocketAddr = SIGNAL.parse().ok()?;
-    for _ in 0..30 {
+    // The gate opens its signaling once it can take players (after fetching the Xbox keys):
+    // a join waits for it rather than reaching a gate still starting (« Door » in the game).
+    for _ in 0..200 {
         if TcpStream::connect(addr).await.is_ok() {
             return Some(addr);
         }

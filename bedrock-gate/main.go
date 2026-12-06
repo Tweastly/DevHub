@@ -176,17 +176,6 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 
 	handler := endpoint.HandlerConfig{Logger: log}.New()
 	msgs := &messages{m: map[string]entry{}}
-	tcp, err := net.Listen("tcp", signalAddr)
-	if err != nil {
-		return fmt.Errorf("listen signaling: %w", err)
-	}
-	server := &http.Server{
-		Handler:           withMessage(handler, msgs),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		IdleTimeout:       30 * time.Second,
-	}
-	go func() { _ = server.Serve(tcp) }()
 	signalLog = log
 
 	hook := &packHook{msgs: msgs, log: log}
@@ -219,6 +208,20 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		return fmt.Errorf("listen NetherNet: %w", err)
 	}
 	hook.l.Store(l)
+	// Signaling opens only now: a join that came while the listener was still starting (the
+	// Xbox keys take a moment to fetch) had its offer dropped, and the game showed « Door ».
+	// DevHub waits for this port before it hands a join over.
+	tcp, err := net.Listen("tcp", signalAddr)
+	if err != nil {
+		return fmt.Errorf("listen signaling: %w", err)
+	}
+	server := &http.Server{
+		Handler:           withMessage(handler, msgs),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+	}
+	go func() { _ = server.Serve(tcp) }()
 	if ready != nil {
 		ready <- tcp.Addr().String()
 	}

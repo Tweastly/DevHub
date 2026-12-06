@@ -194,6 +194,8 @@ async fn bind_udp(port: u16) -> std::io::Result<UdpSocket> {
 
 /// Keeps the listeners in step with the projects, and forgets old openings and links.
 pub fn spawn(st: AppState) {
+    let warm = st.clone();
+    tokio::spawn(async move { gate::warm(&warm).await });
     tokio::spawn(async move {
         loop {
             reconcile(&st).await;
