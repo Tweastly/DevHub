@@ -528,4 +528,3 @@ func TestLogoutClosesTheAccessAndGoesBackToThePortal(t *testing.T) {
 	d.set(true)
 	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
 }
-
