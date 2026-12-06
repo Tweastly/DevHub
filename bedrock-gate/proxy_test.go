@@ -445,7 +445,7 @@ func TestTheGameEndsWithTheAccess(t *testing.T) {
 // The pack of a player who will play on the game server leaves its forms and the game's font
 // alone: only the gate's own forms (titled with the pack's keys) take DevHub's look.
 func TestTheProxiedPackLeavesTheGameServersFormsAlone(t *testing.T) {
-	p, err := qrPack(qrMessage, "play.example.com:19132", true)
+	p, err := qrPack(qrMessage, "play.example.com:19132", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,10 +458,6 @@ func TestTheProxiedPackLeavesTheGameServersFormsAlone(t *testing.T) {
 		if !strings.Contains(ui, want) {
 			t.Fatalf("server_form.json lacks %q", want)
 		}
-	}
-	plain, _ := qrPack(qrMessage, "play.example.com:19132", false)
-	if _, ok := packContents(t, plain)["font/default8.png"]; !ok {
-		t.Fatal("the gate's own pack keeps DevHub's font")
 	}
 }
 

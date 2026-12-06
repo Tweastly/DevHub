@@ -13,8 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"image/png"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
 
 func TestTheMessageComesFromDevHubsHeader(t *testing.T) {
@@ -58,11 +62,11 @@ func TestTheQRCodeIsReadFromTheMessage(t *testing.T) {
 
 // The pack the game downloads: the QR code texture and the form that shows it.
 func TestTheQRPack(t *testing.T) {
-	a, err := qrPack(qrMessage, "play.example.com:19132", false)
+	a, err := qrPack(qrMessage, "play.example.com:19132", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := qrPack(qrMessage, "play.example.com:19132", false)
+	b, _ := qrPack(qrMessage, "play.example.com:19132", false, true)
 	if !a.HasTextures() || a.UUID() == b.UUID() {
 		t.Fatal("each player needs a pack of its own")
 	}
@@ -74,17 +78,21 @@ func TestTheQRPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "font/default8.png"} {
+	for _, name := range []string{"textures/devhub/qr.png", "ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "textures/devhub/t/title.png", "textures/devhub/t/button_open.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	ui, err := packFiles.ReadFile("pack/ui/server_form.json")
-	if err != nil || !json.Valid(ui) {
+	f, err := z.Open("ui/server_form.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui, _ := io.ReadAll(f)
+	if !json.Valid(ui) {
 		t.Fatal("ui/server_form.json isn't JSON")
 	}
 	// Every image the form names is in the pack (a missing one shows as nothing).
-	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé")), -1) {
+	for _, m := range regexp.MustCompile(`textures/devhub/[a-z0-9_/]+`).FindAllString(string(ui)+fmt.Sprint(formButtons("Serveur privé")), -1) {
 		if _, err := z.Open(m + ".png"); err != nil {
 			t.Fatalf("%s: %v", m, err)
 		}
@@ -100,8 +108,74 @@ func TestTheQRPack(t *testing.T) {
 			t.Fatalf("%s: %s", file, lang)
 		}
 	}
-	if _, err := qrPack("no QR code here", "", false); err == nil {
+	if _, err := qrPack("no QR code here", "", false, true); err == nil {
 		t.Fatal("a pack without a code")
+	}
+}
+
+// The pack never changes the game's font (it would stay the game's font on the game server
+// after the switch): every text of the gate's screens is an image, drawn in the player's
+// language.
+func TestThePortalTextsAreImagesInThePlayersLanguage(t *testing.T) {
+	fr, err := qrPack(qrMessage, "play.example.com:19132", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en, _ := qrPack(qrMessage, "play.example.com:19132", false, false)
+	ff, ef := packContents(t, fr), packContents(t, en)
+	for name := range ff {
+		if strings.HasPrefix(name, "font/") {
+			t.Fatalf("the pack changes the game's font (%s)", name)
+		}
+	}
+	var ui any
+	if err := json.Unmarshal(ff["ui/server_form.json"], &ui); err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if v["type"] == "label" {
+				labels = append(labels, fmt.Sprint(v["text"]))
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(ui)
+	if len(labels) > 0 {
+		t.Fatalf("labels left in the game's font: %v", labels)
+	}
+	for _, name := range []string{"textures/devhub/t/title.png", "textures/devhub/t/intro.png", "textures/devhub/t/link_text.png", "textures/devhub/t/button_close.png", "textures/devhub/t/t_title.png"} {
+		if len(ff[name]) == 0 || len(ef[name]) == 0 {
+			t.Fatalf("%s missing", name)
+		}
+		if name != "textures/devhub/t/link_text.png" && bytes.Equal(ff[name], ef[name]) {
+			t.Fatalf("%s is the same in French and in English", name)
+		}
+	}
+	// The intro wraps in its column; the title is one line, twice as big.
+	img, err := png.Decode(bytes.NewReader(ff["textures/devhub/t/intro.png"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := img.Bounds().Dx() / textScale; w > wrapWidth["devhub_intro"] {
+		t.Fatalf("the intro is %d units wide", w)
+	}
+	// Of a player's two packs, the game's language keeps one.
+	h := &packHook{}
+	for lang, want := range map[string]string{"fr_FR": "DevHub fr", "fr_CA": "DevHub fr", "en_US": "DevHub en", "de_DE": "DevHub en"} {
+		got := h.fetch(login.IdentityData{}, login.ClientData{LanguageCode: lang}, []*resource.Pack{fr, en})
+		if len(got) != 1 || got[0].Description() != want {
+			t.Fatalf("%s: %d packs", lang, len(got))
+		}
 	}
 }
 
@@ -160,8 +234,8 @@ func TestTheFormTexts(t *testing.T) {
 	if en["devhub.step3"] != "Come back and join the server" || en["devhub.link"] != "dev.example.com/a/K7F3QZ" || en["devhub.open"] != "I've opened access" {
 		t.Fatalf("%v", en)
 	}
-	if b := formButtons(msg); b[0]["text"] != "devhub.open" {
-		t.Fatalf("with the pack, the buttons are the pack's texts: %v", b)
+	if b := formButtons(msg); b[0]["text"] != "textures/devhub/t/button_open" || b[1]["text"] != "textures/devhub/t/button_close" {
+		t.Fatalf("with the pack, the buttons are the pack's images of their texts: %v", b)
 	}
 	if b := formButtons("Private server"); b[0]["text"] != "I've opened access" {
 		t.Fatalf("without the pack, plain text: %v", b)
