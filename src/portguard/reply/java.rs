@@ -54,9 +54,8 @@ pub fn pack_url(r: &Refusal) -> Option<String> {
         .then(|| format!("{}/pack.zip", r.link))
 }
 
-/// The resource pack of a refusal: `qr_text` for its QR code, `link` as the menu writes it
-/// ("dev.example.com/a/K7F3QZ"). A zip of stored files.
-pub fn pack(qr_text: &str, link: &str) -> Option<Vec<u8>> {
+/// The resource pack of a refusal: `qr_text` for its QR code. A zip of stored files.
+pub fn pack(qr_text: &str) -> Option<Vec<u8>> {
     let meta = serde_json::json!({ "pack": {
         "description": "DevHub",
         "pack_format": 63,
@@ -65,7 +64,7 @@ pub fn pack(qr_text: &str, link: &str) -> Option<Vec<u8>> {
         "max_format": 1000,
     }});
     let mut files = vec![("pack.mcmeta".to_string(), meta.to_string().into_bytes())];
-    files.extend(screen::files(qr_text, link)?);
+    files.extend(screen::files(qr_text)?);
     Some(zip(&files))
 }
 
@@ -399,9 +398,8 @@ fn is_open(r: &Refusal) -> bool {
 /// the player closes it, or `WAIT` is over.
 async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16) -> Option<()> {
     let show = |status| nbt(&screen::dialog(r, status));
-    p.send(c_show_dialog(protocol), &show(screen::Status::Waiting))
-        .await
-        .ok()?;
+    let mut status = screen::Status::Waiting;
+    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
     let until = Instant::now() + WAIT;
     let mut ping = Instant::now() + Duration::from_secs(10);
     let mut poll = Instant::now() + POLL;
@@ -423,9 +421,12 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, host: &str, port: u16
                     tracing::info!(
                         "porte Java : bouton « J'ai ouvert l'accès », accès pas encore ouvert"
                     );
-                    p.send(c_show_dialog(protocol), &show(screen::Status::NotYet))
-                        .await
-                        .ok()?;
+                    status = screen::Status::NotYet;
+                    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
+                }
+                // « Protégé par DevHub », the dialog's own button: the menu again.
+                Some(b"devhub:menu") => {
+                    p.send(c_show_dialog(protocol), &show(status)).await.ok()?;
                 }
                 _ if id == S_CUSTOM_CLICK => {
                     tracing::info!("porte Java : clic inconnu ({} octets)", body.len())
@@ -519,7 +520,7 @@ mod tests {
 
     #[test]
     fn the_pack_is_a_zip_with_the_menu() {
-        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ", "dev.example.com/a/K7F3QZ").unwrap();
+        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
         assert_eq!(&z[..4], b"PK\x03\x04");
         for name in [
             "pack.mcmeta",
@@ -551,7 +552,7 @@ mod tests {
     /// refuse the pack).
     #[test]
     fn the_pack_reads_from_its_central_directory() {
-        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ", "dev.example.com/a/K7F3QZ").unwrap();
+        let z = pack("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
         let u16_at = |o: usize| u16::from_le_bytes([z[o], z[o + 1]]) as usize;
         let u32_at = |o: usize| u32::from_le_bytes([z[o], z[o + 1], z[o + 2], z[o + 3]]) as usize;
         let end = z.len() - 22;
@@ -615,7 +616,9 @@ mod tests {
     #[tokio::test]
     async fn a_click_is_known_by_what_it_says() {
         let (mut p, _open, _sent, server) = start(777).await;
-        p.next(Instant::now() + Duration::from_secs(5)).await.unwrap();
+        p.next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
         let mut click = mc_string("devhub:close");
         click.push(0);
         p.send(S_CUSTOM_CLICK + 1, &click).await.unwrap();
