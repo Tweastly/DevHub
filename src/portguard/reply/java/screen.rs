@@ -845,7 +845,10 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
         "body": [{ "type": "minecraft:plain_message", "width": (W as i32) + 40, "contents": grid(r, status, animated) }],
         "can_close_with_escape": false,
         "pause": false,
-        "after_action": "wait_for_response",
+        // A click leaves the menu as it is (no « En attente du serveur » screen of the game,
+        // seen in 26.3): DevHub answers with the next screen (busy button, transfer screen,
+        // or « À bientôt ! »). Allowed because the game is not paused.
+        "after_action": "none",
     })
 }
 
@@ -1231,6 +1234,7 @@ mod tests {
         let d = dialog(&refusal(), Status::Waiting, true).to_string();
         assert!(d.contains("devhub:open") && d.contains("devhub:close") && d.contains(QR_CARD));
         assert!(d.contains("devhub.foot") && !d.contains("exit_action"));
+        assert!(!d.contains("wait_for_response"));
         assert!(d.contains("dev.example.com/a/K7F3QZ"));
     }
 }
