@@ -120,6 +120,20 @@ pub(crate) fn rgba_png(w: u32, h: u32, px: &[u8]) -> Vec<u8> {
     png_of(w, h, 6, &raw)
 }
 
+/// A PNG of one colour `rgb` with opacity `alpha` (a byte a pixel, row after row): a
+/// palette of that colour at the 256 opacities, a quarter of the RGBA's size.
+pub(crate) fn tinted_png(w: u32, h: u32, rgb: [u8; 3], alpha: &[u8]) -> Vec<u8> {
+    let row = w as usize;
+    let mut raw = Vec::with_capacity((row + 1) * h as usize);
+    for r in alpha.chunks(row) {
+        raw.push(0); // filter: none
+        raw.extend_from_slice(r);
+    }
+    let palette: Vec<u8> = (0..256).flat_map(|_| rgb).collect();
+    let opacity: Vec<u8> = (0..=255).collect();
+    png_with(w, h, 3, &raw, &[(b"PLTE", &palette), (b"tRNS", &opacity)])
+}
+
 /// A greyscale 8-bit PNG of already filtered rows.
 fn png(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
     png_of(w, h, 0, raw)
@@ -127,12 +141,20 @@ fn png(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
 
 /// A PNG of already filtered rows (`color`: 0 greyscale, 6 RGBA, 8 bits), deflated.
 fn png_of(w: u32, h: u32, color: u8, raw: &[u8]) -> Vec<u8> {
+    png_with(w, h, color, raw, &[])
+}
+
+/// The same, with chunks before the pixels (`extra`: a palette and its opacities).
+fn png_with(w: u32, h: u32, color: u8, raw: &[u8], extra: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::new();
     ihdr.extend(w.to_be_bytes());
     ihdr.extend(h.to_be_bytes());
     ihdr.extend([8, color, 0, 0, 0]); // depth 8, colour type, deflate, no filter method, no interlace
     chunk(&mut out, b"IHDR", &ihdr);
+    for (kind, data) in extra {
+        chunk(&mut out, kind, data);
+    }
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut z, raw).expect("in memory");
     let z = z.finish().expect("in memory");
