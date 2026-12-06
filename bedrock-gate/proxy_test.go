@@ -637,8 +637,9 @@ func TestTheWorldStaysCoveredBetweenForms(t *testing.T) {
 		if td.FadeOutDuration > 0 {
 			return false // the reveal
 		}
-		if td.WaitDuration > 10 || td.FadeInDuration != 0 {
-			t.Fatalf("the curtain lasts longer than the game holds it, or fades in: %+v", td)
+		// A fade can't be cut short: a long one stays over the game server's world.
+		if td.WaitDuration > 1.5 || td.FadeInDuration != 0 {
+			t.Fatalf("the curtain would stay over the game server's world, or fades in: %+v", td)
 		}
 		if col, _ := f.Colour.Value(); col.R != curtainColour.R || col.G != curtainColour.G || col.B != curtainColour.B { // sent without alpha
 			t.Fatalf("the curtain is %v, not the gate's background %v", col, curtainColour)
@@ -690,6 +691,9 @@ func TestTheWorldStaysCoveredBetweenForms(t *testing.T) {
 					t.Fatal("the curtain is drawn again over the game server's world")
 				}
 			}
+		}
+		if h, ok := pk.(*packet.SetHud); ok && h.Visibility == packet.HudVisibilityHide {
+			t.Fatal("the HUD is hidden again in the game server's world")
 		}
 	}
 }

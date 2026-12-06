@@ -387,18 +387,22 @@ var goodbyeWait = 3 * time.Second
 // hideWorld keeps the empty world out of sight while forms come and go: no HUD (hotbar,
 // crosshair…) and the screen covered by a camera fade the colour of the gate's screens, so
 // that the moment between two forms (the game closes a form as soon as a button is pressed,
-// before the gate can send the next one) looks like the form's own background. The game
-// holds a fade 10 s at most, so the curtain is drawn again every few seconds until the
-// returned stop is called (or the player leaves).
+// before the gate can send the next one) looks like the form's own background. A fade can't
+// be cut short (a new one ends when both would end), so the curtain is short and drawn again
+// every half second until the returned stop is called (or the player leaves): it is gone
+// soon after.
 func hideWorld(conn *minecraft.Conn) (stop func()) {
-	var all []int32
-	for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {
-		all = append(all, e)
+	var mu sync.Mutex
+	stopped := false
+	draw := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			curtain(conn)
+		}
 	}
-	_ = conn.WritePacket(&packet.SetHud{Elements: all, Visibility: packet.HudVisibilityHide})
-	curtain(conn)
+	draw()
 	done := make(chan struct{})
-	var once sync.Once
 	go func() {
 		tick := time.NewTicker(curtainEvery)
 		defer tick.Stop()
@@ -409,24 +413,40 @@ func hideWorld(conn *minecraft.Conn) (stop func()) {
 			case <-conn.Context().Done():
 				return
 			case <-tick.C:
-				curtain(conn)
+				draw()
 			}
 		}
 	}()
-	return func() { once.Do(func() { close(done) }) }
+	// Once stop returns, nothing more is drawn (the HUD shown again stays shown).
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			stopped = true
+			close(done)
+		}
+	}
 }
 
 // curtainColour is the gate's background (pack/textures/devhub/bg.png).
 var curtainColour = color.RGBA{R: 18, G: 18, B: 17, A: 255}
 
-// curtainHold is the longest fade the game holds (10 s); curtainEvery draws it again well
-// before it ends.
-const curtainHold = 10
+// curtainHold is how long the curtain holds (s); curtainEvery draws it again well before it
+// ends. Once stopped, it ends within curtainHold.
+const curtainHold = 1.5
 
-var curtainEvery = 4 * time.Second
+var curtainEvery = 500 * time.Millisecond
 
-// curtain covers the screen at once with the gate's background colour, for curtainHold s.
+// curtain covers the screen at once with the gate's background colour, for curtainHold s,
+// and hides the HUD.
 func curtain(conn *minecraft.Conn) {
+	// The HUD hidden again each time too: the game may show its touch controls again when a
+	// form closes (what the game lets a server hide: not the D-pad, MCPE-184157).
+	var all []int32
+	for e := int32(packet.HudElementPaperDoll); e <= packet.HudElementItemText; e++ {
+		all = append(all, e)
+	}
+	_ = conn.WritePacket(&packet.SetHud{Elements: all, Visibility: packet.HudVisibilityHide})
 	_ = conn.WritePacket(&packet.CameraInstruction{Fade: protocol.Option(protocol.CameraInstructionFade{
 		TimeData: protocol.Option(protocol.CameraFadeTimeData{WaitDuration: curtainHold}),
 		Colour:   protocol.Option(curtainColour),
