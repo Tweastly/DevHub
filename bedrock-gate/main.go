@@ -327,22 +327,17 @@ func turnAway(log *slog.Logger, l *minecraft.Listener, conn *minecraft.Conn, mes
 	}
 	// The form showed the message: back to the menu, without the game's disconnection screen.
 	log.Info("joueur renvoyé au menu", "formulaire", answered)
-	goodbye(conn, "")
+	goodbye(conn, farewell(conn, message))
 }
 
 // goodbye sends the player away, back to the game's menu when message is "" (the game's own
 // way out, as "Quitter" does), and lets the game read it before the connection closes:
 // closed at once, the packet could be lost, and the game shows its connection-lost screen.
 func goodbye(conn *minecraft.Conn, message string) {
-	// The game shows its error screen (a mob, "ClientDisconnection-<reason>") even when told
-	// to go straight back to the menu: seen with the unknown reason (0) and "disconnected"
-	// (41). Which reason it leaves quietly is still to find in game: the exits without a
-	// message take turns among the likely ones, each logged.
+	// The game shows its error screen even when told to go straight back to the menu (tried:
+	// reasons 0, 14, 40, 41 and 140): a player sent away gets a message of DevHub's instead
+	// (`farewell`), with the plain "disconnected" reason.
 	reason := packet.DisconnectReasonDisconnected
-	if message == "" {
-		reason = quietReasons[quietTurn.Add(1)%uint32(len(quietReasons))]
-		slog.Info("sortie vers le menu", "motif", reason)
-	}
 	_ = conn.WritePacket(&packet.Disconnect{
 		Reason:                  reason,
 		HideDisconnectionScreen: message == "",
@@ -356,15 +351,23 @@ func goodbye(conn *minecraft.Conn, message string) {
 	_ = conn.Close()
 }
 
-// quietReasons are the disconnect reasons tried in turn for a quiet way back to the menu:
-// the player leaving by themselves (14), no reason (40), the host leaving (140).
-var quietReasons = []int32{
-	packet.DisconnectReasonUserLeaveGameAttempted,
-	packet.DisconnectReasonNoReason,
-	packet.DisconnectReasonHostDisconnected,
+// farewell is what « Fermer » leaves on the game's disconnection screen (the pack is gone
+// there): a word of DevHub's in the game's language, and the link, to open access later.
+func farewell(conn *minecraft.Conn, message string) string {
+	link := formLang(message, "", true)["devhub.link"]
+	text := "See you soon!"
+	if strings.HasPrefix(strings.ToLower(conn.ClientData().LanguageCode), "fr") {
+		text = "À bientôt !"
+		if link != "" {
+			return text + "\n\nPour entrer, connecte-toi sur " + link
+		}
+		return text
+	}
+	if link != "" {
+		return text + "\n\nTo join, sign in at " + link
+	}
+	return text
 }
-
-var quietTurn atomic.Uint32
 
 // goodbyeWait is how long the game has to leave by itself once told to.
 var goodbyeWait = 3 * time.Second

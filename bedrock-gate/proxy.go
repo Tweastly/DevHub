@@ -256,7 +256,7 @@ func portalLoop(log *slog.Logger, l *minecraft.Listener, player *minecraft.Conn,
 			log.Info("accès ouvert pendant le formulaire : entrée automatique")
 		} else if answered != opened {
 			log.Info("joueur renvoyé au menu", "formulaire", answered)
-			goodbye(player, "")
+			goodbye(player, farewell(player, message))
 			return
 		}
 		upstream, open, err := check(token)
