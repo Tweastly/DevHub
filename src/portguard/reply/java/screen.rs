@@ -26,26 +26,30 @@ use std::sync::LazyLock;
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
 const G: f32 = 24.0;
-/// The card, square, as tall as the whole left column like Bedrock's (Mathéo), a little
-/// more (Mathéo): from `CARD_ABOVE` over the body's top (inside the text widget's padding
-/// of 4) down to the bottom of the buttons. The body is `ROWS` × 9 high and
-/// the buttons start `BODY_TO_BUTTONS` under it (measured in 26.3), so the card is drawn
-/// from the button under it (`card_label`), not from the body: the body's text cannot draw
-/// over the buttons, which come after it.
-const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + CARD_ABOVE;
+/// The card, square, taller than the left column like Bedrock's (Mathéo): from
+/// `CARD_ABOVE` over the body's top (inside the text widget's padding of 4) down to the
+/// bottom of a second row of buttons under the first, with the countdown in its bottom
+/// part, under the QR code's white square. The body is `ROWS` × 9 high, the buttons start
+/// `BODY_TO_BUTTONS` under it and their rows are `ROW_GAP` apart (measured in 26.3), so
+/// the card is drawn from the last button of the second row (`card_label`), not from the
+/// body: the body's text cannot draw over the buttons, which come after it.
+const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 2.0 * 20.0 + ROW_GAP + CARD_ABOVE;
 const CARD_ABOVE: f32 = 3.0;
 const BODY_TO_BUTTONS: f32 = 14.0;
+const ROW_GAP: f32 = 2.0;
 /// The card's top above its button's label row (that row's text sits on pixel 7, and
 /// starts 6 under the button's top).
 const CARD_ASCENT: i32 = (CARD - 20.0 + 13.0) as i32;
 const W: f32 = L + G + CARD;
-/// The dialog's buttons, side by side under the body (the game centres them, with
+/// The dialog's buttons, side by side under the body (the game centres each row, with
 /// `BUTTON_GAP` between): « J'ai ouvert l'accès » and « Fermer » under the steps, as on
 /// Bedrock, then an unseen button under the card (without it the game would centre the two
-/// buttons under the whole menu), and on a row of its own, centred under the whole menu
-/// like Bedrock's foot, « Protégé par DevHub » alone (choices of Mathéo). Those two have no
-/// action (a click does nothing), and their label starts with `MASK`, the menu's background
-/// a little wider than the button, so only the text shows.
+/// buttons under the whole menu); a second row of three unseen buttons, the last one
+/// drawing the card (drawn after the first row, so over it); and on a row of its own,
+/// centred under the whole menu like Bedrock's foot, lower than the card, « Protégé par
+/// DevHub » alone (choices of Mathéo). The unseen ones have no action (a click does
+/// nothing), and their label starts with a picture of the menu's background a little wider
+/// than the button (`MASK`, `GAP_MASK`), so only the text shows.
 const BUTTON_GAP: f32 = 2.0;
 const BUTTON: f32 = (L - BUTTON_GAP) / 2.0;
 /// The unseen button: from the left column's end to the menu's (under the gap and the card).
@@ -57,6 +61,9 @@ const MASK: char = '\u{E00A}';
 /// DevHub counts, and the button's left edge showed (orange under the pointer, seen in 26.3:
 /// a button without action is still drawn as a live one).
 const MASK_W: f32 = FOOT_W + 4.0;
+/// The same, for the second row's two buttons under the left column.
+const GAP_MASK: char = '\u{E00B}';
+const GAP_MASK_W: f32 = BUTTON + 4.0;
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -89,12 +96,21 @@ const QR_CARD: char = '\u{E002}';
 const QR_SIZES: [usize; 6] = [21, 25, 29, 33, 37, 41];
 const QR_FILES: [&str; 6] = ["qr21", "qr25", "qr29", "qr33", "qr37", "qr41"];
 const QR_BASE: u32 = 0xE100;
-/// The card's white square (GUI pixels), 15 inside the card's edge (about 84 %, as on
-/// Bedrock).
-const QR_INSET: f32 = 15.0;
+/// The card's white square (GUI pixels): `QR_INSET` inside the card's sides and
+/// `QR_TOP` under its top (about 78 % of the card, as on Bedrock), the countdown under it,
+/// on the row of the card's label (it cannot be raised: its digits are sprites).
+const QR_INSET: f32 = 23.0;
+const QR_TOP: f32 = 18.0;
 /// The white margin around the code, in modules (at least).
 const QR_QUIET: f32 = 2.0;
 const QR_WHITE: f32 = CARD - 2.0 * QR_INSET;
+/// The countdown's digits: three sprites of the `minecraft:gui` atlas (objects, 1.21.9+),
+/// minutes, colon and tens, units of seconds, that the game animates by itself (`timer_mcmeta`),
+/// from the moment it loads the pack: DevHub shows the menu then, and renews the QR code
+/// every `QR_EVERY` from there, so the menu is not sent again every second (that closed
+/// the game's confirmation of « Ouvrir › », Mathéo), and the label's width never changes
+/// (with the font's digits, the card moved by a pixel every second, seen in 26.3).
+const TIMER_SPRITES: [&str; 3] = ["devhub:timer_m", "devhub:timer_t", "devhub:timer_o"];
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
 /// opens the link (`open_url` click in the text). As far from the box's right edge as from
@@ -126,9 +142,6 @@ pub enum Font {
     Sans,
     Title,
     Mono,
-    /// The sans font drawn 3 lower: the countdown under the QR code, in the card's dark
-    /// edge (a button's label row starts 6 under its top, the edge 5).
-    Low,
 }
 
 impl Font {
@@ -137,19 +150,18 @@ impl Font {
             Font::Sans => "devhub:sans",
             Font::Title => "devhub:title",
             Font::Mono => "devhub:mono",
-            Font::Low => "devhub:low",
         }
     }
     fn size(self) -> f32 {
         match self {
-            Font::Sans | Font::Low => 9.0,
+            Font::Sans => 9.0,
             Font::Title => 22.0,
             Font::Mono => 10.0,
         }
     }
     fn file(self) -> &'static str {
         match self {
-            Font::Sans | Font::Low => "instrument-sans.ttf",
+            Font::Sans => "instrument-sans.ttf",
             Font::Title => "instrument-sans-bold.ttf",
             Font::Mono => "jetbrains-mono.ttf",
         }
@@ -171,7 +183,7 @@ impl Font {
             ))
         });
         match self {
-            Font::Sans | Font::Low => &SANS,
+            Font::Sans => &SANS,
             Font::Title => &BOLD,
             Font::Mono => &MONO,
         }
@@ -370,7 +382,7 @@ fn glyph(c: char) -> Option<Glyph> {
         let i = (k / 0x40) as usize;
         let (_, m, off) = qr_size(QR_SIZES[i])?;
         // Its top on the code's top: the card's top (`CARD_ASCENT`), less the inset.
-        let ascent = CARD_ASCENT - QR_INSET as i32 - off as i32;
+        let ascent = CARD_ASCENT - QR_TOP as i32 - off as i32;
         return Some(Glyph {
             file: QR_FILES[i],
             w: m,
@@ -412,9 +424,9 @@ fn glyph(c: char) -> Option<Glyph> {
         },
         // A whole button (20 high; its label's row starts 6 below its top).
         // Behind a button's label: the whole button.
-        MASK => Glyph {
-            file: "mask",
-            w: MASK_W,
+        MASK | GAP_MASK => Glyph {
+            file: if c == MASK { "mask" } else { "gap_mask" },
+            w: if c == MASK { MASK_W } else { GAP_MASK_W },
             h: 20.0,
             ascent: 13,
         },
@@ -546,25 +558,25 @@ fn bordered(w: usize, h: usize, f: f32, r: f32, fill: &str, border: &str) -> Can
 }
 
 /// The QR code's white square, on a dark card, on the menu's background (the gap on its
-/// left, 2 on its right and under it: it hides the button it is drawn from).
+/// left, 2 on its right: it hides the buttons under it).
 fn card_png() -> Vec<u8> {
     let (tw, th, f) = tex_size(G + CARD + 2.0, CARD + 2.0);
     let mut c = Canvas::new(tw, th);
     c.rect(0, 0, tw, th, rgb("#121212"));
-    let (x, side) = (G * f, CARD * f);
-    c.round_rect(x, 0.0, side, side, 7.5 * f, rgb("#2A2A2A"));
+    // Down to the next row of buttons (2 lower than the square): room under the countdown.
+    let (x, side, tall) = (G * f, CARD * f, th as f32);
+    c.round_rect(x, 0.0, side, tall, 7.5 * f, rgb("#2A2A2A"));
     c.round_rect(
         x + f,
         f,
         side - 2.0 * f,
-        side - 2.0 * f,
+        tall - 2.0 * f,
         6.5 * f,
         rgb("#1B1B1B"),
     );
-    let inset = QR_INSET * f;
     c.round_rect(
-        x + inset,
-        inset,
+        x + QR_INSET * f,
+        QR_TOP * f,
         QR_WHITE * f,
         QR_WHITE * f,
         3.0 * f,
@@ -873,8 +885,8 @@ pub fn grid(r: &Refusal) -> Value {
     json!({ "text": "", "extra": extra, "shadow_color": 0 })
 }
 
-/// The label of the button under the card: the card and the QR code, drawn up from it (a
-/// label is not cut to its button). Its width is 0, so it starts in the middle of the
+/// The label of the last button of the second row: the card and the QR code, drawn up
+/// from it (a label is not cut to its button). Its width is 0, so it starts in the middle of the
 /// button; positions are counted from the rows' start, the buttons'
 /// row lining up with them. The QR code: a module character for each black module (its
 /// row in the character), spaces between.
@@ -903,15 +915,44 @@ fn card_label(qr: &str) -> String {
 
 /// The countdown, centred on the card under the QR code's white square, after the card's
 /// label (which ends where it started, the button's middle): it takes no room either.
+/// `text`: « Nouveau code dans », then the time in sprites (m:ss: the colon is in the
+/// tens' sprite, and the minutes' leaves the room of a space before it).
 fn countdown(text: &str) -> Value {
     let start = L + BUTTON_GAP + SPACER_W / 2.0;
-    let w = Font::Low.width(text);
+    let w = Font::Sans.width(text) + 3.0 * WHEEL_W;
     let before = ((L + G + CARD / 2.0 - w / 2.0 - start) * 4.0).round() / 4.0;
-    json!({
-        "text": format!("{}{text}{}", pad(before), pad(-(before + w))),
-        "font": Font::Low.id(),
-        "color": DIM,
-    })
+    let sans = Font::Sans.id();
+    let sprite = |s: &str| json!({ "type": "object", "object": "atlas", "atlas": "minecraft:gui", "sprite": s, "font": sans, "color": "white" });
+    json!({ "text": "", "font": sans, "color": DIM, "extra": [
+        { "text": format!("{}{text}", pad(before)) },
+        sprite(TIMER_SPRITES[0]),
+        sprite(TIMER_SPRITES[1]),
+        sprite(TIMER_SPRITES[2]),
+        { "text": pad(-(before + w)) },
+    ]})
+}
+
+/// The animation of one of the countdown's sprites (`place`: 0 minutes, 1 tens, 2 units),
+/// over `period` seconds: the time left, from `period` down to 1, one frame a second (the
+/// digit's picture), equal frames merged.
+fn timer_mcmeta(place: usize, period: u64) -> Value {
+    let mut frames: Vec<(u64, u64)> = Vec::new();
+    for left in (1..=period).rev() {
+        let digit = match place {
+            0 => (left / 60) % 10,
+            1 => (left % 60) / 10,
+            _ => left % 10,
+        };
+        match frames.last_mut() {
+            Some((d, t)) if *d == digit => *t += 20,
+            _ => frames.push((digit, 20)),
+        }
+    }
+    let frames: Vec<Value> = frames
+        .iter()
+        .map(|(d, t)| json!({ "index": d, "time": t }))
+        .collect();
+    json!({ "animation": { "interpolate": false, "frames": frames } })
 }
 
 /// The open button's orange picture behind its label: centred on the button whatever the
@@ -985,6 +1026,10 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
         }
         Status::NotYet => busy_label(animated),
     };
+    let gap = json!({
+        "label": { "text": behind(GAP_MASK, GAP_MASK_W, 0.0), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
+        "width": BUTTON as i32,
+    });
     let mut foot_bg = json!({ "translate": FOOT_BG, "fallback": "" });
     foot_bg["font"] = Font::Sans.id().into();
     foot_bg["color"] = "white".into();
@@ -1012,6 +1057,9 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
                 "width": CLOSE_W as i32,
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
+            { "label": "", "width": SPACER_W as i32 },
+            gap.clone(),
+            gap,
             {
                 "label": card,
                 "width": SPACER_W as i32,
@@ -1077,6 +1125,7 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         OPEN_BUTTON,
         BUSY_BUTTON,
         MASK,
+        GAP_MASK,
         WHEEL,
         WHEEL_ON_DARK,
         STEPS[0],
@@ -1134,6 +1183,10 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         solid_png(MASK_W as usize, 20, Some("#121212")),
     );
     add(
+        "assets/devhub/textures/font/gap_mask.png",
+        solid_png(GAP_MASK_W as usize, 20, Some("#121212")),
+    );
+    add(
         "assets/devhub/textures/font/busy.png",
         panel_png(BUTTON, 20.0, BUSY, BUSY),
     );
@@ -1169,7 +1222,25 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             step.to_vec(),
         );
     }
-    for font in [Font::Sans, Font::Title, Font::Mono, Font::Low] {
+    for (place, name) in TIMER_SPRITES.iter().enumerate() {
+        let base = format!(
+            "assets/devhub/textures/gui/sprites/{}.png",
+            name.trim_start_matches("devhub:")
+        );
+        let sheet: &[u8] = match place {
+            0 => include_bytes!("../../../../assets/minecraft/timer_m.png"),
+            1 => include_bytes!("../../../../assets/minecraft/timer_t.png"),
+            _ => include_bytes!("../../../../assets/minecraft/timer_o.png"),
+        };
+        add(&base, sheet.to_vec());
+        add(
+            &format!("{base}.mcmeta"),
+            timer_mcmeta(place, super::QR_EVERY.as_secs())
+                .to_string()
+                .into_bytes(),
+        );
+    }
+    for font in [Font::Sans, Font::Title, Font::Mono] {
         let mut p = providers.clone();
         if font != Font::Sans {
             p.truncate(1); // spaces only: the pictures are written in the sans font
@@ -1179,19 +1250,16 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             "file": format!("devhub:{}", font.file()),
             "size": font.size(),
             "oversample": OVERSAMPLE,
-            "shift": [0, if font == Font::Low { 3 } else { 0 }],
         }));
         let name = font.id().trim_start_matches("devhub:");
         add(
             &format!("assets/devhub/font/{name}.json"),
             json!({ "providers": p }).to_string().into_bytes(),
         );
-        if font != Font::Low {
-            add(
-                &format!("assets/devhub/font/{}", font.file()),
-                font.bytes().to_vec(),
-            );
-        }
+        add(
+            &format!("assets/devhub/font/{}", font.file()),
+            font.bytes().to_vec(),
+        );
     }
     // The game's screens behind the menu: plain dark, no panorama, no separators.
     for i in 0..6 {
@@ -1397,28 +1465,37 @@ mod tests {
         let a = d["actions"].as_array().unwrap();
         assert_eq!(a[0]["action"]["id"], "devhub:open");
         // The link opens from « Ouvrir › » in its box, not from a button below.
-        assert_eq!(a.len(), 4);
+        assert_eq!(a.len(), 7);
         assert_eq!(d["columns"], 3);
         assert_eq!(a[1]["action"]["id"], "devhub:close");
-        // The two buttons under the left column, the third under the card; then the foot
-        // alone on its row, centred like Bedrock's. Those two do nothing, and show only
-        // the menu's background (and the foot's text).
-        let widths: f32 = a[..3]
-            .iter()
-            .map(|b| b["width"].as_f64().unwrap() as f32)
-            .sum();
-        assert_eq!(widths + 2.0 * BUTTON_GAP, W);
-        assert_eq!(a[2]["width"], SPACER_W as i64);
-        assert_eq!(a[3]["width"], CARD as i64);
+        // Two rows as wide as the menu: the two buttons under the left column, the third
+        // under the card; then two unseen ones and the card's. Then the foot alone on its
+        // row, centred like Bedrock's. The unseen ones do nothing, and show only the
+        // menu's background (and the foot's text).
+        for row in [&a[..3], &a[3..6]] {
+            let widths: f32 = row
+                .iter()
+                .map(|b| b["width"].as_f64().unwrap() as f32)
+                .sum();
+            assert_eq!(widths + 2.0 * BUTTON_GAP, W);
+            assert_eq!(row[2]["width"], SPACER_W as i64);
+        }
+        assert_eq!(a[6]["width"], CARD as i64);
         for b in &a[2..] {
             assert!(b.get("action").is_none());
         }
-        // Under the card, the card itself (drawn up from its label, which takes no room).
-        let card = a[2]["label"]["text"].as_str().unwrap();
+        for b in &a[3..5] {
+            let t = b["label"]["text"].as_str().unwrap();
+            assert!(t.contains(GAP_MASK));
+            assert!(Font::Sans.width(t).abs() < 0.3);
+        }
+        // The second row's last button draws the card (up from its label, which takes no
+        // room), over the first row's.
+        let card = a[5]["label"]["text"].as_str().unwrap();
         assert!(card.contains(QR_CARD));
         assert!(Font::Sans.width(card).abs() < 0.01);
-        assert!(a[3].to_string().contains(FOOT_BG));
-        assert!(a[3].to_string().contains("devhub.footer"));
+        assert!(a[6].to_string().contains(FOOT_BG));
+        assert!(a[6].to_string().contains("devhub.footer"));
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
             let bg = lang[FOOT_BG].as_str().unwrap();
@@ -1474,15 +1551,18 @@ mod tests {
         // Inside the card's white square, with a margin of `QR_QUIET` modules.
         assert!(off >= QR_QUIET * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
         assert!(draws(&r.qr) && !draws(&"X".repeat(400)));
-        // Its top `CARD_ABOVE` over the body's top, its bottom on the buttons' bottom: the
-        // label's row sits 6 under its button's top, which is `BODY_TO_BUTTONS` under
-        // the body; the button's top, 20 above its bottom.
-        let button_top = (ROWS * 9) as f32 + BODY_TO_BUTTONS;
+        // Its top `CARD_ABOVE` over the body's top, its bottom on the second row's bottom:
+        // the label's row sits 6 under its button's top, which is a row and `ROW_GAP` under
+        // the first row, `BODY_TO_BUTTONS` under the body; the button's top, 20 above its
+        // bottom.
+        let button_top = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + ROW_GAP;
         let baseline = button_top + 6.0 + 7.0;
         let g = glyph(QR_CARD).unwrap();
         assert_eq!(baseline - g.ascent as f32, -CARD_ABOVE);
         assert_eq!(baseline - g.ascent as f32 + CARD, button_top + 20.0);
         assert!(g.ascent as f32 <= g.h);
+        // Wider than the left column is tall (Bedrock's card goes past its buttons).
+        assert!(CARD > (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + CARD_ABOVE);
         for (k, &n) in QR_SIZES.iter().enumerate() {
             let g = glyph(qr_char(k, 0)).unwrap();
             assert!(g.h >= g.w * n as f32 && g.h <= MAX_TEX && g.w * n as f32 <= MAX_TEX);
@@ -1490,23 +1570,55 @@ mod tests {
     }
 
     /// The countdown sits under the QR code's white square, centred on the card, and the
-    /// card's label still takes no room (the game centres it on its button).
+    /// card's label still takes no room (the game centres it on its button). Its digits
+    /// are sprites the game animates: the text never changes, nor its width.
     #[test]
     fn the_countdown_is_centred_under_the_qr_code() {
         let r = refusal();
-        let d = dialog_timed(&r, Status::Waiting, true, Some("Nouveau code dans 0:09"));
-        let label = &d["actions"][2]["label"];
-        let t = label["extra"][0]["text"].as_str().unwrap();
-        assert_eq!(label["extra"][0]["font"], Font::Low.id());
+        let d = dialog_timed(&r, Status::Waiting, true, Some("Nouveau code dans"));
+        let label = &d["actions"][5]["label"];
+        let parts = label["extra"][0]["extra"].as_array().unwrap();
+        let sprites: Vec<&str> = parts.iter().filter_map(|p| p["sprite"].as_str()).collect();
+        assert_eq!(sprites, TIMER_SPRITES);
+        let width = |p: &Value| match p["sprite"].as_str() {
+            Some(_) => WHEEL_W,
+            None => Font::Sans.width(p["text"].as_str().unwrap()),
+        };
         let card = Font::Sans.width(label["text"].as_str().unwrap());
-        assert!((card + Font::Low.width(t)).abs() < 0.01);
+        let total: f32 = parts.iter().map(width).sum();
+        assert!((card + total).abs() < 0.01, "{total}");
+        let first = parts[0]["text"].as_str().unwrap();
+        let lead: String = first.chars().take_while(|c| space(*c).is_some()).collect();
+        let w = total - parts.last().map(width).unwrap() - Font::Sans.width(&lead);
         let start = L + BUTTON_GAP + SPACER_W / 2.0;
-        let lead: String = t.chars().take_while(|c| space(*c).is_some()).collect();
-        let w = Font::Low.width("Nouveau code dans 0:09");
-        let middle = start + Font::Low.width(&lead) + w / 2.0;
+        let middle = start + Font::Sans.width(&lead) + w / 2.0;
         assert!((middle - (L + G + CARD / 2.0)).abs() <= 0.25, "{middle}");
         // Without a countdown, nothing after the card.
-        assert!(dialog(&r, Status::Waiting, true)["actions"][2]["label"]["extra"].is_null());
+        assert!(dialog(&r, Status::Waiting, true)["actions"][5]["label"]["extra"].is_null());
+        // Under the white square, inside the card: the text (6 high over its baseline,
+        // its label's row) between the square and the card's bottom edge.
+        let baseline = CARD_ASCENT as f32;
+        assert!(baseline - 6.5 > QR_TOP + QR_WHITE + 8.0 && baseline < CARD - 5.0);
+        // The sprites count down from `QR_EVERY` to 1, a frame a second (20 ticks).
+        let period = 75;
+        let frames = |place| {
+            let mut out = Vec::new();
+            for f in timer_mcmeta(place, period)["animation"]["frames"]
+                .as_array()
+                .unwrap()
+            {
+                for _ in 0..f["time"].as_u64().unwrap() / 20 {
+                    out.push(f["index"].as_u64().unwrap());
+                }
+            }
+            out
+        };
+        let (m, t, o) = (frames(0), frames(1), frames(2));
+        assert_eq!(m.len(), 75);
+        assert_eq!((m[0], t[0], o[0]), (1, 1, 5));
+        assert_eq!((m[15], t[15], o[15]), (1, 0, 0));
+        assert_eq!((m[16], t[16], o[16]), (0, 5, 9));
+        assert_eq!((m[74], t[74], o[74]), (0, 0, 1));
     }
 
     #[test]
