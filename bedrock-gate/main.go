@@ -71,7 +71,9 @@ func main() {
 	publicIP := flag.String("public-ip", "", "public IPv4 of the server, announced to the players")
 	keyFile := flag.String("key", "bedrock-gate.pem", "key of the server's identity, kept so players trust it once")
 	flag.StringVar(&control, "devhub", "", "DevHub's loopback address the gate asks about a player's access (proxy for offline game servers)")
+	qrSize := flag.Int("qr", 0, "width of DevHub's QR codes, quiet zone included: the pack draws that size only")
 	flag.Parse()
+	onlySize(*qrSize)
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
 	if net.ParseIP(*publicIP).To4() == nil {
@@ -641,8 +643,9 @@ var resend = 3 * time.Second
 
 // qrEvery is how long a QR code (and its link) stays on the form: then the gate asks DevHub
 // for new ones (`fresh`) and shows the form again with them; under the QR code, the pack
-// counts down to it (`countdown`). 10 s for now: Mathéo's tests.
-var qrEvery = 10 * time.Second
+// counts down to it (`countdown`). 15 min (Mathéo's choice: the game closes and opens the form
+// again to change it, the cursor gone for a moment).
+var qrEvery = 15 * time.Minute
 
 // renewal renews a form's QR code and link (`showFormUntil`): ask gives the message with new
 // ones; issued is when the shown ones were given. A form shown again (after « J'ai ouvert
@@ -691,10 +694,6 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			if fresh != nil {
 				body += timerMark(int(fresh.left() / time.Second))
 			}
-		} else if base := imageBase(message); fresh != nil && base != "" {
-			// The countdown: the picture of the time left (`timerPicture`), whole seconds.
-			left := max(int(fresh.left()/time.Second), 0)
-			buttons = append(buttons, carrier("timer", fmt.Sprintf("%stimer.png?r=%d", base, left)))
 		}
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",
@@ -1024,13 +1023,22 @@ func gatePack(french bool) (*resource.Pack, error) {
 	digest := sum.Sum([]byte(packDescription(french)))
 	manifest := fmt.Sprintf(`{"format_version":2,"header":{"name":"DevHub","description":%q,"uuid":%q,"version":[1,0,0],"min_engine_version":[1,20,0]},"modules":[{"type":"resources","uuid":%q,"version":[1,0,0]}]}`, packDescription(french), uuidOf(digest, "header"), uuidOf(digest, "module"))
 	files["manifest.json"] = []byte(manifest)
-	names = append(names, "manifest.json")
-	sort.Strings(names)
+	// Encrypted (`encryptPack`): the game gets the key with the pack.
+	key, err := encryptPack(files, uuidOf(digest, "header"), digest)
+	if err != nil {
+		return nil, err
+	}
+	names = sortedNames(files)
 	var zipped bytes.Buffer
 	z := zip.NewWriter(&zipped)
 	for _, name := range names {
+		// Encrypted bytes don't compress: stored as they are.
+		method := zip.Store
+		if plainFiles[name] {
+			method = zip.Deflate
+		}
 		// A fixed time: the same files make the same zip.
-		w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+		w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: method, Modified: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
 		if err != nil {
 			return nil, err
 		}
@@ -1041,7 +1049,21 @@ func gatePack(french bool) (*resource.Pack, error) {
 	if err := z.Close(); err != nil {
 		return nil, err
 	}
-	return resource.Read(bytes.NewReader(zipped.Bytes()))
+	p, err := resource.Read(bytes.NewReader(zipped.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	return p.WithContentKey(key), nil
+}
+
+// sortedNames are a pack's file names, in order.
+func sortedNames(files map[string][]byte) []string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // uuidOf is a UUID drawn from a digest of the pack's content (and what it names).
@@ -1090,7 +1112,7 @@ func onlyOurForms(screen []byte) ([]byte, error) {
 			map[string]any{"game@server_form.long_form": map[string]any{"bindings": shown("(not (" + portal + " or " + transfer + "))")}},
 		},
 	}
-	return json.MarshalIndent(ui, "", "  ")
+	return json.Marshal(ui)
 }
 
 // packHook gives each player the gate's pack in their game's language.

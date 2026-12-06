@@ -102,14 +102,7 @@ func TestTheGatePack(t *testing.T) {
 	if a.UUID() == en.UUID() {
 		t.Fatal("the French and English packs share a UUID")
 	}
-	data := make([]byte, a.Len())
-	if _, err := a.ReadAt(data, 0); err != nil && err != io.EOF {
-		t.Fatal(err)
-	}
-	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	z := packZip(t, a)
 	for _, name := range []string{"ui/server_form.json", "textures/devhub/logo.png", "textures/devhub/btn.json", "textures/devhub/card.png", "textures/devhub/t/title.png", "textures/devhub/t/button_open.png"} {
 		if _, err := z.Open(name); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -150,13 +143,13 @@ func TestTheGatePack(t *testing.T) {
 		t.Fatal("waiting, the button's text isn't « J'ai ouvert l'accès »")
 	}
 	for _, want := range []string{
-		`"alpha": "@server_form.devhub_spin_hold"`, `"alpha": "@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
+		`"alpha":"@server_form.devhub_spin_hold"`, `"alpha":"@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
 		// The QR code and the link from the form's carrying buttons, which never show.
 		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "@server_form.devhub_carried_addr", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
-		// The countdown under the QR code, and its carrying button never shown as a button.
-		"@server_form.devhub_carried_timer", "(#form_button_text = 'devhub:timer')", "devhub_cd_strip", `"anim_type": "offset"`, `"clips_children": true`,
+		// The countdown under the QR code, drawn by the pack (`drawnCountdown`).
+		"devhub_cd_seconds", "devhub_cdm_phases", `"anim_type":"offset"`, `"clips_children":true`,
 		// While a picture downloads: a spinner on the card, « Chargement… » for the link.
-		"textures/devhub/t/loading", `"source_control_name": "picture"`,
+		"textures/devhub/t/loading", `"source_control_name":"picture"`,
 	} {
 		if !strings.Contains(string(ui), want) {
 			t.Fatalf("the form has no %s", want)
@@ -394,83 +387,43 @@ func TestTheFormHasNoAnimation(t *testing.T) {
 	}
 }
 
-// The countdown under the QR code reads the right time all along, in the game itself: the
-// pack moves the player's picture one frame each second behind a one-frame window, and the
-// picture for r seconds left reads r, r-1… then 0:00.
-func TestTheCountdownUnderTheQRCode(t *testing.T) {
-	for _, period := range []int{10, 75, 605} {
-		ui := map[string]any{}
-		files := map[string][]byte{}
-		item, err := countdown(formLang("", "", true), files, ui, period)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if files["textures/devhub/t/renew.png"] == nil {
-			t.Fatal("no « Nouveau code dans »")
-		}
-		fw, fh, cols, rows, err := timerGrid(period)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The frame the chain shows at time at.
-		frame := func(at float64) int {
-			for k := 0; ; k++ {
-				a, ok := ui[fmt.Sprintf("devhub_cd_%d", k)].(map[string]any)
-				if !ok {
-					t.Fatalf("no animation %d", k)
-				}
-				d := a["duration"].(float64)
-				if _, more := a["next"]; at < d || !more {
-					to := a["to"].([]any)
-					return -to[0].(int)/fw + -to[1].(int)/fh*cols
-				}
-				at -= d
-			}
-		}
-		for s := 0; s <= period+3; s++ {
-			if got := frame(float64(s) + 0.5); got != min(s, period) {
-				t.Fatalf("%d s, after %d s: frame %d", period, s, got)
-			}
-		}
-		js, _ := json.Marshal(item)
-		if !strings.Contains(string(js), fmt.Sprintf(`"size":[%d,%d]`, cols*fw, rows*fh)) {
-			t.Fatalf("the strip isn't the picture's size: %s", js)
-		}
-		cell := func(r, k int) []byte {
-			data, err := timerPicture(r, period)
-			if err != nil {
-				t.Fatal(err)
-			}
-			img, err := png.Decode(bytes.NewReader(data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if img.Bounds().Dx() != cols*fw*textScale || img.Bounds().Dy() != rows*fh*textScale || img.Bounds().Dx() > 4096 {
-				t.Fatalf("picture %v", img.Bounds())
-			}
-			var out []byte
-			x0, y0 := k%cols*fw*textScale, k/cols*fh*textScale
-			for y := y0; y < y0+fh*textScale; y++ {
-				for x := x0; x < x0+fw*textScale; x++ {
-					_, _, _, a := img.At(x, y).RGBA()
-					out = append(out, byte(a>>8))
-				}
-			}
-			return out
-		}
-		timerPictures = sync.Map{}
-		r := period / 2
-		if bytes.Equal(cell(r, 0), cell(r, 1)) {
-			t.Fatal("two seconds read the same")
-		}
-		for k := 0; k < period; k++ {
-			if !bytes.Equal(cell(r, k), cell(r+1, k+1)) {
-				t.Fatalf("%d s: frame %d of %d s left isn't frame %d of %d s left", period, k, r, k+1, r+1)
-			}
-		}
-		if !bytes.Equal(cell(r, r), cell(r, period)) || !bytes.Equal(cell(0, 0), cell(r, r)) {
-			t.Fatal("after the end, not 0:00")
-		}
-		timerPictures = sync.Map{}
+// The pack is encrypted (Mathéo's ask): its files can't be read without the key the gate
+// sends with it, contents.json has the header the game expects, and the same pack keeps the
+// same key (the game keeps the copy it downloaded).
+func TestThePackIsEncrypted(t *testing.T) {
+	p, err := gatePack(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := gatePack(true)
+	if !p.Encrypted() || len(p.ContentKey()) != 32 || p.ContentKey() != again.ContentKey() {
+		t.Fatalf("key %q, then %q", p.ContentKey(), again.ContentKey())
+	}
+	data := make([]byte, p.Len())
+	if _, err := p.ReadAt(data, 0); err != nil && err != io.EOF {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string][]byte{}
+	for _, f := range z.File {
+		r, _ := f.Open()
+		raw[f.Name], _ = io.ReadAll(r)
+		_ = r.Close()
+	}
+	if json.Valid(raw["ui/server_form.json"]) || bytes.HasPrefix(raw["textures/devhub/logo.png"], []byte("\x89PNG")) {
+		t.Fatal("the pack's files can be read without its key")
+	}
+	if !json.Valid(raw["manifest.json"]) {
+		t.Fatal("the manifest must stay readable")
+	}
+	head := raw["contents.json"]
+	if len(head) < 256 || !bytes.Equal(head[4:8], []byte{0xFC, 0xB9, 0xCF, 0x9B}) || head[16] != 36 || string(head[17:53]) != p.UUID().String() {
+		t.Fatalf("contents.json header: % x", head[:min(len(head), 64)])
+	}
+	if !json.Valid(packContents(t, p)["ui/server_form.json"]) {
+		t.Fatal("decrypted, the form isn't JSON")
 	}
 }
