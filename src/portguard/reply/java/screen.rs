@@ -26,10 +26,15 @@ use std::sync::LazyLock;
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
 const G: f32 = 20.0;
-const CARD: f32 = 136.0;
+/// The card spans every row of the body (17 × 9, less a pixel above).
+const CARD: f32 = 152.0;
 const W: f32 = L + G + CARD;
-/// The width of each of the dialog's buttons.
-const BUTTON: f32 = 130.0;
+/// The dialog's buttons, side by side under the body (the game centres them, with
+/// `BUTTON_GAP` between): « J'ai ouvert l'accès » as wide as the left column, under the
+/// steps, « Fermer » under the card, so that both columns line up.
+const BUTTON: f32 = L;
+const BUTTON_GAP: f32 = 2.0;
+const CLOSE_W: f32 = W - L - BUTTON_GAP;
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -308,7 +313,7 @@ fn glyph(c: char) -> Option<Glyph> {
             h: 18.0,
             ascent: 16,
         },
-        // From the logo's row down to the last step's (15): its bottom on the row's bottom.
+        // Over every row of the body: its bottom on the last row's bottom.
         QR_CARD => Glyph {
             file: "card",
             w: CARD,
@@ -766,13 +771,11 @@ pub fn grid(r: &Refusal) -> Value {
             .cell("devhub.step2", STEP, r)
             .end(),
         Row::new().end(),
-        card(
-            Row::new()
-                .glyph(0.0, STEPS[2], 11.0)
-                .cell("devhub.step3", STEP, r),
-        )
-        .end(),
-        Row::new().end(),
+        Row::new()
+            .glyph(0.0, STEPS[2], 11.0)
+            .cell("devhub.step3", STEP, r)
+            .end(),
+        card(Row::new()).end(),
     ];
     debug_assert_eq!(rows.len(), ROWS);
     let mut extra = Vec::new();
@@ -858,7 +861,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
             },
             {
                 "label": { "text": "", "extra": [label("devhub.close", TEXT)], "shadow_color": 0 },
-                "width": BUTTON as i32,
+                "width": CLOSE_W as i32,
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
         ],
