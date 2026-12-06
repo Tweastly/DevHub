@@ -1,7 +1,7 @@
 # third_party
 
 `gophertunnel/` is github.com/sandertv/gophertunnel v1.63.0 (MIT, see its LICENSE), without
-its tests, example, images and .github folder, with three changes. In `minecraft/listener.go`: `ListenConfig.DisableReaderLimits`, since a real
+its tests, example, images and .github folder, with four changes. In `minecraft/listener.go`: `ListenConfig.DisableReaderLimits`, since a real
 game in a big world asks for more than gophertunnel's 1024 sub-chunks in one
 `SubChunkRequest` (the gate dropped the player: "slice length was too long: length of 1157";
 a slice still can't be longer than its packet). In `minecraft/dial.go`: `Dialer.PrivateKey`,
@@ -11,9 +11,13 @@ server compares them and drops the player with an empty message otherwise); goph
 otherwise makes a new key inside `Dial`, after the identity is needed. In `minecraft/game_data.go`
 and `minecraft/conn.go`: `GameData.RainLevel` and `LightningLevel`, the game server's weather
 from its StartGame, which the gate gives the player when it moves them into the game server's
-world (after « /logout », the portal stopped the rain).
+world (after « /logout », the portal stopped the rain). In `minecraft/dial.go` and `minecraft/conn.go`:
+`Dialer.GameDataOnly`, a dial that ends once the game data is known (after ItemRegistry),
+without waiting for the server to spawn the player: the gate's probe only reads the world's
+data, and a spawn took the game server 4 to 10 s (seen in BDS's log), while the player waited
+for the portal.
 
 Used through `replace` in `../go.mod`. To update: copy the new version, remove the same
 files, and apply the changes again (search for `PrivateKey` in `minecraft/dial.go` and
 `DisableReaderLimits` in `minecraft/listener.go`, `RainLevel` in `minecraft/game_data.go` and
-`minecraft/conn.go`).
+`minecraft/conn.go`, `GameDataOnly` in `minecraft/dial.go` and `minecraft/conn.go`).
