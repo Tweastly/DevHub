@@ -19,7 +19,7 @@
 //! size it draws at (`SIZE` × `OVERSAMPLE`).
 
 use super::super::Refusal;
-use crate::portguard::qr::{rgba_png, Qr};
+use crate::portguard::qr::{rgba_png, tinted_png, Qr};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -64,6 +64,19 @@ const MASK_W: f32 = FOOT_W + 4.0;
 /// The same, for the second row's two buttons under the left column.
 const GAP_MASK: char = '\u{E00B}';
 const GAP_MASK_W: f32 = BUTTON + 4.0;
+/// The game draws a white frame around the body when it has the focus (a click on the
+/// menu outside a button, or Tab), a line of 1 at the text widget's edges: `W` + 40 wide,
+/// from 4 over the body's top to 3 under its last row (seen in 26.3). Mathéo wants it gone,
+/// and its colour is not the pack's: the card's label, drawn after the body, covers its
+/// lines with the menu's background first (`FRAME_COVER`, four pictures side by side, a
+/// picture being at most `MAX_TEX` wide), 3 thick to allow for a pixel either way. Nothing
+/// else of the menu is there, so they show nothing when the body has no focus.
+const FRAME_COVER: [char; 4] = ['\u{E00C}', '\u{E00D}', '\u{E00E}', '\u{E00F}'];
+const COVER_W: f32 = 129.0;
+/// Where the covers start (from the rows' start), and their height: from 5 over the
+/// body's top (2 over the card's), on the card label's row.
+const COVER_LEFT: f32 = -22.0;
+const COVER_H: i32 = CARD_ASCENT + 2;
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -104,26 +117,21 @@ const QR_TOP: f32 = 18.0;
 /// The white margin around the code, in modules (at least).
 const QR_QUIET: f32 = 2.0;
 const QR_WHITE: f32 = CARD - 2.0 * QR_INSET;
-/// The countdown's digits: four sprites of the `minecraft:gui` atlas (objects, 1.21.9+,
-/// 8 × 8 each): the minutes' tens (`timer_a<d>`, from 10) and units (`timer_b<d>`),
-/// still, sent with each minute; then the colon with the seconds' tens, and the units, that the
-/// game animates by itself from the moment it loads the pack (`timer_c<phase>`,
-/// `timer_d<phase % 10>`: `phase`, the seconds they show then, `Timer`). So the menu is sent
-/// again once a minute only (every second, it closed the game's confirmation of « Ouvrir
-/// › », Mathéo), and the label's width never changes (with the font's digits, the card
-/// moved by a pixel every second, seen in 26.3). Digits are drawn from
-/// `assets/minecraft/timer_glyphs.raw` and packed to the right, as close as the font's
-/// (« 0: 10 » spread out, Mathéo): a sprite cannot draw past its 8 × 8, so the units start
-/// their sprite, the tens end 4 before (centred in the widest's width), the colon follows
-/// the tens, and the minutes end as near as their sprites allow.
+/// The countdown's digits: sprites of the `minecraft:gui` atlas (objects, 1.21.9+, 8 × 8
+/// each): the minutes (`timer_m<d>`, one per digit), still, sent with each minute; then
+/// the seconds' tens and units, that the game animates by itself from the moment it loads
+/// the pack (`timer_c<phase>`, `timer_d<phase % 10>`: `phase`, the seconds they show then,
+/// `Timer`). So the menu is sent again once a minute only (every second, it closed the
+/// game's confirmation of « Ouvrir › », Mathéo), and the label's width never changes (with
+/// the font's digits, the card moved by a pixel every second, seen in 26.3). The digits
+/// look like the text around them (« pas la même taille », « même espacement », Mathéo):
+/// drawn from `assets/minecraft/timer_glyphs.raw` (Instrument Sans at the text's size, 4
+/// pixels per GUI pixel, the pen on the frame's left edge, the baseline on its bottom, the
+/// bottom of a sprite's box being one under the text's baseline, seen in 26.3), each sprite
+/// followed by spaces that bring the pen back to the digit's own advance (`timer_adv`),
+/// the colon written in the font itself, a plain space after the text. The seconds' tens
+/// are centred in the widest's advance (`TENS_ADV`), the units take the widest's.
 const TIMER_GLYPHS: &[u8] = include_bytes!("../../../../assets/minecraft/timer_glyphs.raw");
-/// In the 32-pixel frames (4 per GUI pixel): where the minutes' tens and units end, where the
-/// seconds' tens' slot starts (as wide as the widest digit), and the gap between glyphs.
-const TIMER_MIN_TENS_END: usize = 32;
-const TIMER_MIN_END: usize = 29;
-const TIMER_TENS_SLOT: usize = 8;
-const TIMER_SLOT_W: usize = 20;
-const TIMER_GAP: usize = 4;
 
 /// What the countdown under the QR code shows: `text` (« Nouveau code dans »), the minutes
 /// left, and the seconds the game's animation showed when it loaded the pack (`phase`).
@@ -465,6 +473,13 @@ fn glyph(c: char) -> Option<Glyph> {
             h: WHEEL_W,
             ascent: 7,
         },
+        c if FRAME_COVER.contains(&c) => Glyph {
+            file: ["cover1", "cover2", "cover3", "cover4"]
+                [FRAME_COVER.iter().position(|&f| f == c).unwrap()],
+            w: COVER_W,
+            h: COVER_H as f32,
+            ascent: COVER_H,
+        },
         c if STEPS.contains(&c) => Glyph {
             file: ["step1", "step2", "step3"][STEPS.iter().position(|&s| s == c).unwrap()],
             w: 11.0,
@@ -644,6 +659,28 @@ fn wheel_png(frames: usize, ring: &str, arc: &str) -> Vec<u8> {
                     c.blend(x, f * S + y, arc, n[1] as f32 / 16.0);
                 }
             }
+        }
+    }
+    c.png()
+}
+
+/// Cover `i` of the body's focus frame (`FRAME_COVER`): the menu's background over the
+/// frame's lines (3 thick, centred on them), transparent elsewhere.
+fn cover_png(i: usize) -> Vec<u8> {
+    let (w, h) = (COVER_W as usize, COVER_H as usize);
+    let mut c = Canvas::new(w, h);
+    let bg = rgb("#121212");
+    // Rows from 5 over the body's top: the top line 4 over it, the bottom one 3 under its
+    // last row.
+    let bottom = ROWS * 9 + 3 + 5;
+    c.rect(0, 0, w, 3, bg);
+    c.rect(0, bottom - 1, w, 3, bg);
+    // The left and right lines, at -20 and `W` + 19 from the rows' start.
+    let left = COVER_LEFT + i as f32 * COVER_W;
+    for line in [-20.0, W + 19.0] {
+        let at = line - 1.0 - left;
+        if at >= 0.0 && at + 3.0 <= COVER_W {
+            c.rect(at as usize, 0, 3, bottom + 2, bg);
         }
     }
     c.png()
@@ -914,9 +951,17 @@ pub fn grid(r: &Refusal) -> Value {
 /// row in the character), spaces between.
 fn card_label(qr: &str) -> String {
     let start = L + BUTTON_GAP + SPACER_W / 2.0;
-    let mut x = L;
-    let mut out = format!("{}{QR_CARD}", pad(x - start));
-    x += G + CARD + 2.0 + 1.0;
+    let mut x = start;
+    let mut out = String::new();
+    for (i, &c) in FRAME_COVER.iter().enumerate() {
+        let at = COVER_LEFT + i as f32 * COVER_W;
+        out.push_str(&pad(at - x));
+        out.push(c);
+        x = at + COVER_W + 1.0;
+    }
+    out.push_str(&pad(L - x));
+    out.push(QR_CARD);
+    x = L + G + CARD + 2.0 + 1.0;
     let code = Qr::new(qr, 0).and_then(|q| Some((qr_size(q.width)?, q)));
     if let Some(((i, m, off), q)) = code {
         let left = L + G + QR_INSET + off;
@@ -935,106 +980,129 @@ fn card_label(qr: &str) -> String {
     out
 }
 
+/// A digit's advance in the text's font, and the colon's.
+fn timer_adv(d: usize) -> f32 {
+    Font::Sans.width(&d.to_string())
+}
+
+fn colon_adv() -> f32 {
+    Font::Sans.width(":")
+}
+
+/// The narrowest and widest advances of the seconds' tens (0 to 5), and the widest digit's.
+fn tens_min() -> f32 {
+    (0..6).map(timer_adv).fold(f32::MAX, f32::min)
+}
+
+fn tens_max() -> f32 {
+    (0..6).map(timer_adv).fold(0.0, f32::max)
+}
+
+fn digit_max() -> f32 {
+    (0..10).map(timer_adv).fold(0.0, f32::max)
+}
+
 /// The countdown, centred on the card under the QR code's white square, after the card's
 /// label (which ends where it started, the button's middle): it takes no room either.
 fn countdown(t: &Timer) -> Value {
     let start = L + BUTTON_GAP + SPACER_W / 2.0;
     let sans = Font::Sans.id();
-    let sprite = |s: String| json!({ "type": "object", "object": "atlas", "atlas": "minecraft:gui", "sprite": s, "font": sans, "color": "white" });
+    // A sprite, then the spaces that make its advance `adv` (a sprite's is 8).
+    let digit = |s: String, adv: f32| {
+        (
+            json!({ "type": "object", "object": "atlas", "atlas": "minecraft:gui", "sprite": s, "font": sans, "color": "white" }),
+            adv,
+        )
+    };
     // The minutes' tens only from 10 (its width changes then, with the menu sent again).
-    let mut digits = Vec::new();
+    let mut parts = Vec::new();
     if t.minutes >= 10 {
-        digits.push(sprite(format!("devhub:timer_a{}", (t.minutes / 10) % 10)));
+        let d = ((t.minutes / 10) % 10) as usize;
+        parts.push(digit(format!("devhub:timer_m{d}"), timer_adv(d)));
     }
-    digits.push(sprite(format!("devhub:timer_b{}", t.minutes % 10)));
-    digits.push(sprite(format!("devhub:timer_c{}", t.phase % 60)));
-    digits.push(sprite(format!("devhub:timer_d{}", t.phase % 10)));
-    let w = Font::Sans.width(t.text) + digits.len() as f32 * WHEEL_W;
+    let d = (t.minutes % 10) as usize;
+    parts.push(digit(format!("devhub:timer_m{d}"), timer_adv(d)));
+    // The colon and the seconds' tens, then the units, moved in their sprite by the tens'
+    // advance: the pen after the narrowest tens, the room for the widest.
+    parts.push(digit(
+        format!("devhub:timer_c{}", t.phase % 60),
+        colon_adv() + tens_min(),
+    ));
+    parts.push(digit(
+        format!("devhub:timer_d{}", t.phase % 60),
+        tens_max() - tens_min() + digit_max(),
+    ));
+    let text = format!("{} ", t.text);
+    let w = Font::Sans.width(&text) + parts.iter().map(|p| p.1).sum::<f32>();
     let before = ((L + G + CARD / 2.0 - w / 2.0 - start) * 4.0).round() / 4.0;
-    let mut extra = vec![json!({ "text": format!("{}{}", pad(before), t.text) })];
-    extra.extend(digits);
+    let mut extra = vec![json!({ "text": format!("{}{text}", pad(before)) })];
+    for (v, adv) in parts {
+        extra.push(v);
+        extra.push(json!({ "text": pad(adv - WHEEL_W) }));
+    }
     extra.push(json!({ "text": pad(-(before + w)) }));
     json!({ "text": "", "font": sans, "color": DIM, "extra": extra })
 }
 
-/// The opacity of a countdown glyph (`g`: a digit, or 10 for the colon) at `x`, `y`, and
-/// its ink's first column and width.
-fn timer_glyph(g: usize) -> (impl Fn(usize, usize) -> u8, usize, usize) {
-    let (w, at) = if g < 10 {
-        (24, g * 24 * 32)
-    } else {
-        (8, 10 * 24 * 32)
-    };
-    let a = move |x: usize, y: usize| TIMER_GLYPHS[at + y * w + x];
-    let cols: Vec<usize> = (0..w).filter(|&x| (0..32).any(|y| a(x, y) > 0)).collect();
-    let first = cols.first().copied().unwrap_or(0);
-    let last = cols.last().copied().unwrap_or(0);
-    (a, first, last + 1 - first)
+/// Glyph `g`'s opacity (a digit, or 10: the colon) at `x`, `y` of its 32 × 32 frame (the
+/// pen at 0, the baseline at 32).
+fn timer_glyph(g: usize, x: usize, y: usize) -> u8 {
+    TIMER_GLYPHS[g * 32 * 32 + y * 32 + x]
 }
 
-/// Draws glyph `g` with its ink starting at `x`, in the frame at `top` of `c`.
-fn draw_timer_glyph(c: &mut Canvas, g: usize, x: usize, top: usize) {
-    let (a, first, w) = timer_glyph(g);
-    let [r, gr, b] = rgb(DIM);
-    for y in 0..32 {
-        for i in 0..w {
-            let v = a(first + i, y);
-            if v > 0 && x + i < c.w {
-                c.px[(top + y) * c.w + x + i] = [r, gr, b, v];
+/// Pixels of a 32-pixel frame for `w` GUI pixels.
+fn px(w: f32) -> usize {
+    (w * 4.0).round().max(0.0) as usize
+}
+
+/// A countdown sprite: one 32 × 32 frame per entry of `frames`, each the glyphs it lists
+/// with how far they move right (pixels of the frame).
+fn timer_png(frames: &[Vec<(usize, usize)>]) -> Vec<u8> {
+    let mut alpha = vec![0u8; 32 * 32 * frames.len()];
+    for (i, glyphs) in frames.iter().enumerate() {
+        for &(gl, dx) in glyphs {
+            for y in 0..32 {
+                for x in 0..32usize.saturating_sub(dx) {
+                    let at = &mut alpha[(32 * i + y) * 32 + x + dx];
+                    *at = (*at).max(timer_glyph(gl, x, y));
+                }
             }
         }
     }
+    tinted_png(32, 32 * frames.len() as u32, rgb(DIM), &alpha)
 }
 
-/// A countdown sprite: one 32 × 32 frame per entry of `frames` (a digit, or None: empty),
-/// placed as sprite `kind` places it (0 to 3: minutes' tens and units, colon and seconds'
-/// tens, seconds' units).
-fn timer_png(kind: usize, frames: &[Option<usize>]) -> Vec<u8> {
-    let mut c = Canvas::new(32, 32 * frames.len());
-    for (i, d) in frames.iter().enumerate() {
-        let Some(d) = *d else { continue };
-        let (_, _, w) = timer_glyph(d);
-        let x = match kind {
-            0 => TIMER_MIN_TENS_END - w,
-            1 => TIMER_MIN_END - w,
-            2 => TIMER_TENS_SLOT + (TIMER_SLOT_W - w) / 2,
-            _ => 0,
-        };
-        draw_timer_glyph(&mut c, d, x, 32 * i);
-        if kind == 2 {
-            let (_, _, colon) = timer_glyph(10);
-            draw_timer_glyph(&mut c, 10, x - TIMER_GAP - colon, 32 * i);
-        }
-    }
-    c.png()
+/// The frames of the seconds' sprites: colon and tens, and units moved by the tens'
+/// advance, for the seconds 0 to 59.
+fn tens_frame(s: usize) -> Vec<(usize, usize)> {
+    vec![(10, 0), (s / 10, px(colon_adv()))]
+}
+
+fn units_frame(s: usize) -> Vec<(usize, usize)> {
+    vec![(s % 10, px(timer_adv(s / 10) - tens_min()))]
 }
 
 /// The countdown's sprites: (name, picture, animation if any).
 fn timer_sprites() -> Vec<(String, Vec<u8>, Option<Value>)> {
     let mut out = Vec::new();
     for d in 0..10 {
-        out.push((format!("timer_a{d}"), timer_png(0, &[Some(d)]), None));
-        out.push((format!("timer_b{d}"), timer_png(1, &[Some(d)]), None));
+        out.push((format!("timer_m{d}"), timer_png(&[vec![(d, 0)]]), None));
     }
-    // A frame a second (20 ticks), from the seconds `phase` at the pack's load, down.
+    // A frame a second (20 ticks), from the seconds `phase` at the pack's load, down: the
+    // tens' picture holds 0 to 5 (frame `s / 10`), the units' the 60 seconds (frame `s`:
+    // where the units sit depends on the tens).
     let anim = |frames: Vec<usize>| json!({ "animation": { "frametime": 20, "interpolate": false, "frames": frames } });
-    let tens: Vec<Option<usize>> = (0..6).map(Some).collect();
-    let units: Vec<Option<usize>> = (0..10).map(Some).collect();
+    let tens = timer_png(&(0..6).map(|t| tens_frame(10 * t)).collect::<Vec<_>>());
+    let units = timer_png(&(0..60).map(units_frame).collect::<Vec<_>>());
     for phase in 0..60usize {
-        let frames = (0..60).map(|e| ((phase + 60 - e) % 60) / 10).collect();
+        let shown: Vec<usize> = (0..60).map(|e| (phase + 60 - e) % 60).collect();
+        let tens_frames = shown.iter().map(|s| s / 10).collect();
         out.push((
             format!("timer_c{phase}"),
-            timer_png(2, &tens),
-            Some(anim(frames)),
+            tens.clone(),
+            Some(anim(tens_frames)),
         ));
-    }
-    for phase in 0..10usize {
-        let frames = (0..10).map(|e| (phase + 10 - e) % 10).collect();
-        out.push((
-            format!("timer_d{phase}"),
-            timer_png(3, &units),
-            Some(anim(frames)),
-        ));
+        out.push((format!("timer_d{phase}"), units.clone(), Some(anim(shown))));
     }
     out
 }
@@ -1210,6 +1278,10 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         BUSY_BUTTON,
         MASK,
         GAP_MASK,
+        FRAME_COVER[0],
+        FRAME_COVER[1],
+        FRAME_COVER[2],
+        FRAME_COVER[3],
         WHEEL,
         WHEEL_ON_DARK,
         STEPS[0],
@@ -1230,6 +1302,12 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         include_bytes!("../../../../assets/minecraft/logo.png").to_vec(),
     );
     add("assets/devhub/textures/font/card.png", card_png());
+    for i in 0..FRAME_COVER.len() {
+        add(
+            &format!("assets/devhub/textures/font/cover{}.png", i + 1),
+            cover_png(i),
+        );
+    }
     // The QR modules: for each size, a strip of one character per row.
     for (i, &n) in QR_SIZES.iter().enumerate() {
         let g = glyph(qr_char(i, 0))?;
@@ -1660,10 +1738,10 @@ mod tests {
         assert_eq!(
             sprites,
             [
-                "devhub:timer_a1",
-                "devhub:timer_b4",
+                "devhub:timer_m1",
+                "devhub:timer_m4",
                 "devhub:timer_c37",
-                "devhub:timer_d7"
+                "devhub:timer_d37"
             ]
         );
         let width = |p: &Value| match p["sprite"].as_str() {
@@ -1679,10 +1757,30 @@ mod tests {
         let start = L + BUTTON_GAP + SPACER_W / 2.0;
         let middle = start + Font::Sans.width(&lead) + w / 2.0;
         assert!((middle - (L + G + CARD / 2.0)).abs() <= 0.25, "{middle}");
+        // Spaced like the font's own text: « dans », a space, then each digit at its own
+        // advance (its sprite and the spaces after it); the colon in the seconds' tens.
+        assert!(first.ends_with("dans "), "{first}");
+        let texts: Vec<&str> = parts.iter().filter_map(|p| p["text"].as_str()).collect();
+        assert!(!texts.contains(&":"));
+        for (i, p) in parts.iter().enumerate() {
+            let Some(s) = p["sprite"].as_str() else {
+                continue;
+            };
+            let adv = WHEEL_W + width(&parts[i + 1]);
+            let want = match s {
+                "devhub:timer_m1" => timer_adv(1),
+                "devhub:timer_m4" => timer_adv(4),
+                "devhub:timer_c37" => colon_adv() + tens_min(),
+                _ => tens_max() - tens_min() + digit_max(),
+            };
+            assert!((adv - want).abs() < 0.13, "{s} {adv} {want}");
+        }
+        assert!(colon_adv() + tens_min() < WHEEL_W && (5.5..6.5).contains(&digit_max()));
         // Under 10 minutes, no minutes' tens.
         let t = Timer { minutes: 9, ..t };
         let d = dialog_timed(&r, Status::Waiting, true, Some(&t)).to_string();
-        assert!(!d.contains("timer_a") && d.contains("devhub:timer_b9"));
+        assert_eq!(d.matches("devhub:timer_m").count(), 1);
+        assert!(d.contains("devhub:timer_m9"));
         // Without a countdown, nothing after the card.
         assert!(dialog(&r, Status::Waiting, true)["actions"][5]["label"]["extra"].is_null());
         // Under the white square, inside the card: the text (6 high over its baseline,
@@ -1696,7 +1794,7 @@ mod tests {
     #[test]
     fn the_countdown_sprites_count_down() {
         let all = timer_sprites();
-        assert_eq!(all.len(), 10 + 10 + 60 + 10);
+        assert_eq!(all.len(), 10 + 60 + 60);
         let frames = |name: &str| -> Vec<u64> {
             let a = &all
                 .iter()
@@ -1713,23 +1811,19 @@ mod tests {
                 .map(|f| f.as_u64().unwrap())
                 .collect()
         };
-        // Phase 37: 37, 36 … 30, 29 … then 0, 59, 58 … back to 38.
-        let (t, u) = (frames("timer_c37"), frames("timer_d7"));
-        assert_eq!(t.len(), 60);
-        assert_eq!(u.len(), 10);
+        // Phase 37: 37, 36 … 30, 29 … then 0, 59, 58 … back to 38 (the units' frame: the
+        // seconds, the tens': its tens).
+        let (t, u) = (frames("timer_c37"), frames("timer_d37"));
+        assert_eq!((t.len(), u.len()), (60, 60));
         for e in 0..60 {
             let shown = (37 + 60 - e) % 60;
-            assert_eq!(
-                (t[e], u[e % 10]),
-                (shown as u64 / 10, shown as u64 % 10),
-                "{e}"
-            );
+            assert_eq!((t[e], u[e]), (shown as u64 / 10, shown as u64), "{e}");
         }
         for (name, png, anim) in &all {
             let frames = if name.starts_with("timer_c") {
                 6
             } else if name.starts_with("timer_d") {
-                10
+                60
             } else {
                 1
             };
@@ -1737,21 +1831,95 @@ mod tests {
             assert_eq!((size(16), size(20)), (32, 32 * frames), "{name}");
             assert_eq!(anim.is_some(), frames > 1);
         }
-        // The glyphs as close as the font's: the seconds' tens end `TIMER_GAP` before the
-        // units' sprite, the colon `TIMER_GAP` before the tens, at most 2 GUI pixels from the
-        // minutes (a narrow « 1 » is centred in the widest's width).
-        assert_eq!(TIMER_TENS_SLOT + TIMER_SLOT_W + TIMER_GAP, 32);
-        let (_, _, colon) = timer_glyph(10);
+        // The glyphs: the font's at the text's size (digits about 6.5 GUI pixels high, 26
+        // of the frame's, on its bottom row: the baseline), from the pen, inside the frame:
+        // the widest tens after the colon, the widest units after the widest tens.
         for d in 0..10 {
-            let (_, _, w) = timer_glyph(d);
-            let tens = 32 + 32 + TIMER_TENS_SLOT + (TIMER_SLOT_W - w) / 2;
-            let colon_at = tens - TIMER_GAP - colon;
-            assert!(colon_at >= 64, "{d}");
+            let ink = |x: usize, y: usize| timer_glyph(d, x, y) > 0;
+            let rows: Vec<usize> = (0..32).filter(|&y| (0..32).any(|x| ink(x, y))).collect();
+            let cols: Vec<usize> = (0..32).filter(|&x| (0..32).any(|y| ink(x, y))).collect();
+            assert_eq!(*rows.last().unwrap(), 31, "{d}");
+            assert!((24..=28).contains(&rows.len()), "{d}");
             assert!(
-                colon_at - (32 + TIMER_MIN_END) <= 8 && 32 * 3 - (tens + w) <= 9,
+                cols[0] <= 3 && *cols.last().unwrap() < (timer_adv(d) * 4.0) as usize,
+                "{d}"
+            );
+            if d < 6 {
+                assert!(cols.last().unwrap() + px(colon_adv()) < 32, "{d}");
+            }
+            assert!(
+                cols.last().unwrap() + px(tens_max() - tens_min()) < 32,
                 "{d}"
             );
         }
+    }
+
+    /// The body's focus frame is covered: the card's label starts with the four covers,
+    /// side by side from `COVER_LEFT`, before the card, and between them they paint the
+    /// menu's background over the frame's four lines and a pixel either side.
+    #[test]
+    fn the_focus_frame_is_covered() {
+        let label = card_label("DEV.EXAMPLE.COM/A/K7F3QZ");
+        let start = L + BUTTON_GAP + SPACER_W / 2.0;
+        let mut x = start;
+        let mut seen = Vec::new();
+        for c in label.chars() {
+            if let Some(w) = space(c) {
+                x += w;
+            } else if let Some(g) = glyph(c) {
+                if FRAME_COVER.contains(&c) {
+                    seen.push(x);
+                }
+                if c == QR_CARD {
+                    assert_eq!(seen.len(), 4);
+                    assert!((x - L).abs() < 0.01);
+                }
+                x += g.advance();
+            }
+        }
+        assert!((x - start).abs() < 0.01);
+        for (i, at) in seen.iter().enumerate() {
+            assert!((at - (COVER_LEFT + i as f32 * COVER_W)).abs() < 0.01);
+        }
+        // The pictures' opacity at a menu position (from the rows' start; `y` from the
+        // body's top).
+        let pics: Vec<Vec<u8>> = (0..4).map(cover_png).collect();
+        let opaque = |gx: f32, gy: i32| {
+            let k = ((gx - COVER_LEFT) / COVER_W).floor() as usize;
+            let lx = (gx - COVER_LEFT - k as f32 * COVER_W) as usize;
+            let png = &pics[k];
+            let w = COVER_W as usize;
+            let row = (gy + 5) as usize;
+            png_alpha(png, w, lx, row) == 255
+        };
+        let bottom = (ROWS * 9 + 3) as i32;
+        for d in -1..=1 {
+            for gx in [-15.0, 100.0, 300.0, W + 10.0] {
+                assert!(opaque(gx, -4 + d) && opaque(gx, bottom + d), "{gx} {d}");
+            }
+            for gy in [-3, 50, 150] {
+                assert!(opaque(-20.0 + d as f32, gy) && opaque(W + 19.0 + d as f32, gy));
+            }
+        }
+        assert!(!opaque(100.0, 50) && !opaque(-24.0 + 2.0, 50));
+        assert!(-20.0 - (COVER_LEFT) >= 1.0 && W + 21.0 <= COVER_LEFT + 4.0 * COVER_W);
+    }
+
+    /// The opacity of pixel `x`, `y` of an RGBA PNG `w` wide made by `Canvas`.
+    fn png_alpha(png: &[u8], w: usize, x: usize, y: usize) -> u8 {
+        let mut at = 8;
+        let mut data = Vec::new();
+        while at < png.len() {
+            let len = u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as usize;
+            if &png[at + 4..at + 8] == b"IDAT" {
+                data.extend_from_slice(&png[at + 8..at + 8 + len]);
+            }
+            at += 12 + len;
+        }
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&data[..]), &mut raw)
+            .unwrap();
+        raw[y * (w * 4 + 1) + 1 + x * 4 + 3]
     }
 
     #[test]

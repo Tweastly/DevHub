@@ -1002,7 +1002,7 @@ mod tests {
         // 0:03 left on the link given 14:57 ago.
         let body = next_menu(&mut p).await;
         assert!(has(&body, "New code in"));
-        for s in ["timer_b0", "timer_c3", "timer_d3"] {
+        for s in ["timer_m0", "timer_c3", "timer_d3"] {
             assert!(sprite(&body, s), "{s}");
         }
         assert!(has(&body, "dev.example.com/a/K7F3QZ"));
@@ -1016,7 +1016,7 @@ mod tests {
             "{waited:?}"
         );
         assert!(has(&body, "dev.example.com/a/NEW234"));
-        for s in ["timer_a1", "timer_b5", "timer_c3", "timer_d3"] {
+        for s in ["timer_m1", "timer_m5", "timer_c3", "timer_d3"] {
             assert!(sprite(&body, s), "{s}");
         }
         let started = Instant::now();
@@ -1027,7 +1027,7 @@ mod tests {
             "{waited:?}"
         );
         assert!(has(&body, "dev.example.com/a/NEW234"));
-        for s in ["timer_a1", "timer_b4", "timer_c3"] {
+        for s in ["timer_m1", "timer_m4", "timer_c3"] {
             assert!(sprite(&body, s), "{s}");
         }
         drop(p);
