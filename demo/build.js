@@ -21,6 +21,9 @@ const CODE = arg('code', process.env.SETUP_CODE || '');
 const DATA = arg('data', process.env.DEVHUB_DATA || '');
 const OUT = path.resolve(arg('out', 'demo-site'));
 const MAX_PAGES = +arg('max-pages', 700);
+// The demo's own address (https://demo.example.com), for search engines: canonical links,
+// sitemap.xml, robots.txt and the absolute address of the sharing image. Optional.
+const SITE_URL = arg('site-url', process.env.DEMO_SITE_URL || '').replace(/\/$/, '');
 const HERE = __dirname;
 // Appended to the demo's own files (?v=): a new build never runs with yesterday's scripts.
 const VER = (process.env.GITHUB_SHA || Date.now().toString(36)).slice(0, 10);
@@ -339,6 +342,40 @@ async function liveStats(cookie, lang) {
 
 // ---------- Making the pages static ----------
 
+// What search engines and link previews read. Only the two home pages are indexed: the
+// hundreds of other pages (made-up projects) are followed, not listed.
+const SEO = {
+  fr: {
+    title: 'Démo de DevHub · tableau de bord auto-hébergé pour vos projets Docker sur un VPS',
+    desc: "Essaie DevHub dans ton navigateur : un conteneur Docker par projet, HTTPS automatique, terminal et fichiers dans le navigateur, et un serveur MCP pour que Claude travaille dans tes conteneurs. Libre et open source (AGPL-3.0).",
+  },
+  en: {
+    title: 'DevHub demo · self-hosted dashboard for your Docker projects on a VPS',
+    desc: 'Try DevHub in your browser: one Docker container per project, automatic HTTPS, web terminal and files, and an MCP server so Claude can work in your containers. Free and open source (AGPL-3.0).',
+  },
+};
+const HOMES = { fr: 'index.html', en: 'en~index.html' };
+const escAttr = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+function seoHead(lang, self) {
+  const t = SEO[lang] || SEO.fr;
+  const home = self === HOMES.fr || self === HOMES.en;
+  // Cloudflare Pages serves page.html at /page (the .html address redirects there).
+  const abs = f => (SITE_URL ? SITE_URL + '/' : '') + (f === 'index.html' ? '' : f.replace(/\.html$/, ''));
+  const img = (SITE_URL ? SITE_URL + '/' : '') + 'social-preview.png';
+  let h = `<meta name="description" content="${escAttr(t.desc)}">`
+    + `<meta property="og:type" content="website"><meta property="og:site_name" content="DevHub">`
+    + `<meta property="og:title" content="${escAttr(t.title)}"><meta property="og:description" content="${escAttr(t.desc)}">`
+    + `<meta property="og:image" content="${escAttr(img)}"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">`
+    + `<meta name="twitter:card" content="summary_large_image">`;
+  if (!home) return h + '<meta name="robots" content="noindex, follow">';
+  if (SITE_URL) {
+    h += `<link rel="canonical" href="${escAttr(abs(self))}"><meta property="og:url" content="${escAttr(abs(self))}">`
+      + `<link rel="alternate" hreflang="fr" href="${escAttr(abs(HOMES.fr))}"><link rel="alternate" hreflang="en" href="${escAttr(abs(HOMES.en))}">`
+      + `<link rel="alternate" hreflang="x-default" href="${escAttr(abs(HOMES.en))}">`;
+  }
+  return h;
+}
+
 const hostname = os.hostname();
 function scrub(s) {
   s = s.split('http://127.0.0.1:8080').join('https://localhost').split('127.0.0.1').join('localhost');
@@ -381,7 +418,9 @@ function build(statsByLang) {
     // External addresses of the projects (they don't exist): "localhost" links say so.
     html = html.replace(/(<a\b[^>]*?\s)href="https?:\/\/(localhost|127\.0\.0\.1|[a-z0-9.-]*example\.com)[^"]*"/g, '$1href="#" data-demo-off');
     const head = `<script>window.DEMO_SELF=${JSON.stringify(self)}</script><script src="demo-map.js?v=${VER}"></script><script src="demo.js?v=${VER}"></script><script src="demo-ready.js?v=${VER}" defer></script><link rel="stylesheet" href="demo.css?v=${VER}">`;
-    html = html.replace(/<head>/i, m => m + head);
+    html = html.replace(/<head>/i, m => m + head + seoHead(lang, self));
+    // The home pages' title says what DevHub is, for search results.
+    if (self === HOMES.fr || self === HOMES.en) html = html.replace(/<title>[^<]*<\/title>/i, `<title>${escAttr((SEO[lang] || SEO.fr).title)}</title>`);
     return scrub(html);
   };
 
@@ -406,6 +445,15 @@ function build(statsByLang) {
   fs.mkdirSync(path.join(OUT, 'data', 'fonts'), { recursive: true });
   for (const f of fs.readdirSync(fonts)) if (f.endsWith('.woff2')) fs.copyFileSync(path.join(fonts, f), path.join(OUT, 'data', 'fonts', f));
   fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
+  // Search engines: the sharing image, and with the demo's address, robots.txt and a sitemap
+  // of the two home pages.
+  fs.copyFileSync(path.join(HERE, '..', 'docs', 'images', 'social-preview.png'), path.join(OUT, 'social-preview.png'));
+  if (SITE_URL) {
+    fs.writeFileSync(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+    const day = new Date().toISOString().slice(0, 10);
+    fs.writeFileSync(path.join(OUT, 'sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+      + [SITE_URL + '/', SITE_URL + '/' + HOMES.en.replace(/\.html$/, '')].map(u => `  <url><loc>${u}</loc><lastmod>${day}</lastmod></url>\n`).join('') + '</urlset>\n');
+  }
   // Cloudflare Pages: browsers check every file again (a new build shows at once), the fonts
   // excepted.
   fs.writeFileSync(path.join(OUT, '_headers'), '/*\n  Cache-Control: no-cache\n/data/fonts/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n');
