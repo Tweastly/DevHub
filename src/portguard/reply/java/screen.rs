@@ -26,26 +26,30 @@ use std::sync::LazyLock;
 /// Width of the left column, the gap, the card (GUI pixels), and of every row.
 const L: f32 = 236.0;
 const G: f32 = 24.0;
-/// The card, square, as tall as the whole left column like Bedrock's (Mathéo), a little
-/// more (Mathéo): from `CARD_ABOVE` over the body's top (inside the text widget's padding
-/// of 4) down to the bottom of the buttons. The body is `ROWS` × 9 high and
-/// the buttons start `BODY_TO_BUTTONS` under it (measured in 26.3), so the card is drawn
-/// from the button under it (`card_label`), not from the body: the body's text cannot draw
-/// over the buttons, which come after it.
-const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + CARD_ABOVE;
+/// The card, square, taller than the left column like Bedrock's (Mathéo): from
+/// `CARD_ABOVE` over the body's top (inside the text widget's padding of 4) down to the
+/// bottom of a second row of buttons under the first, with the countdown in its bottom
+/// part, under the QR code's white square. The body is `ROWS` × 9 high, the buttons start
+/// `BODY_TO_BUTTONS` under it and their rows are `ROW_GAP` apart (measured in 26.3), so
+/// the card is drawn from the last button of the second row (`card_label`), not from the
+/// body: the body's text cannot draw over the buttons, which come after it.
+const CARD: f32 = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 2.0 * 20.0 + ROW_GAP + CARD_ABOVE;
 const CARD_ABOVE: f32 = 3.0;
 const BODY_TO_BUTTONS: f32 = 14.0;
+const ROW_GAP: f32 = 2.0;
 /// The card's top above its button's label row (that row's text sits on pixel 7, and
 /// starts 6 under the button's top).
 const CARD_ASCENT: i32 = (CARD - 20.0 + 13.0) as i32;
 const W: f32 = L + G + CARD;
-/// The dialog's buttons, side by side under the body (the game centres them, with
+/// The dialog's buttons, side by side under the body (the game centres each row, with
 /// `BUTTON_GAP` between): « J'ai ouvert l'accès » and « Fermer » under the steps, as on
 /// Bedrock, then an unseen button under the card (without it the game would centre the two
-/// buttons under the whole menu), and on a row of its own, centred under the whole menu
-/// like Bedrock's foot, « Protégé par DevHub » alone (choices of Mathéo). Those two have no
-/// action (a click does nothing), and their label starts with `MASK`, the menu's background
-/// a little wider than the button, so only the text shows.
+/// buttons under the whole menu); a second row of three unseen buttons, the last one
+/// drawing the card (drawn after the first row, so over it); and on a row of its own,
+/// centred under the whole menu like Bedrock's foot, lower than the card, « Protégé par
+/// DevHub » alone (choices of Mathéo). The unseen ones have no action (a click does
+/// nothing), and their label starts with a picture of the menu's background a little wider
+/// than the button (`MASK`, `GAP_MASK`), so only the text shows.
 const BUTTON_GAP: f32 = 2.0;
 const BUTTON: f32 = (L - BUTTON_GAP) / 2.0;
 /// The unseen button: from the left column's end to the menu's (under the gap and the card).
@@ -57,6 +61,9 @@ const MASK: char = '\u{E00A}';
 /// DevHub counts, and the button's left edge showed (orange under the pointer, seen in 26.3:
 /// a button without action is still drawn as a live one).
 const MASK_W: f32 = FOOT_W + 4.0;
+/// The same, for the second row's two buttons under the left column.
+const GAP_MASK: char = '\u{E00B}';
+const GAP_MASK_W: f32 = BUTTON + 4.0;
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -89,12 +96,21 @@ const QR_CARD: char = '\u{E002}';
 const QR_SIZES: [usize; 6] = [21, 25, 29, 33, 37, 41];
 const QR_FILES: [&str; 6] = ["qr21", "qr25", "qr29", "qr33", "qr37", "qr41"];
 const QR_BASE: u32 = 0xE100;
-/// The card's white square (GUI pixels), 15 inside the card's edge (about 84 %, as on
-/// Bedrock).
-const QR_INSET: f32 = 15.0;
+/// The card's white square (GUI pixels): `QR_INSET` inside the card's sides and
+/// `QR_TOP` under its top (about 77 % of the card, as on Bedrock), the countdown under it.
+const QR_INSET: f32 = 24.0;
+const QR_TOP: f32 = 16.0;
 /// The white margin around the code, in modules (at least).
 const QR_QUIET: f32 = 2.0;
 const QR_WHITE: f32 = CARD - 2.0 * QR_INSET;
+/// The countdown's digits and colon: pictures of the sans font's, all as wide (tabular),
+/// so that its width never changes. A label is centred by its width: with the font's own
+/// digits, the whole card moved by a pixel every second (seen in 26.3, Mathéo).
+const DIGIT_BASE: u32 = 0xE040;
+const COLON: char = '\u{E04A}';
+/// How far the countdown's text is raised over its label's row (`Font::Low`): its middle
+/// in the card's bottom part, under the white square.
+const LOW_RAISE: i32 = 6;
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
 /// opens the link (`open_url` click in the text). As far from the box's right edge as from
@@ -126,8 +142,8 @@ pub enum Font {
     Sans,
     Title,
     Mono,
-    /// The sans font drawn 3 lower: the countdown under the QR code, in the card's dark
-    /// edge (a button's label row starts 6 under its top, the edge 5).
+    /// The sans font drawn `LOW_RAISE` higher, with tabular digits: the countdown under
+    /// the QR code, in the card's bottom part.
     Low,
 }
 
@@ -370,12 +386,22 @@ fn glyph(c: char) -> Option<Glyph> {
         let i = (k / 0x40) as usize;
         let (_, m, off) = qr_size(QR_SIZES[i])?;
         // Its top on the code's top: the card's top (`CARD_ASCENT`), less the inset.
-        let ascent = CARD_ASCENT - QR_INSET as i32 - off as i32;
+        let ascent = CARD_ASCENT - QR_TOP as i32 - off as i32;
         return Some(Glyph {
             file: QR_FILES[i],
             w: m,
             h: ascent as f32,
             ascent,
+        });
+    }
+    let digit = (c as u32).wrapping_sub(DIGIT_BASE);
+    if digit <= 10 {
+        // On the countdown's raised baseline (pixel 7 of 13 in the picture).
+        return Some(Glyph {
+            file: if c == COLON { "colon" } else { "digits" },
+            w: if c == COLON { 2.0 } else { 6.0 },
+            h: 13.0,
+            ascent: 7 + LOW_RAISE,
         });
     }
     Some(match c {
@@ -412,9 +438,9 @@ fn glyph(c: char) -> Option<Glyph> {
         },
         // A whole button (20 high; its label's row starts 6 below its top).
         // Behind a button's label: the whole button.
-        MASK => Glyph {
-            file: "mask",
-            w: MASK_W,
+        MASK | GAP_MASK => Glyph {
+            file: if c == MASK { "mask" } else { "gap_mask" },
+            w: if c == MASK { MASK_W } else { GAP_MASK_W },
             h: 20.0,
             ascent: 13,
         },
@@ -546,7 +572,7 @@ fn bordered(w: usize, h: usize, f: f32, r: f32, fill: &str, border: &str) -> Can
 }
 
 /// The QR code's white square, on a dark card, on the menu's background (the gap on its
-/// left, 2 on its right and under it: it hides the button it is drawn from).
+/// left, 2 on its right and under it: it hides the buttons under it).
 fn card_png() -> Vec<u8> {
     let (tw, th, f) = tex_size(G + CARD + 2.0, CARD + 2.0);
     let mut c = Canvas::new(tw, th);
@@ -561,10 +587,9 @@ fn card_png() -> Vec<u8> {
         6.5 * f,
         rgb("#1B1B1B"),
     );
-    let inset = QR_INSET * f;
     c.round_rect(
-        x + inset,
-        inset,
+        x + QR_INSET * f,
+        QR_TOP * f,
         QR_WHITE * f,
         QR_WHITE * f,
         3.0 * f,
@@ -873,8 +898,8 @@ pub fn grid(r: &Refusal) -> Value {
     json!({ "text": "", "extra": extra, "shadow_color": 0 })
 }
 
-/// The label of the button under the card: the card and the QR code, drawn up from it (a
-/// label is not cut to its button). Its width is 0, so it starts in the middle of the
+/// The label of the last button of the second row: the card and the QR code, drawn up
+/// from it (a label is not cut to its button). Its width is 0, so it starts in the middle of the
 /// button; positions are counted from the rows' start, the buttons'
 /// row lining up with them. The QR code: a module character for each black module (its
 /// row in the character), spaces between.
@@ -901,11 +926,23 @@ fn card_label(qr: &str) -> String {
     out
 }
 
+/// `text` with its digits and colons in the countdown's tabular pictures.
+pub fn tabular(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            ':' => COLON,
+            '0'..='9' => char::from_u32(DIGIT_BASE + (c as u32 - '0' as u32)).unwrap(),
+            c => c,
+        })
+        .collect()
+}
+
 /// The countdown, centred on the card under the QR code's white square, after the card's
 /// label (which ends where it started, the button's middle): it takes no room either.
 fn countdown(text: &str) -> Value {
     let start = L + BUTTON_GAP + SPACER_W / 2.0;
-    let w = Font::Low.width(text);
+    let text = tabular(text);
+    let w = Font::Low.width(&text);
     let before = ((L + G + CARD / 2.0 - w / 2.0 - start) * 4.0).round() / 4.0;
     json!({
         "text": format!("{}{text}{}", pad(before), pad(-(before + w))),
@@ -985,6 +1022,10 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
         }
         Status::NotYet => busy_label(animated),
     };
+    let gap = json!({
+        "label": { "text": behind(GAP_MASK, GAP_MASK_W, 0.0), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
+        "width": BUTTON as i32,
+    });
     let mut foot_bg = json!({ "translate": FOOT_BG, "fallback": "" });
     foot_bg["font"] = Font::Sans.id().into();
     foot_bg["color"] = "white".into();
@@ -1012,6 +1053,9 @@ pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&
                 "width": CLOSE_W as i32,
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
+            { "label": "", "width": SPACER_W as i32 },
+            gap.clone(),
+            gap,
             {
                 "label": card,
                 "width": SPACER_W as i32,
@@ -1077,6 +1121,7 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         OPEN_BUTTON,
         BUSY_BUTTON,
         MASK,
+        GAP_MASK,
         WHEEL,
         WHEEL_ON_DARK,
         STEPS[0],
@@ -1134,6 +1179,18 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         solid_png(MASK_W as usize, 20, Some("#121212")),
     );
     add(
+        "assets/devhub/textures/font/gap_mask.png",
+        solid_png(GAP_MASK_W as usize, 20, Some("#121212")),
+    );
+    add(
+        "assets/devhub/textures/font/digits.png",
+        include_bytes!("../../../../assets/minecraft/digits.png").to_vec(),
+    );
+    add(
+        "assets/devhub/textures/font/colon.png",
+        include_bytes!("../../../../assets/minecraft/colon.png").to_vec(),
+    );
+    add(
         "assets/devhub/textures/font/busy.png",
         panel_png(BUTTON, 20.0, BUSY, BUSY),
     );
@@ -1174,12 +1231,33 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
         if font != Font::Sans {
             p.truncate(1); // spaces only: the pictures are written in the sans font
         }
+        if font == Font::Low {
+            // Its tabular digits, then its colon (pictures of the sans font's).
+            for (file, chars) in [
+                (
+                    "digits",
+                    (0..10)
+                        .map(|d| char::from_u32(DIGIT_BASE + d).unwrap())
+                        .collect::<String>(),
+                ),
+                ("colon", COLON.to_string()),
+            ] {
+                let g = glyph(chars.chars().next().unwrap()).unwrap();
+                p.push(json!({
+                    "type": "bitmap",
+                    "file": format!("devhub:font/{file}.png"),
+                    "height": g.h as i32,
+                    "ascent": g.ascent,
+                    "chars": [chars],
+                }));
+            }
+        }
         p.push(json!({
             "type": "ttf",
             "file": format!("devhub:{}", font.file()),
             "size": font.size(),
             "oversample": OVERSAMPLE,
-            "shift": [0, if font == Font::Low { 3 } else { 0 }],
+            "shift": [0, if font == Font::Low { -LOW_RAISE } else { 0 }],
         }));
         let name = font.id().trim_start_matches("devhub:");
         add(
@@ -1397,28 +1475,37 @@ mod tests {
         let a = d["actions"].as_array().unwrap();
         assert_eq!(a[0]["action"]["id"], "devhub:open");
         // The link opens from « Ouvrir › » in its box, not from a button below.
-        assert_eq!(a.len(), 4);
+        assert_eq!(a.len(), 7);
         assert_eq!(d["columns"], 3);
         assert_eq!(a[1]["action"]["id"], "devhub:close");
-        // The two buttons under the left column, the third under the card; then the foot
-        // alone on its row, centred like Bedrock's. Those two do nothing, and show only
-        // the menu's background (and the foot's text).
-        let widths: f32 = a[..3]
-            .iter()
-            .map(|b| b["width"].as_f64().unwrap() as f32)
-            .sum();
-        assert_eq!(widths + 2.0 * BUTTON_GAP, W);
-        assert_eq!(a[2]["width"], SPACER_W as i64);
-        assert_eq!(a[3]["width"], CARD as i64);
+        // Two rows as wide as the menu: the two buttons under the left column, the third
+        // under the card; then two unseen ones and the card's. Then the foot alone on its
+        // row, centred like Bedrock's. The unseen ones do nothing, and show only the
+        // menu's background (and the foot's text).
+        for row in [&a[..3], &a[3..6]] {
+            let widths: f32 = row
+                .iter()
+                .map(|b| b["width"].as_f64().unwrap() as f32)
+                .sum();
+            assert_eq!(widths + 2.0 * BUTTON_GAP, W);
+            assert_eq!(row[2]["width"], SPACER_W as i64);
+        }
+        assert_eq!(a[6]["width"], CARD as i64);
         for b in &a[2..] {
             assert!(b.get("action").is_none());
         }
-        // Under the card, the card itself (drawn up from its label, which takes no room).
-        let card = a[2]["label"]["text"].as_str().unwrap();
+        for b in &a[3..5] {
+            let t = b["label"]["text"].as_str().unwrap();
+            assert!(t.contains(GAP_MASK));
+            assert!(Font::Sans.width(t).abs() < 0.3);
+        }
+        // The second row's last button draws the card (up from its label, which takes no
+        // room), over the first row's.
+        let card = a[5]["label"]["text"].as_str().unwrap();
         assert!(card.contains(QR_CARD));
         assert!(Font::Sans.width(card).abs() < 0.01);
-        assert!(a[3].to_string().contains(FOOT_BG));
-        assert!(a[3].to_string().contains("devhub.footer"));
+        assert!(a[6].to_string().contains(FOOT_BG));
+        assert!(a[6].to_string().contains("devhub.footer"));
         for french in [true, false] {
             let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
             let bg = lang[FOOT_BG].as_str().unwrap();
@@ -1474,15 +1561,18 @@ mod tests {
         // Inside the card's white square, with a margin of `QR_QUIET` modules.
         assert!(off >= QR_QUIET * m && m * q.width as f32 + 2.0 * off <= QR_WHITE);
         assert!(draws(&r.qr) && !draws(&"X".repeat(400)));
-        // Its top `CARD_ABOVE` over the body's top, its bottom on the buttons' bottom: the
-        // label's row sits 6 under its button's top, which is `BODY_TO_BUTTONS` under
-        // the body; the button's top, 20 above its bottom.
-        let button_top = (ROWS * 9) as f32 + BODY_TO_BUTTONS;
+        // Its top `CARD_ABOVE` over the body's top, its bottom on the second row's bottom:
+        // the label's row sits 6 under its button's top, which is a row and `ROW_GAP` under
+        // the first row, `BODY_TO_BUTTONS` under the body; the button's top, 20 above its
+        // bottom.
+        let button_top = (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + ROW_GAP;
         let baseline = button_top + 6.0 + 7.0;
         let g = glyph(QR_CARD).unwrap();
         assert_eq!(baseline - g.ascent as f32, -CARD_ABOVE);
         assert_eq!(baseline - g.ascent as f32 + CARD, button_top + 20.0);
         assert!(g.ascent as f32 <= g.h);
+        // Wider than the left column is tall (Bedrock's card goes past its buttons).
+        assert!(CARD > (ROWS * 9) as f32 + BODY_TO_BUTTONS + 20.0 + CARD_ABOVE);
         for (k, &n) in QR_SIZES.iter().enumerate() {
             let g = glyph(qr_char(k, 0)).unwrap();
             assert!(g.h >= g.w * n as f32 && g.h <= MAX_TEX && g.w * n as f32 <= MAX_TEX);
@@ -1490,23 +1580,38 @@ mod tests {
     }
 
     /// The countdown sits under the QR code's white square, centred on the card, and the
-    /// card's label still takes no room (the game centres it on its button).
+    /// card's label still takes no room (the game centres it on its button). Its digits
+    /// are all as wide: its width, and so the card's place, never changes.
     #[test]
     fn the_countdown_is_centred_under_the_qr_code() {
         let r = refusal();
+        let widths: Vec<f32> = ["0:09", "0:10", "0:01", "1:47"]
+            .iter()
+            .map(|t| Font::Low.width(&tabular(t)))
+            .collect();
+        assert!(widths
+            .iter()
+            .all(|&w| w == widths[0] && w == 3.0 * 7.0 + 3.0));
         let d = dialog_timed(&r, Status::Waiting, true, Some("Nouveau code dans 0:09"));
-        let label = &d["actions"][2]["label"];
+        let label = &d["actions"][5]["label"];
         let t = label["extra"][0]["text"].as_str().unwrap();
         assert_eq!(label["extra"][0]["font"], Font::Low.id());
         let card = Font::Sans.width(label["text"].as_str().unwrap());
         assert!((card + Font::Low.width(t)).abs() < 0.01);
         let start = L + BUTTON_GAP + SPACER_W / 2.0;
         let lead: String = t.chars().take_while(|c| space(*c).is_some()).collect();
-        let w = Font::Low.width("Nouveau code dans 0:09");
+        assert!(t.contains(&tabular("dans 0:09")));
+        let w = Font::Low.width(&tabular("Nouveau code dans 0:09"));
         let middle = start + Font::Low.width(&lead) + w / 2.0;
         assert!((middle - (L + G + CARD / 2.0)).abs() <= 0.25, "{middle}");
         // Without a countdown, nothing after the card.
-        assert!(dialog(&r, Status::Waiting, true)["actions"][2]["label"]["extra"].is_null());
+        assert!(dialog(&r, Status::Waiting, true)["actions"][5]["label"]["extra"].is_null());
+        // Under the white square, inside the card: the text's middle (5 above its baseline,
+        // raised by `LOW_RAISE`), in the card's bottom part.
+        let middle = CARD_ASCENT as f32 - (LOW_RAISE as f32 + 3.5);
+        let bottom = QR_TOP + QR_WHITE;
+        assert!(middle > bottom + 8.0 && middle < CARD - 8.0, "{middle}");
+        assert!(((bottom + CARD) / 2.0 - middle).abs() <= 2.0, "{middle}");
     }
 
     #[test]

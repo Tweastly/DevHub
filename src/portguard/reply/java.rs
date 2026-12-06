@@ -954,13 +954,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(id, 0x13);
-        assert!(has(&body, "New code in 0:10"));
+        assert!(has(&body, &screen::tabular("New code in 0:10")));
         assert!(has(&body, "dev.example.com/a/K7F3QZ"));
         let (_, body) = p
             .next(Instant::now() + Duration::from_secs(2))
             .await
             .unwrap();
-        assert!(has(&body, "New code in 0:09"));
+        assert!(has(&body, &screen::tabular("New code in 0:09")));
         assert!(has(&body, "dev.example.com/a/K7F3QZ"));
         let started = Instant::now();
         loop {
@@ -969,10 +969,10 @@ mod tests {
                 .await
                 .unwrap();
             if has(&body, "dev.example.com/a/NEW234") {
-                assert!(has(&body, "New code in 0:10"));
+                assert!(has(&body, &screen::tabular("New code in 0:10")));
                 break;
             }
-            assert!(!has(&body, "New code in 0:10"));
+            assert!(!has(&body, &screen::tabular("New code in 0:10")));
             assert!(started.elapsed() < QR_EVERY);
         }
         drop(p);
