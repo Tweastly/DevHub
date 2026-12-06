@@ -204,6 +204,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		return minecraft.ListenConfig{
 			AuthenticationDisabled: !auth,
 			TexturePacksRequired:   true,
+			DisableReaderLimits:    true, // a big world asks for more than 1024 sub-chunks at once
 			FetchResourcePacks:     hook.fetch,
 			ErrorLog:               log,
 		}.ListenNetwork(anonymous{network, hook}, "")

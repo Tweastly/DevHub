@@ -1,11 +1,15 @@
 # third_party
 
 `gophertunnel/` is github.com/sandertv/gophertunnel v1.63.0 (MIT, see its LICENSE), without
-its tests, example, images and .github folder, with one change in `minecraft/dial.go`: `Dialer.PrivateKey`,
+its tests, example, images and .github folder, with two changes. In `minecraft/listener.go`: `ListenConfig.DisableReaderLimits`, since a real
+game in a big world asks for more than gophertunnel's 1024 sub-chunks in one
+`SubChunkRequest` (the gate dropped the player: "slice length was too long: length of 1157";
+a slice still can't be longer than its packet). In `minecraft/dial.go`: `Dialer.PrivateKey`,
 the key the login is signed with. The gate logs in to a game server for a player over
 NetherNet, where the connection's identity and the login must use the same key (the game
 server compares them and drops the player with an empty message otherwise); gophertunnel
 otherwise makes a new key inside `Dial`, after the identity is needed.
 
 Used through `replace` in `../go.mod`. To update: copy the new version, remove the same
-files, and apply the change again (search for `PrivateKey` in `minecraft/dial.go`).
+files, and apply the changes again (search for `PrivateKey` in `minecraft/dial.go` and
+`DisableReaderLimits` in `minecraft/listener.go`).

@@ -25,7 +25,7 @@ import (
 func TestAGameClientShowsTheMessage(t *testing.T) {
 	unknownMessage = qrMessage
 	defer func() { unknownMessage = defaultMessage }()
-	log := slog.New(slog.NewTextHandler(testWriter{t}, nil))
+	log := slog.New(slog.NewTextHandler(newTestWriter(t), nil))
 	ready := make(chan string, 1)
 	go func() {
 		_ = run(log, "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1", filepath.Join(t.TempDir(), "k.pem"), ready)
