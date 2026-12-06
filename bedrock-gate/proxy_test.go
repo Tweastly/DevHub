@@ -347,6 +347,10 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 		if !strings.HasPrefix(j.name, "DevHub") || j.xuid != "" {
 			t.Fatalf("the probe logged in as %q (XUID %q)", j.name, j.xuid)
 		}
+		// It doesn't wait for the game server to spawn it (seconds of chunks).
+		if j.spawned {
+			t.Fatal("the probe waited to be spawned")
+		}
 		// With the player's self-signed ID, an offline server takes the probe for the player:
 		// it loads their data, then saves it as an empty player's when the probe leaves.
 		if j.selfSigned == deviceID || j.selfSigned == playerID(login.IdentityData{XUID: "2535400000000001"}) {
