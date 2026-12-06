@@ -72,6 +72,9 @@ jobs:
           wait $pids
 
       - name: Record the pages
+        env:
+          # For search engines (canonical links, sitemap.xml, robots.txt).
+          DEMO_SITE_URL: ${{ vars.DEMO_DOMAIN && format('https://{0}', vars.DEMO_DOMAIN) || '' }}
         run: |
           npm install --no-save --no-package-lock --silent playwright@1
           npx playwright install --with-deps chromium >/dev/null

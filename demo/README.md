@@ -50,3 +50,7 @@ node demo/screenshots.js --lang fr --out docs/images
 ```
 
 `installation.png` (le guide) ne vient pas de la démo : il se prend sur un DevHub tout neuf, après le code d'installation.
+
+## Moteurs de recherche
+
+Les deux pages d'accueil (`index.html`, `en~index.html`) ont un titre et une description qui disent ce qu'est DevHub, et toutes les pages ont l'image de partage (`social-preview.png`). Les autres pages (les faux projets) sont suivies sans être indexées (`noindex, follow`). Avec l'adresse de la démo (`--site-url`, ou `DEMO_SITE_URL` que le workflow tire de `DEMO_DOMAIN`), elle ajoute les liens `canonical` et `hreflang`, `robots.txt` et `sitemap.xml`, à déclarer dans Google Search Console.
