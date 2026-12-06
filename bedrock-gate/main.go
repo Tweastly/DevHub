@@ -517,7 +517,11 @@ const transferID = 2
 // wait beyond the moment the game needs to draw it (Mathéo's choice).
 // transferForm is the transfer screen's form: « Connexion au serveur… » and the pack's
 // spinner (`devhub_transfer`).
-func transferForm(message, server string) []byte {
+// leaving: the player just left the QR form for it, which then fades out over the transfer
+// screen (`devhub_ghost`, drawn from the same content and buttons; Mathéo's choice: a fade
+// only on the way to « Connexion au serveur… », the game's own screen animation also played
+// when the form came back with the spinner).
+func transferForm(message, server string, leaving bool) []byte {
 	title := "Connexion au serveur…"
 	if !strings.Contains(message, "Serveur privé") {
 		title = "Connecting to the server…"
@@ -525,11 +529,17 @@ func transferForm(message, server string) []byte {
 	if base := imageBase(message); base != "" && len(qrModules(message)) > 0 {
 		// The pack's screen (no address any more, Mathéo's choice: logo, text and a bar that
 		// slides, the card fading in over the portal's background).
+		content, buttons := "", []map[string]any{}
+		if leaving {
+			if drawn := drawnContent(message); drawn != "" {
+				content, buttons = drawn, formButtons(message, false)
+			}
+		}
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",
 			"title":   tr("devhub.transfer.title"), // the pack's text, in the game's language
-			"content": "",
-			"buttons": []map[string]any{},
+			"content": content,
+			"buttons": buttons,
 		})
 		return data
 	}
@@ -574,14 +584,18 @@ func typedServer(conn *minecraft.Conn) string {
 
 // showTransfer shows the transfer screen and leaves the game the time to draw it.
 func showTransfer(conn *minecraft.Conn, message string) {
-	reopenTransfer(conn, message)
+	sendTransfer(conn, message, true)
 	time.Sleep(transferShown)
 }
 
 // reopenTransfer sends the transfer screen: again when the player closed it (Échap), so
 // that the gate's empty world never shows while the game server is joined.
 func reopenTransfer(conn *minecraft.Conn, message string) {
-	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: transferForm(message, typedServer(conn))})
+	sendTransfer(conn, message, false)
+}
+
+func sendTransfer(conn *minecraft.Conn, message string, leaving bool) {
+	_ = conn.WritePacket(&packet.ModalFormRequest{FormID: transferID, FormData: transferForm(message, typedServer(conn), leaving)})
 	_ = conn.Flush()
 }
 
