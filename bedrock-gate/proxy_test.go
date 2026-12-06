@@ -44,6 +44,7 @@ func TestMain(m *testing.M) {
 	go devhub.serve(l)
 	control = l.Addr().String()
 	recheck = 500 * time.Millisecond
+	curtainEvery = 200 * time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -609,5 +610,86 @@ func TestAPlayerAlwaysLogsInWithTheSameKey(t *testing.T) {
 	sig, err := ecdsa.SignASN1(rand.Reader, a1, make([]byte, 48))
 	if err != nil || !ecdsa.VerifyASN1(&a1.PublicKey, make([]byte, 48), sig) {
 		t.Fatal("the key doesn't sign", err)
+	}
+}
+
+// The game closes a form as soon as a button is pressed, before the gate can send the next
+// one: in between, the screen stays the gate's background, never the world. The game holds
+// a fade 10 s at most, so the gate draws it again while the player is on the portal, and
+// stops once the game server's world is shown.
+func TestTheWorldStaysCoveredBetweenForms(t *testing.T) {
+	game, _ := fakeGame(t)
+	d := devhub
+	d.reset(false, game)
+	gate := startGate(t)
+	conn := player(t, gate)
+	curtains := 0
+	isCurtain := func(pk packet.Packet) bool {
+		c, ok := pk.(*packet.CameraInstruction)
+		if !ok {
+			return false
+		}
+		f, ok := c.Fade.Value()
+		if !ok {
+			return false
+		}
+		td, _ := f.TimeData.Value()
+		if td.FadeOutDuration > 0 {
+			return false // the reveal
+		}
+		if td.WaitDuration > 10 || td.FadeInDuration != 0 {
+			t.Fatalf("the curtain lasts longer than the game holds it, or fades in: %+v", td)
+		}
+		if col, _ := f.Colour.Value(); col.R != curtainColour.R || col.G != curtainColour.G || col.B != curtainColour.B { // sent without alpha
+			t.Fatalf("the curtain is %v, not the gate's background %v", col, curtainColour)
+		}
+		return true
+	}
+	var formID uint32
+	readUntil(t, conn, "the form", func(pk packet.Packet) bool {
+		if isCurtain(pk) {
+			curtains++
+		}
+		f, ok := pk.(*packet.ModalFormRequest)
+		if ok {
+			formID = f.FormID
+		}
+		return ok
+	})
+	start := time.Now()
+	readUntil(t, conn, "the curtain drawn again", func(pk packet.Packet) bool {
+		if isCurtain(pk) {
+			curtains++
+		}
+		return curtains >= 4
+	})
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("the curtain isn't drawn again while the form is up")
+	}
+	d.set(true)
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, ResponseData: protocol.Option([]byte("0"))})
+	readUntil(t, conn, "the world shown", func(pk packet.Packet) bool {
+		c, ok := pk.(*packet.CameraInstruction)
+		if !ok {
+			return false
+		}
+		clear, ok := c.Clear.Value()
+		return ok && clear
+	})
+	_ = conn.WritePacket(&packet.PlayerAuthInput{Tick: 1})
+	deadline := time.Now().Add(time.Second)
+	_ = conn.SetReadDeadline(deadline)
+	for time.Now().Before(deadline) {
+		pk, err := conn.ReadPacket()
+		if err != nil {
+			break
+		}
+		if c, ok := pk.(*packet.CameraInstruction); ok {
+			if f, ok := c.Fade.Value(); ok {
+				if td, _ := f.TimeData.Value(); td.FadeOutDuration == 0 {
+					t.Fatal("the curtain is drawn again over the game server's world")
+				}
+			}
+		}
 	}
 }
