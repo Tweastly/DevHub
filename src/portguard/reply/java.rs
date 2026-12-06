@@ -31,8 +31,8 @@ const BUSY: Duration = Duration::from_secs(3);
 /// How often DevHub checks whether the address was opened, while the menu is shown.
 const POLL: Duration = Duration::from_secs(1);
 /// How long a QR code (and its link) stays on the menu before a new one, like the Bedrock
-/// gate's (`qrEvery`, 10 s for Mathéo's tests); the countdown under it.
-pub const QR_EVERY: Duration = Duration::from_secs(10);
+/// gate's (`qrEvery`, 15 min, Mathéo); the countdown under it.
+pub const QR_EVERY: Duration = Duration::from_secs(15 * 60);
 
 // Configuration phase (1.21.6 to 26.1).
 const C_DISCONNECT: i32 = 0x02;
@@ -442,10 +442,11 @@ fn timer_text(french: bool) -> &'static str {
 
 /// The full-screen menu, until access is open, the player closes it, or `WAIT` is over.
 /// With a way to renew it (`Watch::renew`), the QR code and the link change every
-/// `QR_EVERY`, with a countdown under the QR code (1.21.9+): its digits are sprites that
-/// the game animates from the moment it loaded the pack, just before the menu, so the menu
-/// is sent again only with a new code (sent every second, it closed the game's
-/// confirmation of « Ouvrir › », Mathéo).
+/// `QR_EVERY` (the first one keeps the time it had left: a game that comes back shows the
+/// same QR code, Mathéo), with a countdown under the QR code (1.21.9+): its seconds are
+/// sprites that the game animates from the moment it loaded the pack, just before the menu,
+/// so the menu is sent again only with each minute and each new code (sent every second,
+/// it closed the game's confirmation of « Ouvrir › », Mathéo).
 async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>) -> Portal {
     let french = french.unwrap_or(r.lang != super::Lang::En);
     let renew = r.watch.as_ref().and_then(|w| w.renew.clone());
@@ -457,10 +458,32 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
         watch: None,
     };
     let animated = protocol >= screen::OBJECTS;
-    let timer = (renew.is_some() && animated).then(|| timer_text(french));
-    let show = |shown: &Refusal, status| nbt(&screen::dialog_timed(shown, status, animated, timer));
+    let text = timer_text(french);
+    let counts = renew.is_some() && animated;
+    // In whole seconds from the pack's load (the game's animation counts from there): when
+    // the shown code ends.
+    let loaded = Instant::now();
+    let every = QR_EVERY.as_secs();
+    let mut end = every
+        .saturating_sub(r.watch.as_ref().map_or(0, |w| w.age))
+        .max(1);
+    let elapsed = || loaded.elapsed().as_secs();
+    let show = |shown: &Refusal, status, end: u64| {
+        let left = end.saturating_sub(elapsed()).max(1);
+        let timer = screen::Timer {
+            text,
+            minutes: left / 60,
+            phase: end % 60,
+        };
+        nbt(&screen::dialog_timed(
+            shown,
+            status,
+            animated,
+            counts.then_some(&timer),
+        ))
+    };
     let mut status = screen::Status::Waiting;
-    if p.send(c_show_dialog(protocol), &show(&shown, status))
+    if p.send(c_show_dialog(protocol), &show(&shown, status, end))
         .await
         .is_err()
     {
@@ -470,8 +493,19 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
     let mut ping = Instant::now() + Duration::from_secs(10);
     let mut poll = Instant::now() + POLL;
     let mut busy: Option<Instant> = None;
-    // The game's countdown started when it loaded the pack: the codes change in step.
-    let mut tick = renew.as_ref().map(|_| Instant::now() + QR_EVERY);
+    // The next minute (the menu again, its minutes are still) or the code's end.
+    let next = |end: u64| {
+        let e = elapsed();
+        let left = end.saturating_sub(e) as i64;
+        let after = left - 1 - (left - 60).rem_euclid(60);
+        let e = if counts && after >= 1 {
+            end - after as u64
+        } else {
+            end
+        };
+        loaded + Duration::from_secs(e)
+    };
+    let mut tick = renew.as_ref().map(|_| next(end));
     loop {
         let wake = ping
             .min(poll)
@@ -496,7 +530,7 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
                     );
                     status = screen::Status::NotYet;
                     busy = Some(Instant::now() + BUSY);
-                    if p.send(c_show_dialog(protocol), &show(&shown, status))
+                    if p.send(c_show_dialog(protocol), &show(&shown, status, end))
                         .await
                         .is_err()
                     {
@@ -523,19 +557,22 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>)
                     status = screen::Status::Waiting;
                     again = true;
                 }
-                // A new QR code when the time is up.
+                // A new minute, or a new QR code when the time is up.
                 if let (Some(t), Some(renew)) = (tick, &renew) {
                     if Instant::now() >= t {
-                        if let Some((link, qr)) = renew() {
-                            shown.link = link;
-                            shown.qr = qr;
+                        if elapsed() >= end {
+                            if let Some((link, qr)) = renew() {
+                                shown.link = link;
+                                shown.qr = qr;
+                            }
+                            end += every;
                         }
-                        tick = Some(t + QR_EVERY);
+                        tick = Some(next(end));
                         again = true;
                     }
                 }
                 if again
-                    && p.send(c_show_dialog(protocol), &show(&shown, status))
+                    && p.send(c_show_dialog(protocol), &show(&shown, status, end))
                         .await
                         .is_err()
                 {
@@ -856,12 +893,13 @@ mod tests {
     type Renew = Option<std::sync::Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>>;
 
     async fn start(protocol: i32) -> (Packets, Flag, Flag, tokio::task::JoinHandle<()>) {
-        start_with(protocol, None).await
+        start_with(protocol, None, 0).await
     }
 
     async fn start_with(
         protocol: i32,
         renew: Renew,
+        age: u64,
     ) -> (Packets, Flag, Flag, tokio::task::JoinHandle<()>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
@@ -875,6 +913,7 @@ mod tests {
             transferring: Arc::new(move || t.store(true, Ordering::SeqCst)),
             leaving: Arc::new(|text| *LEFT.lock().unwrap() = Some(text)),
             renew,
+            age,
         }));
         // Handshake (next state login) and login start, in one read.
         let mut hello = Vec::new();
@@ -921,10 +960,26 @@ mod tests {
         (p, open, sent, server)
     }
 
+    /// The next menu (Show Dialog in 26.3), past keep-alives.
+    async fn next_menu(p: &mut Packets) -> Vec<u8> {
+        loop {
+            let (id, body) = p
+                .next(Instant::now() + Duration::from_secs(6))
+                .await
+                .unwrap();
+            if id == 0x13 {
+                return body;
+            }
+        }
+    }
+
     /// Like Bedrock's: the QR code and its link renew every `QR_EVERY`, with a countdown
-    /// under the QR code (animated by the game), in the game's language.
+    /// under the QR code (seconds animated by the game), in the game's language. A game that
+    /// comes back keeps the time its link has left; the menu comes again only with a new
+    /// minute or a new code (sent every second, it closed the confirmation of « Ouvrir › »).
     #[tokio::test]
     async fn the_qr_code_renews_itself_with_a_countdown() {
+        let every = QR_EVERY.as_secs();
         let (mut p, _open, _sent, server) = start_with(
             777,
             Some(std::sync::Arc::new(|| {
@@ -933,32 +988,47 @@ mod tests {
                     "DEV.EXAMPLE.COM/A/NEW234".into(),
                 ))
             })),
+            every - 3,
         )
         .await;
         let has = |b: &[u8], s: &str| b.windows(s.len()).any(|w| w == s.as_bytes());
-        let (id, body) = p
-            .next(Instant::now() + Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert_eq!(id, 0x13);
+        // A sprite's name, whole (an NBT string: its length first).
+        let sprite = |b: &[u8], s: &str| {
+            let name = format!("devhub:{s}");
+            let mut whole = (name.len() as u16).to_be_bytes().to_vec();
+            whole.extend(name.as_bytes());
+            b.windows(whole.len()).any(|w| w == whole)
+        };
+        // 0:03 left on the link given 14:57 ago.
+        let body = next_menu(&mut p).await;
         assert!(has(&body, "New code in"));
-        assert!(has(&body, "devhub:timer_o"));
+        for s in ["timer_b0", "timer_c3", "timer_d3"] {
+            assert!(sprite(&body, s), "{s}");
+        }
         assert!(has(&body, "dev.example.com/a/K7F3QZ"));
-        // The game counts by itself: the menu comes again only with the new code, after
-        // `QR_EVERY` (a menu sent every second closed the confirmation of « Ouvrir › »).
+        // Its end: the new code, 15:00 left, then 14:59 a second later (the minutes are
+        // still, the seconds keep their phase).
         let started = Instant::now();
-        loop {
-            let (id, body) = p
-                .next(Instant::now() + QR_EVERY + Duration::from_secs(2))
-                .await
-                .unwrap();
-            if id != 0x13 {
-                continue;
-            }
-            assert!(started.elapsed() >= QR_EVERY - Duration::from_millis(500));
-            assert!(has(&body, "dev.example.com/a/NEW234"));
-            assert!(has(&body, "devhub:timer_o"));
-            break;
+        let body = next_menu(&mut p).await;
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(2500) && waited < Duration::from_secs(4),
+            "{waited:?}"
+        );
+        assert!(has(&body, "dev.example.com/a/NEW234"));
+        for s in ["timer_a1", "timer_b5", "timer_c3", "timer_d3"] {
+            assert!(sprite(&body, s), "{s}");
+        }
+        let started = Instant::now();
+        let body = next_menu(&mut p).await;
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(500) && waited < Duration::from_millis(1600),
+            "{waited:?}"
+        );
+        assert!(has(&body, "dev.example.com/a/NEW234"));
+        for s in ["timer_a1", "timer_b4", "timer_c3"] {
+            assert!(sprite(&body, s), "{s}");
         }
         drop(p);
         let _ = server.await;

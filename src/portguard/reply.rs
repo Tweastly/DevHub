@@ -42,6 +42,9 @@ pub struct Watch {
     /// own end: a phone may have it open), None when DevHub has none to give; no renewal
     /// at all (and no countdown) without it.
     pub renew: Option<std::sync::Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>>,
+    /// How long ago (seconds) the refusal's link was given: a game that comes back shows
+    /// the same QR code with the time it has left.
+    pub age: u64,
 }
 
 /// Language of the refusals: the game doesn't say the player's before DevHub answers, so the
