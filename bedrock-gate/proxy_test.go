@@ -529,3 +529,30 @@ func TestLogoutClosesTheAccessAndGoesBackToThePortal(t *testing.T) {
 	readUntil(t, conn, "the game server's message", text("bienvenue sur le jeu"))
 }
 
+// An offline game server keeps a player's data under the key of their login: the gate signs
+// each Xbox account's logins with the same key, every time, and a different one per account.
+func TestAPlayerAlwaysLogsInWithTheSameKey(t *testing.T) {
+	saved := gateKey
+	defer func() { gateKey = saved }()
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateKey = k
+	a1 := playerKey(login.IdentityData{XUID: "2535400000000001"})
+	a2 := playerKey(login.IdentityData{XUID: "2535400000000001"})
+	b := playerKey(login.IdentityData{XUID: "2535400000000002"})
+	if a1 == nil || !a1.PublicKey.Equal(&a2.PublicKey) {
+		t.Fatal("the same account gets another key")
+	}
+	if a1.PublicKey.Equal(&b.PublicKey) {
+		t.Fatal("two accounts share a key")
+	}
+	if !a1.Curve.IsOnCurve(a1.X, a1.Y) {
+		t.Fatal("not a valid key")
+	}
+	sig, err := ecdsa.SignASN1(rand.Reader, a1, make([]byte, 48))
+	if err != nil || !ecdsa.VerifyASN1(&a1.PublicKey, make([]byte, 48), sig) {
+		t.Fatal("the key doesn't sign", err)
+	}
+}
