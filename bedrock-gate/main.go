@@ -604,9 +604,10 @@ func formButtons(message string, waiting bool) []map[string]any {
 			open = buttonText("wait")
 		}
 		buttons := []map[string]any{{"text": open, "image": first}, {"text": buttonText("close"), "image": other}}
-		if base := imageBase(message); base != "" {
+		if base := imageBase(message); base != "" && drawnContent(message) == "" {
 			// The QR code and the link: pictures DevHub serves, drawn by the pack on the card
-			// and in the link's box (`qrIndex`, `linkIndex`).
+			// and in the link's box, when the pack can't draw them itself from the form's
+			// text (`drawnContent`).
 			buttons = append(buttons, carrier("qr", base+"qr.png"), carrier("link", base+"link.png"))
 		}
 		return buttons
@@ -686,6 +687,9 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			// The countdown: the picture of the time left (`timerPicture`), whole seconds.
 			left := max(int(fresh.left()/time.Second), 0)
 			buttons = append(buttons, carrier("timer", fmt.Sprintf("%stimer.png?r=%d", base, left)))
+		}
+		if drawn := drawnContent(message); drawn != "" {
+			body = drawn // the QR code and the link, drawn by the pack (`drawnQR`, `drawnLink`)
 		}
 		data, _ := json.Marshal(map[string]any{
 			"type":    "form",

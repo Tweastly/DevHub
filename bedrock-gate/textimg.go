@@ -170,6 +170,15 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 				if c, ok := child.(map[string]any); ok {
 					if n, ok := c["devhub_carrier"].(string); ok {
 						box := carried(n, c["size"].([]any))
+						if n == "qr" {
+							// Or drawn by the pack from the form's text (`drawnQR`).
+							box["size"] = []any{"100%", "100%"}
+							box = map[string]any{
+								"type":     "panel",
+								"size":     c["size"],
+								"controls": append([]any{map[string]any{"carried": box}}, drawnQR(files)...),
+							}
+						}
 						for _, k := range []string{"layer", "anchor_from", "anchor_to", "offset"} {
 							if x, ok := c[k]; ok {
 								box[k] = x
@@ -452,7 +461,22 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 		if err != nil {
 			return nil, err
 		}
-		return keep(carried(u.kind, []any{u.width, h}), "layer", "anchor_from", "anchor_to", "offset"), nil
+		box := carried(u.kind, []any{u.width, h})
+		if u.kind == "link" {
+			// Or drawn by the pack from the form's text (`drawnLink`), with nothing to
+			// download.
+			drawn, err := drawnLink(u.width, h, l["color"], files)
+			if err != nil {
+				return nil, err
+			}
+			box["size"] = []any{"100%", "100%"}
+			box = map[string]any{
+				"type":     "panel",
+				"size":     []any{u.width, h},
+				"controls": append([]any{map[string]any{"carried": box}}, drawn...),
+			}
+		}
+		return keep(box, "layer", "anchor_from", "anchor_to", "offset"), nil
 	}
 	if strings.HasPrefix(text, "devhub.") {
 		text = texts[text]
