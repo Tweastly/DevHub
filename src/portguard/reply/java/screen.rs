@@ -31,12 +31,16 @@ const CARD: f32 = 152.0;
 const W: f32 = L + G + CARD;
 /// The dialog's buttons, side by side under the body (the game centres them, with
 /// `BUTTON_GAP` between): « J'ai ouvert l'accès » and « Fermer » under the steps, as on
-/// Bedrock, then a button that does nothing under the card (`devhub:none`, the card's foot:
-/// without it the game would centre the two buttons under the whole menu; choice of Mathéo).
+/// Bedrock, then an unseen button under the card (without it the game would centre the two
+/// buttons under the whole menu), and on a row of its own, centred under the whole menu
+/// like Bedrock's foot, « Protégé par DevHub » alone (choices of Mathéo). Those two have no
+/// action (the game greys them out: no click, no sound), and their label starts with
+/// `MASK`, the menu's background as big as the button, so only the text shows.
 const BUTTON_GAP: f32 = 2.0;
 const BUTTON: f32 = (L + G - 2.0 * BUTTON_GAP) / 2.0;
 const CLOSE_W: f32 = BUTTON;
 const FOOT_W: f32 = CARD;
+const MASK: char = '\u{E00A}';
 /// Rows of the menu's body (9 pixels each): with the buttons under it, it fits a 1080p
 /// screen at interface scale 4 (270 high, the dialog's header and footer take 33 each),
 /// without scrolling.
@@ -64,10 +68,12 @@ const LOGO: char = '\u{E001}';
 const QR_CARD: char = '\u{E002}';
 const LINK_BOX: char = '\u{E003}';
 /// « Ouvrir › » at the right end of the link box: a small button drawn in the text, which
-/// opens the link (`open_url` click in the text; the dialog's own button stays below).
+/// opens the link (`open_url` click in the text). As far from the box's right edge as from
+/// its top: the box is drawn 2 short of its glyph's width (seen in 26.3 at scale 3: the
+/// pill touched its right border with `L - 1 - 3`).
 const OPEN_PILL: char = '\u{E009}';
 const PILL_W: f32 = 46.0;
-const PILL_X: f32 = L - 1.0 - 3.0 - PILL_W;
+const PILL_X: f32 = L - 1.0 - 3.0 - 2.0 - PILL_W;
 const OPEN_BUTTON: char = '\u{E004}';
 /// The open button while DevHub waits for access (darker, a wheel turning in it, no text,
 /// like the Bedrock gate's), and its wheel: drawn still before 1.21.9.
@@ -338,6 +344,12 @@ fn glyph(c: char) -> Option<Glyph> {
         },
         // A whole button (20 high; its label's row starts 6 below its top).
         // Behind a button's label: the whole button.
+        MASK => Glyph {
+            file: "mask",
+            w: FOOT_W,
+            h: 20.0,
+            ascent: 13,
+        },
         OPEN_BUTTON | BUSY_BUTTON => Glyph {
             file: if c == OPEN_BUTTON { "open" } else { "busy" },
             w: BUTTON,
@@ -659,6 +671,8 @@ pub fn lang_file(french: bool) -> Vec<u8> {
     }
     let label = Font::Sans.width(text_of("devhub.open", french));
     m.insert(OPEN_BG.into(), open_bg(label).into());
+    let foot = Font::Sans.width(text_of("devhub.footer", french));
+    m.insert(FOOT_BG.into(), behind(MASK, FOOT_W, foot).into());
     Value::Object(m).to_string().into_bytes()
 }
 
@@ -796,12 +810,16 @@ pub fn grid(r: &Refusal) -> Value {
 const OPEN_BG: &str = "devhub.open_bg";
 
 fn open_bg(label_w: f32) -> String {
-    let before = -(BUTTON - label_w) / 2.0;
-    format!(
-        "{}{OPEN_BUTTON}{}",
-        pad(before),
-        pad(-(BUTTON + 1.0) - before)
-    )
+    behind(OPEN_BUTTON, BUTTON, label_w)
+}
+
+/// The mask behind the foot's label: the menu's background over the whole button.
+const FOOT_BG: &str = "devhub.foot_bg";
+
+/// A picture as wide as its button (`w`), drawn behind a centred label `label_w` wide.
+fn behind(c: char, w: f32, label_w: f32) -> String {
+    let before = -(w - label_w) / 2.0;
+    format!("{}{c}{}", pad(before), pad(-(w + 1.0) - before))
 }
 
 /// The busy button's label: its darker picture, and the wheel in its middle; no text, so
@@ -843,6 +861,9 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
         }
         Status::NotYet => busy_label(animated),
     };
+    let mut foot_bg = json!({ "translate": FOOT_BG, "fallback": "" });
+    foot_bg["font"] = Font::Sans.id().into();
+    foot_bg["color"] = "white".into();
     json!({
         "type": "minecraft:multi_action",
         "title": "",
@@ -868,9 +889,12 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
             {
-                "label": { "text": "", "extra": [label("devhub.footer", DIM)], "shadow_color": 0 },
+                "label": { "text": behind(MASK, FOOT_W, 0.0), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
                 "width": FOOT_W as i32,
-                "action": { "type": "minecraft:custom", "id": "devhub:none" },
+            },
+            {
+                "label": { "text": "", "extra": [foot_bg, label("devhub.footer", DIM)], "shadow_color": 0 },
+                "width": FOOT_W as i32,
             },
         ],
     })
@@ -928,6 +952,7 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
         OPEN_PILL,
         OPEN_BUTTON,
         BUSY_BUTTON,
+        MASK,
         WHEEL,
         WHEEL_ON_DARK,
         STEPS[0],
@@ -959,6 +984,10 @@ pub fn files(qr_text: &str) -> Option<Vec<(String, Vec<u8>)>> {
     add(
         "assets/devhub/textures/font/open.png",
         panel_png(BUTTON, 20.0, ORANGE, ORANGE),
+    );
+    add(
+        "assets/devhub/textures/font/mask.png",
+        solid_png(FOOT_W as usize, 20, Some("#121212")),
     );
     add(
         "assets/devhub/textures/font/busy.png",
@@ -1222,13 +1251,31 @@ mod tests {
         let a = d["actions"].as_array().unwrap();
         assert_eq!(a[0]["action"]["id"], "devhub:open");
         // The link opens from « Ouvrir › » in its box, not from a button below.
-        assert_eq!(a.len(), 3);
+        assert_eq!(a.len(), 4);
+        assert_eq!(d["columns"], 3);
         assert_eq!(a[1]["action"]["id"], "devhub:close");
-        assert_eq!(a[2]["action"]["id"], "devhub:none");
-        // The two buttons under the left column, the third under the card.
-        let widths: f32 = a.iter().map(|b| b["width"].as_f64().unwrap() as f32).sum();
+        // The two buttons under the left column, the third under the card; then the foot
+        // alone on its row, centred like Bedrock's. Those two do nothing, and show only
+        // the menu's background (and the foot's text).
+        let widths: f32 = a[..3]
+            .iter()
+            .map(|b| b["width"].as_f64().unwrap() as f32)
+            .sum();
         assert_eq!(widths + 2.0 * BUTTON_GAP, W);
-        assert_eq!(a[2]["width"], CARD as i64);
+        for b in &a[2..] {
+            assert_eq!(b["width"], CARD as i64);
+            assert!(b.get("action").is_none());
+            assert!(b.to_string().contains(MASK) || b.to_string().contains(FOOT_BG));
+        }
+        assert!(a[3].to_string().contains("devhub.footer"));
+        for french in [true, false] {
+            let lang: Value = serde_json::from_slice(&lang_file(french)).unwrap();
+            let bg = lang[FOOT_BG].as_str().unwrap();
+            assert!(bg.contains(MASK));
+            // The mask's start, its step back: the label starts where it would alone.
+            let w: f32 = Font::Sans.width(bg);
+            assert!(w.abs() < 0.3, "{w}");
+        }
         let busy = dialog(&r, Status::NotYet, true).to_string();
         assert!(busy.contains(BUSY_BUTTON) && busy.contains(WHEEL_SPRITE));
     }
