@@ -1884,6 +1884,9 @@ whitelist add Pseudo	whitelist add Name
 Échap	Esc
 Échap pour annuler	Esc to cancel
 Échec	Failed
+Remplacée	Replaced
+ est arrivée pendant l'attente : GitHub ne construit que la dernière, elle est installée à la place	 came while waiting: GitHub only builds the latest one, it is installed instead
+une version plus récente	a newer version
 Épingler	Pin
 Épingler dans la barre	Pin to the bar
 Épinglé	Pinned

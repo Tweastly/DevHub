@@ -250,6 +250,9 @@ pub async fn page(State(st): State<AppState>, jar: CookieJar) -> Result<Markup, 
                                 }
                             }
                             @match d.ok {
+                                // A newer version came while GitHub built this one: it was
+                                // installed instead (GitHub stops the older build).
+                                Some(false) if d.superseded() => span.res title=(d.error) { span.dot.exited {} "Remplacée" },
                                 Some(true) => span.res.ok { span.dot.running {} "OK" },
                                 Some(false) => span.res.err title=(d.error) { span.dot.dead {} "Échec" },
                                 // Unfinished: the one being installed (a restart marks the others failed).

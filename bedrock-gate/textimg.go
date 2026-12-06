@@ -158,6 +158,37 @@ func textScreens(screen []byte, texts map[string]string, files map[string][]byte
 	if fail != nil {
 		return nil, fail
 	}
+	// The QR code's place (`"devhub_carrier": "qr"` in the screen) and the items of every
+	// carried picture.
+	var mark func(v any)
+	mark = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for name, child := range v {
+				if c, ok := child.(map[string]any); ok {
+					if n, ok := c["devhub_carrier"].(string); ok {
+						box := carried(n, c["size"].([]any))
+						for _, k := range []string{"layer", "anchor_from", "anchor_to", "offset"} {
+							if x, ok := c[k]; ok {
+								box[k] = x
+							}
+						}
+						v[name] = box
+						continue
+					}
+				}
+				mark(child)
+			}
+		case []any:
+			for _, c := range v {
+				mark(c)
+			}
+		}
+	}
+	mark(ui)
+	for _, n := range []string{"qr", "link", "addr"} {
+		ui["devhub_carried_"+n] = carriedItem(n)
+	}
 	return json.MarshalIndent(ui, "", "  ")
 }
 
@@ -217,17 +248,7 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 		if err != nil {
 			return nil, err
 		}
-		return keep(map[string]any{
-			"type":            "panel",
-			"size":            []any{u.width, h},
-			"collection_name": "form_buttons",
-			"controls": []any{map[string]any{"picture": map[string]any{
-				"type":             "image",
-				"size":             []any{"100%", "100%"},
-				"collection_index": u.index,
-				"bindings":         carriedImage(),
-			}}},
-		}, "color", "layer", "anchor_from", "anchor_to", "offset"), nil
+		return keep(carried(u.kind, []any{u.width, h}), "layer", "anchor_from", "anchor_to", "offset"), nil
 	}
 	if strings.HasPrefix(text, "devhub.") {
 		text = texts[text]
@@ -267,14 +288,53 @@ func labelImage(name string, l map[string]any, texts map[string]string, files ma
 
 // pictures are the labels whose text is the player's own: the link and the address they
 // typed. Each is a picture DevHub serves (`/a/<code>/b/link.png`, `addr.png`, drawn by
-// `picture`), carried by the form's button at index (`carrier`), in a box width units wide.
+// `picture`), carried by a button of the form (`carrier`), in a box width units wide.
 var pictures = map[string]struct {
-	index, width int
-	center       bool
-	kind         string
+	width  int
+	center bool
+	kind   string
 }{
-	"devhub.link":            {index: 3, width: 160, kind: "link"},
-	"devhub.transfer.server": {index: 0, width: 180, center: true, kind: "addr"},
+	"devhub.link":            {width: 160, kind: "link"},
+	"devhub.transfer.server": {width: 180, center: true, kind: "addr"},
+}
+
+// carried shows the picture of the form's button named `devhub:<name>` (`carrier`), in a box
+// of that size: the form's buttons again (the same factory as the buttons' row), of which
+// only that one is visible, so it alone takes the box (`collection_index` outside a factory
+// is ignored by the game: every picture showed the first button's, tried).
+func carried(name string, size []any) map[string]any {
+	return map[string]any{
+		"type":            "stack_panel",
+		"orientation":     "vertical",
+		"size":            size,
+		"collection_name": "form_buttons",
+		"factory": map[string]any{
+			"name":        "buttons",
+			"control_ids": map[string]any{"button": "@server_form.devhub_carried_" + name},
+		},
+		"bindings": []any{map[string]any{
+			"binding_name":          "#form_button_contents",
+			"binding_name_override": "#collection_length",
+		}},
+	}
+}
+
+// carriedItem is one button of `carried`'s list: its picture, shown only for `devhub:<name>`.
+func carriedItem(name string) map[string]any {
+	return map[string]any{
+		"type": "panel",
+		"size": []any{"100%", "100%"},
+		"bindings": []any{
+			map[string]any{"binding_type": "collection_details", "binding_collection_name": "form_buttons"},
+			map[string]any{"binding_name": "#form_button_text", "binding_type": "collection", "binding_collection_name": "form_buttons"},
+			map[string]any{"binding_type": "view", "source_property_name": "(#form_button_text = 'devhub:" + name + "')", "target_property_name": "#visible"},
+		},
+		"controls": []any{map[string]any{"picture": map[string]any{
+			"type":     "image",
+			"size":     []any{"100%", "100%"},
+			"bindings": carriedImage(),
+		}}},
+	}
 }
 
 // carriedImage binds an image to its button's picture (the form's `form_buttons`).
@@ -291,6 +351,13 @@ func carriedImage() []any {
 			"binding_name_override":   "#texture_file_system",
 			"binding_type":            "collection",
 			"binding_collection_name": "form_buttons",
+		},
+		// While the game downloads a picture its texture is "loading" (as in the game's own
+		// form buttons): hidden until then, or the missing texture (pink and black) shows.
+		map[string]any{
+			"binding_type":         "view",
+			"source_property_name": "(not ((#texture = '') or (#texture = 'loading')))",
+			"target_property_name": "#visible",
 		},
 	}
 }

@@ -148,10 +148,17 @@ func TestTheGatePack(t *testing.T) {
 	for _, want := range []string{
 		`"alpha": "@server_form.devhub_spin_hold"`, `"alpha": "@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
 		// The QR code and the link from the form's carrying buttons, which never show.
-		`"collection_index": 2`, `"collection_index": 3`, "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system",
+		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "@server_form.devhub_carried_addr", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
 	} {
 		if !strings.Contains(string(ui), want) {
 			t.Fatalf("the form has no %s", want)
+		}
+	}
+	// The game ignores `collection_index` outside a factory: every picture was the first
+	// button's (tried). The pictures come from the buttons' factory instead.
+	for _, unwanted := range []string{"collection_index", "devhub_carrier\""} {
+		if strings.Contains(string(ui), unwanted) {
+			t.Fatalf("the form has %s", unwanted)
 		}
 	}
 	// Each game reads the texts in its language: French for French, English otherwise.

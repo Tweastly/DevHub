@@ -538,33 +538,7 @@
                       "anchor_from": "center",
                       "anchor_to": "center",
                       "layer": 1,
-                      "collection_name": "form_buttons",
-                      "controls": [
-                        {
-                          "devhub_qr_picture": {
-                            "type": "image",
-                            "size": [
-                              "100%",
-                              "100%"
-                            ],
-                            "collection_index": 2,
-                            "bindings": [
-                              {
-                                "binding_name": "#form_button_texture",
-                                "binding_name_override": "#texture",
-                                "binding_type": "collection",
-                                "binding_collection_name": "form_buttons"
-                              },
-                              {
-                                "binding_name": "#form_button_texture_file_system",
-                                "binding_name_override": "#texture_file_system",
-                                "binding_type": "collection",
-                                "binding_collection_name": "form_buttons"
-                              }
-                            ]
-                          }
-                        }
-                      ]
+                      "devhub_carrier": "qr"
                     }
                   }
                 ]

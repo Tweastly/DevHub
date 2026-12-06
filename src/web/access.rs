@@ -1012,5 +1012,7 @@ mod picture_tests {
     fn the_qr_code_is_a_png() {
         let png = crate::portguard::qr_png("DEV.EXAMPLE.COM/A/K7F3QZ").unwrap();
         assert!(png.starts_with(b"\x89PNG"));
+        // IHDR: 8 bits, colour type 6 (RGBA): the game leaves a greyscale image blank.
+        assert_eq!(&png[24..26], &[8, 6]);
     }
 }
