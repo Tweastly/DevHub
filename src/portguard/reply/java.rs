@@ -30,6 +30,9 @@ const WAIT: Duration = Duration::from_secs(300);
 const BUSY: Duration = Duration::from_secs(3);
 /// How often DevHub checks whether the address was opened, while the menu is shown.
 const POLL: Duration = Duration::from_secs(1);
+/// How long a QR code (and its link) stays on the menu before a new one, like the Bedrock
+/// gate's (`qrEvery`, 10 s for Mathéo's tests); the countdown under it.
+pub const QR_EVERY: Duration = Duration::from_secs(10);
 
 // Configuration phase (1.21.6 to 26.1).
 const C_DISCONNECT: i32 = 0x02;
@@ -366,7 +369,7 @@ pub async fn portal(
             {
                 0 => {
                     tracing::info!("porte Java : pack chargé, menu affiché");
-                    return menu(p, r, protocol).await;
+                    return menu(p, r, protocol, *french).await;
                 }
                 3 | 4 => continue, // accepted, downloaded
                 n => {
@@ -427,11 +430,46 @@ fn is_open(r: &Refusal) -> bool {
     r.watch.as_ref().is_some_and(|w| (w.open)())
 }
 
+/// « Nouveau code dans 0:09 »: the countdown under the QR code, in the game's language
+/// (else the project's).
+fn timer_text(french: bool, left: Duration) -> String {
+    let s = left.as_secs_f32().ceil() as u64;
+    let time = format!("{}:{:02}", s / 60, s % 60);
+    if french {
+        format!("Nouveau code dans {time}")
+    } else {
+        format!("New code in {time}")
+    }
+}
+
 /// The full-screen menu, until access is open, the player closes it, or `WAIT` is over.
-async fn menu(p: &mut Packets, r: &Refusal, protocol: i32) -> Portal {
-    let show = |status| nbt(&screen::dialog(r, status, protocol >= screen::OBJECTS));
+/// With a way to renew it (`Watch::renew`), the QR code and the link change every
+/// `QR_EVERY`, with a countdown under the QR code: the menu is sent again every second (it
+/// cannot count by itself).
+async fn menu(p: &mut Packets, r: &Refusal, protocol: i32, french: Option<bool>) -> Portal {
+    let french = french.unwrap_or(r.lang != super::Lang::En);
+    let renew = r.watch.as_ref().and_then(|w| w.renew.clone());
+    let mut shown = Refusal {
+        link: r.link.clone(),
+        qr: r.qr.clone(),
+        mysql: r.mysql,
+        lang: r.lang,
+        watch: None,
+    };
+    let mut issued = Instant::now();
+    let show = |shown: &Refusal, status, issued: Instant| {
+        let timer = renew
+            .is_some()
+            .then(|| timer_text(french, QR_EVERY.saturating_sub(issued.elapsed())));
+        nbt(&screen::dialog_timed(
+            shown,
+            status,
+            protocol >= screen::OBJECTS,
+            timer.as_deref(),
+        ))
+    };
     let mut status = screen::Status::Waiting;
-    if p.send(c_show_dialog(protocol), &show(status))
+    if p.send(c_show_dialog(protocol), &show(&shown, status, issued))
         .await
         .is_err()
     {
@@ -441,8 +479,15 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32) -> Portal {
     let mut ping = Instant::now() + Duration::from_secs(10);
     let mut poll = Instant::now() + POLL;
     let mut busy: Option<Instant> = None;
+    let mut tick = renew
+        .as_ref()
+        .map(|_| Instant::now() + Duration::from_secs(1));
     loop {
-        let wake = ping.min(poll).min(until).min(busy.unwrap_or(until));
+        let wake = ping
+            .min(poll)
+            .min(until)
+            .min(busy.unwrap_or(until))
+            .min(tick.unwrap_or(until));
         match p.next(wake).await {
             // The click is known by what it says (`devhub:…`), not by its packet's number:
             // a version that moves the serverbound packets still reaches the menu.
@@ -461,7 +506,7 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32) -> Portal {
                     );
                     status = screen::Status::NotYet;
                     busy = Some(Instant::now() + BUSY);
-                    if p.send(c_show_dialog(protocol), &show(status))
+                    if p.send(c_show_dialog(protocol), &show(&shown, status, issued))
                         .await
                         .is_err()
                     {
@@ -482,15 +527,32 @@ async fn menu(p: &mut Packets, r: &Refusal, protocol: i32) -> Portal {
             None if Instant::now() >= until => return Portal::Close,
             None => {
                 // The wheel has turned long enough: the button is back (like Bedrock's).
+                let mut again = false;
                 if busy.is_some_and(|b| Instant::now() >= b) {
                     busy = None;
                     status = screen::Status::Waiting;
-                    if p.send(c_show_dialog(protocol), &show(status))
+                    again = true;
+                }
+                // Every second: the countdown, and a new QR code when the time is up.
+                if let (Some(t), Some(renew)) = (tick, &renew) {
+                    if Instant::now() >= t {
+                        if issued.elapsed() >= QR_EVERY {
+                            if let Some((link, qr)) = renew() {
+                                shown.link = link;
+                                shown.qr = qr;
+                            }
+                            issued = t;
+                        }
+                        tick = Some(t + Duration::from_secs(1));
+                        again = true;
+                    }
+                }
+                if again
+                    && p.send(c_show_dialog(protocol), &show(&shown, status, issued))
                         .await
                         .is_err()
-                    {
-                        return Portal::Gone;
-                    }
+                {
+                    return Portal::Gone;
                 }
                 if Instant::now() >= ping {
                     if p.send(C_KEEP_ALIVE, &0i64.to_be_bytes()).await.is_err() {
@@ -804,7 +866,16 @@ mod tests {
     }
 
     /// Connects a game, goes through the login and the pack: the menu comes next.
+    type Renew = Option<std::sync::Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>>;
+
     async fn start(protocol: i32) -> (Packets, Flag, Flag, tokio::task::JoinHandle<()>) {
+        start_with(protocol, None).await
+    }
+
+    async fn start_with(
+        protocol: i32,
+        renew: Renew,
+    ) -> (Packets, Flag, Flag, tokio::task::JoinHandle<()>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -816,6 +887,7 @@ mod tests {
             open: Arc::new(move || o.load(Ordering::SeqCst)),
             transferring: Arc::new(move || t.store(true, Ordering::SeqCst)),
             leaving: Arc::new(|text| *LEFT.lock().unwrap() = Some(text)),
+            renew,
         }));
         // Handshake (next state login) and login start, in one read.
         let mut hello = Vec::new();
@@ -860,6 +932,51 @@ mod tests {
             p.send(S_PACK_RESPONSE, &answer).await.unwrap();
         }
         (p, open, sent, server)
+    }
+
+    /// Like Bedrock's: the QR code and its link renew every `QR_EVERY`, with a countdown
+    /// under the QR code, in the game's language (the menu sent again every second).
+    #[tokio::test]
+    async fn the_qr_code_renews_itself_with_a_countdown() {
+        let (mut p, _open, _sent, server) = start_with(
+            777,
+            Some(std::sync::Arc::new(|| {
+                Some((
+                    "https://dev.example.com/a/NEW234".into(),
+                    "DEV.EXAMPLE.COM/A/NEW234".into(),
+                ))
+            })),
+        )
+        .await;
+        let has = |b: &[u8], s: &str| b.windows(s.len()).any(|w| w == s.as_bytes());
+        let (id, body) = p
+            .next(Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(id, 0x13);
+        assert!(has(&body, "New code in 0:10"));
+        assert!(has(&body, "dev.example.com/a/K7F3QZ"));
+        let (_, body) = p
+            .next(Instant::now() + Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert!(has(&body, "New code in 0:09"));
+        assert!(has(&body, "dev.example.com/a/K7F3QZ"));
+        let started = Instant::now();
+        loop {
+            let (_, body) = p
+                .next(Instant::now() + Duration::from_secs(3))
+                .await
+                .unwrap();
+            if has(&body, "dev.example.com/a/NEW234") {
+                assert!(has(&body, "New code in 0:10"));
+                break;
+            }
+            assert!(!has(&body, "New code in 0:10"));
+            assert!(started.elapsed() < QR_EVERY);
+        }
+        drop(p);
+        let _ = server.await;
     }
 
     async fn player_exchange(protocol: i32) {

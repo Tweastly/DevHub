@@ -126,6 +126,9 @@ pub enum Font {
     Sans,
     Title,
     Mono,
+    /// The sans font drawn 3 lower: the countdown under the QR code, in the card's dark
+    /// edge (a button's label row starts 6 under its top, the edge 5).
+    Low,
 }
 
 impl Font {
@@ -134,18 +137,19 @@ impl Font {
             Font::Sans => "devhub:sans",
             Font::Title => "devhub:title",
             Font::Mono => "devhub:mono",
+            Font::Low => "devhub:low",
         }
     }
     fn size(self) -> f32 {
         match self {
-            Font::Sans => 9.0,
+            Font::Sans | Font::Low => 9.0,
             Font::Title => 22.0,
             Font::Mono => 10.0,
         }
     }
     fn file(self) -> &'static str {
         match self {
-            Font::Sans => "instrument-sans.ttf",
+            Font::Sans | Font::Low => "instrument-sans.ttf",
             Font::Title => "instrument-sans-bold.ttf",
             Font::Mono => "jetbrains-mono.ttf",
         }
@@ -167,7 +171,7 @@ impl Font {
             ))
         });
         match self {
-            Font::Sans => &SANS,
+            Font::Sans | Font::Low => &SANS,
             Font::Title => &BOLD,
             Font::Mono => &MONO,
         }
@@ -897,6 +901,19 @@ fn card_label(qr: &str) -> String {
     out
 }
 
+/// The countdown, centred on the card under the QR code's white square, after the card's
+/// label (which ends where it started, the button's middle): it takes no room either.
+fn countdown(text: &str) -> Value {
+    let start = L + BUTTON_GAP + SPACER_W / 2.0;
+    let w = Font::Low.width(text);
+    let before = ((L + G + CARD / 2.0 - w / 2.0 - start) * 4.0).round() / 4.0;
+    json!({
+        "text": format!("{}{text}{}", pad(before), pad(-(before + w))),
+        "font": Font::Low.id(),
+        "color": DIM,
+    })
+}
+
 /// The open button's orange picture behind its label: centred on the button whatever the
 /// label's width (the label is centred, by its width), from the pack's language files.
 const OPEN_BG: &str = "devhub.open_bg";
@@ -938,6 +955,21 @@ fn busy_label(animated: bool) -> Value {
 /// The menu: no title (the whole screen is the body), the buttons under it, side by side,
 /// and no exit button (nothing at the bottom).
 pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
+    dialog_timed(r, status, animated, None)
+}
+
+/// The menu, with `timer` under the QR code when it renews itself (« Nouveau code dans
+/// 0:09 », like Bedrock's): DevHub sends the menu again every second, a new QR code when
+/// the time is up (`java::QR_EVERY`).
+pub fn dialog_timed(r: &Refusal, status: Status, animated: bool, timer: Option<&str>) -> Value {
+    let card = match timer {
+        Some(t) => {
+            json!({ "text": card_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0, "extra": [countdown(t)] })
+        }
+        None => {
+            json!({ "text": card_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 })
+        }
+    };
     let label = |key: &str, color: &str| {
         let mut t = tr(key, r);
         t["font"] = Font::Sans.id().into();
@@ -981,7 +1013,7 @@ pub fn dialog(r: &Refusal, status: Status, animated: bool) -> Value {
                 "action": { "type": "minecraft:custom", "id": "devhub:close" },
             },
             {
-                "label": { "text": card_label(&r.qr), "font": Font::Sans.id(), "color": "white", "shadow_color": 0 },
+                "label": card,
                 "width": SPACER_W as i32,
             },
             {
@@ -1137,7 +1169,7 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             step.to_vec(),
         );
     }
-    for font in [Font::Sans, Font::Title, Font::Mono] {
+    for font in [Font::Sans, Font::Title, Font::Mono, Font::Low] {
         let mut p = providers.clone();
         if font != Font::Sans {
             p.truncate(1); // spaces only: the pictures are written in the sans font
@@ -1147,17 +1179,19 @@ pub fn files() -> Option<Vec<(String, Vec<u8>)>> {
             "file": format!("devhub:{}", font.file()),
             "size": font.size(),
             "oversample": OVERSAMPLE,
-            "shift": [0, 0],
+            "shift": [0, if font == Font::Low { 3 } else { 0 }],
         }));
         let name = font.id().trim_start_matches("devhub:");
         add(
             &format!("assets/devhub/font/{name}.json"),
             json!({ "providers": p }).to_string().into_bytes(),
         );
-        add(
-            &format!("assets/devhub/font/{}", font.file()),
-            font.bytes().to_vec(),
-        );
+        if font != Font::Low {
+            add(
+                &format!("assets/devhub/font/{}", font.file()),
+                font.bytes().to_vec(),
+            );
+        }
     }
     // The game's screens behind the menu: plain dark, no panorama, no separators.
     for i in 0..6 {
@@ -1453,6 +1487,26 @@ mod tests {
             let g = glyph(qr_char(k, 0)).unwrap();
             assert!(g.h >= g.w * n as f32 && g.h <= MAX_TEX && g.w * n as f32 <= MAX_TEX);
         }
+    }
+
+    /// The countdown sits under the QR code's white square, centred on the card, and the
+    /// card's label still takes no room (the game centres it on its button).
+    #[test]
+    fn the_countdown_is_centred_under_the_qr_code() {
+        let r = refusal();
+        let d = dialog_timed(&r, Status::Waiting, true, Some("Nouveau code dans 0:09"));
+        let label = &d["actions"][2]["label"];
+        let t = label["extra"][0]["text"].as_str().unwrap();
+        assert_eq!(label["extra"][0]["font"], Font::Low.id());
+        let card = Font::Sans.width(label["text"].as_str().unwrap());
+        assert!((card + Font::Low.width(t)).abs() < 0.01);
+        let start = L + BUTTON_GAP + SPACER_W / 2.0;
+        let lead: String = t.chars().take_while(|c| space(*c).is_some()).collect();
+        let w = Font::Low.width("Nouveau code dans 0:09");
+        let middle = start + Font::Low.width(&lead) + w / 2.0;
+        assert!((middle - (L + G + CARD / 2.0)).abs() <= 0.25, "{middle}");
+        // Without a countdown, nothing after the card.
+        assert!(dialog(&r, Status::Waiting, true)["actions"][2]["label"]["extra"].is_null());
     }
 
     #[test]
