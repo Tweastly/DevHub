@@ -7,6 +7,33 @@
       0
     ]
   },
+  "devhub_spin_hold": {
+    "anim_type": "alpha",
+    "from": 1.0,
+    "to": 1.0,
+    "duration": 3,
+    "next": "@server_form.devhub_spin_out"
+  },
+  "devhub_spin_out": {
+    "anim_type": "alpha",
+    "from": 1.0,
+    "to": 0.0,
+    "duration": 0.15,
+    "destroy_at_end": "devhub_button_spin"
+  },
+  "devhub_label_hold": {
+    "anim_type": "alpha",
+    "from": 0.0,
+    "to": 0.0,
+    "duration": 3,
+    "next": "@server_form.devhub_label_in"
+  },
+  "devhub_label_in": {
+    "anim_type": "alpha",
+    "from": 0.0,
+    "to": 1.0,
+    "duration": 0.15
+  },
   "third_party_server_screen@common.base_screen": {
     "$screen_animations": []
   },
@@ -638,6 +665,39 @@
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "bindings": [
+                  {
+                    "binding_name": "#form_button_text",
+                    "binding_type": "collection",
+                    "binding_collection_name": "form_buttons"
+                  },
+                  {
+                    "binding_type": "view",
+                    "source_property_name": "(#form_button_text = 'textures/devhub/t/button_wait')",
+                    "target_property_name": "#visible"
+                  }
+                ],
+                "alpha": "@server_form.devhub_spin_hold"
+              }
+            },
+            {
+              "devhub_button_label_wait": {
+                "type": "image",
+                "size": [
+                  "100% - 8px",
+                  10
+                ],
+                "keep_ratio": true,
+                "layer": 3,
+                "anchor_from": "center",
+                "anchor_to": "center",
+                "alpha": "@server_form.devhub_label_hold",
+                "bindings": [
+                  {
+                    "binding_name": "#form_button_text",
+                    "binding_name_override": "#texture",
+                    "binding_type": "collection",
+                    "binding_collection_name": "form_buttons"
+                  },
                   {
                     "binding_name": "#form_button_text",
                     "binding_type": "collection",

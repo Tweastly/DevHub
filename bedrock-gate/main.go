@@ -512,13 +512,6 @@ func showForm(conn *minecraft.Conn, message string, wait time.Duration) string {
 	return showFormUntil(conn, message, wait, false, nil)
 }
 
-// spinShown is how long the button's spinner stays when the access is still closed: then
-// the button is « J'ai ouvert l'accès » again (showFormUntil answers spinOver).
-var spinShown = 3 * time.Second
-
-// spinOver is showFormUntil's answer when the spinner's time is up.
-const spinOver = "fin de la roue"
-
 // resend is how often the form is sent again (the game drops one sent while it loads).
 var resend = 3 * time.Second
 
@@ -567,10 +560,6 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 		}
 	}()
 	deadline := time.After(wait)
-	var spin <-chan time.Time
-	if waiting {
-		spin = time.After(spinShown)
-	}
 	every := resend
 	if waiting {
 		every = resend / 3
@@ -588,18 +577,6 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			return a
 		case <-deadline:
 			return "délai dépassé"
-		case <-spin:
-			// The game refuses a form while one is up (busy): this one is closed first, and the
-			// reader waits for the game's answer (closed), which must not reach the next form's
-			// reader: taken there for « Fermer », it sent the player away.
-			_ = conn.WritePacket(&packet.ClientBoundCloseForm{})
-			_ = conn.Flush()
-			select {
-			case <-reading:
-			case <-time.After(2 * time.Second):
-				stopped.Store(true)
-			}
-			return spinOver
 		case <-tick.C:
 			if ready != nil && ready() {
 				stopped.Store(true)
