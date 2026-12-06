@@ -23,6 +23,7 @@ import (
 	"crypto/sha512"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"image/color"
 	"log/slog"
 	"math/big"
@@ -104,16 +105,37 @@ func ask(verb, token string) (upstream string, open bool, err error) {
 // player: their name and XUID, signed by the gate (the game server, in offline mode, takes
 // them as they are; the gate checked them).
 func dialServer(ctx context.Context, upstream string, player *minecraft.Conn) (*minecraft.Conn, error) {
-	return dialAs(ctx, upstream, player.IdentityData(), player.ClientData(), playerKey(player.IdentityData()))
+	client := player.ClientData()
+	if id := playerID(player.IdentityData()); id != "" {
+		client.SelfSignedID = id
+	}
+	return dialAs(ctx, upstream, player.IdentityData(), client, playerKey(player.IdentityData()))
+}
+
+// playerID is the self-signed ID the gate logs a player in with: always the same for the
+// same Xbox account, on any device. An offline game server finds a player's saved data
+// (inventory, position) by this ID (the XUID being dropped), so it must be the account's
+// and nobody else's: the probe, which logged in with the player's own ID, made the server
+// load and save the player's data under a stranger who left at once (an empty inventory
+// at each entry).
+func playerID(id login.IdentityData) string {
+	k := playerKey(id)
+	if k == nil {
+		return ""
+	}
+	h := sha512.Sum512(append(k.D.Bytes(), "devhub-self-signed-id"...))
+	u, _ := uuid.FromBytes(h[:16])
+	u[6] = u[6]&0x0f | 0x40
+	u[8] = u[8]&0x3f | 0x80
+	return u.String()
 }
 
 // gateKey is the gate's own lasting key (its NetherNet identity, kept in a file), set by run.
 var gateKey *ecdsa.PrivateKey
 
 // playerKey is the key the gate signs a player's logins with: always the same for the same
-// Xbox account. An offline game server keeps a player's data (inventory, position) under the
-// key of their login, the XUID being dropped: a new key each time was a new player each time.
-// Derived from the gate's lasting key, so nobody else can sign as that player.
+// Xbox account (and the seed of their self-signed ID, `playerID`). Derived from the gate's
+// lasting key, so nobody else can sign as that player.
 func playerKey(id login.IdentityData) *ecdsa.PrivateKey {
 	who := id.XUID
 	if who == "" {
@@ -162,7 +184,9 @@ func dialAs(ctx context.Context, upstream string, identity login.IdentityData, c
 func probe(upstream string, client login.ClientData) (minecraft.GameData, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client.SkinID, client.PlayFabID = "", ""
+	// Nothing of the player's that names them to the game server: with their self-signed ID,
+	// the server would take the probe for the player (and save an empty inventory as theirs).
+	client.SkinID, client.PlayFabID, client.SelfSignedID, client.DeviceID = "", "", "", ""
 	c, err := dialAs(ctx, upstream, login.IdentityData{DisplayName: probeName()}, client, nil)
 	if err != nil {
 		return minecraft.GameData{}, err
