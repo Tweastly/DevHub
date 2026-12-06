@@ -589,14 +589,15 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 		case <-deadline:
 			return "délai dépassé"
 		case <-spin:
-			// The game refuses a form while one is up (busy): this one is closed first, and its
-			// answer (closed) ends the reader, not the next form.
-			stopped.Store(true)
+			// The game refuses a form while one is up (busy): this one is closed first, and the
+			// reader waits for the game's answer (closed), which must not reach the next form's
+			// reader: taken there for « Fermer », it sent the player away.
 			_ = conn.WritePacket(&packet.ClientBoundCloseForm{})
 			_ = conn.Flush()
 			select {
 			case <-reading:
 			case <-time.After(2 * time.Second):
+				stopped.Store(true)
 			}
 			return spinOver
 		case <-tick.C:

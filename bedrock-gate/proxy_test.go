@@ -373,6 +373,9 @@ func TestARefusedPlayerSwitchesWorldWithoutATransfer(t *testing.T) {
 		_, ok := pk.(*packet.ClientBoundCloseForm)
 		return ok
 	})
+	// As a game does: its input (every tick) before the closed form's answer.
+	_ = conn.WritePacket(&packet.PlayerAuthInput{Tick: 1})
+	time.Sleep(100 * time.Millisecond)
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: formID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
 	readUntil(t, conn, "the form with the button again", func(pk packet.Packet) bool {
 		f, ok := pk.(*packet.ModalFormRequest)
