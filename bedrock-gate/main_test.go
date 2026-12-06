@@ -146,7 +146,9 @@ func TestTheGatePack(t *testing.T) {
 	for _, want := range []string{
 		`"alpha":"@server_form.devhub_spin_hold"`, `"alpha":"@server_form.devhub_label_hold"`, "(not (#form_button_text = 'textures/devhub/t/button_wait'))",
 		// The QR code and the link from the form's carrying buttons, which never show.
-		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "@server_form.devhub_carried_addr", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
+		"@server_form.devhub_carried_qr", "@server_form.devhub_carried_link", "(#form_button_text = 'devhub:qr')", "#form_button_texture_file_system", "(#texture = 'loading')",
+		// The transfer screen (Mathéo's A, without the ring): card fading in, sliding bar.
+		"@server_form.devhub_t_in_fade", "@server_form.devhub_t_bar_slide", "textures/devhub/bar_track",
 		// The countdown under the QR code, drawn by the pack (`drawnCountdown`).
 		"devhub_cd_seconds", "devhub_cdm_phases", `"anim_type":"offset"`, `"clips_children":true`,
 		// While a picture downloads: a spinner on the card, « Chargement… » for the link.
@@ -196,11 +198,9 @@ func TestThePlayersPicturesComeFromDevHub(t *testing.T) {
 	if err := json.Unmarshal(transferForm(linkMessage, "play.example.com:19132"), &form); err != nil {
 		t.Fatal(err)
 	}
-	if form.Type != "form" || form.Title != "devhub.transfer.title" || len(form.Buttons) != 1 {
+	// No address on the transfer screen any more (Mathéo's choice): nothing to download.
+	if form.Type != "form" || form.Title != "devhub.transfer.title" || len(form.Buttons) != 0 {
 		t.Fatalf("transfer screen: %+v", form)
-	}
-	if img, _ := form.Buttons[0]["image"].(map[string]any); img["data"] != "https://dev.example.com/a/K7F3QZ/b/addr.png?h=play.example.com%3A19132" {
-		t.Fatalf("transfer screen's address: %v", form.Buttons[0])
 	}
 	// Without a link of DevHub's, nothing to download.
 	if len(formButtons(qrMessage, false)) != 2 {
