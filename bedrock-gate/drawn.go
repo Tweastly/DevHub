@@ -292,9 +292,14 @@ func timerMark(left int) string {
 	return fmt.Sprintf("|M%d|S%d|", left/60, left%60)
 }
 
+// renewText is the countdown's text up to the minutes: « Nouveau code dans 9: ».
+func renewText(texts map[string]string, minutes int) string {
+	return fmt.Sprintf("%s %d:", texts["devhub.renew"], minutes)
+}
+
 // drawnCountdown is « Nouveau code dans m:ss » under the QR code, in the game itself (a
 // form can't change once shown) and with nothing to download. The pack holds two small
-// pictures, one under the other: the minutes (« 0: » to « 15: ») and the seconds (« 00 » to
+// pictures, one under the other: the text and the minutes (« Nouveau code dans 0: » to « … 15: ») and the seconds (« 00 » to
 // « 59 »), each shown through a window one frame high and moved by chains of animations:
 //   - the seconds: one copy per second, each starting the 60-step loop (1 s a step) at its
 //     second; the copy of the second the form's text names (`timerMark`) shows;
@@ -306,12 +311,11 @@ func timerMark(left int) string {
 func drawnCountdown(texts map[string]string, files map[string][]byte, ui map[string]any, period int) (map[string]any, error) {
 	period = max(period, 1)
 	minutes := period / 60
-	prefix, pw, h, err := textImage(texts["devhub.renew"]+" ", false, timerScale, 0, false)
-	if err != nil {
-		return nil, err
-	}
-	files["textures/devhub/t/renew.png"] = prefix
-	mins, mw, fh, err := frames(minutes+1, func(k int) string { return fmt.Sprintf("%d:", k) }, true)
+	// The text before the minutes is in each minute's frame: one normal space between
+	// « dans » and the first digit, whatever the number of digits (with the text apart, the
+	// minutes' frame kept the room of « 15: », and under 10 minutes an empty digit showed
+	// between them, seen in game).
+	mins, mw, fh, err := frames(minutes+1, func(k int) string { return renewText(texts, k) }, true)
 	if err != nil {
 		return nil, err
 	}
@@ -381,13 +385,10 @@ func drawnCountdown(texts map[string]string, files map[string][]byte, ui map[str
 		"controls": []any{map[string]any{"devhub_cd_row": map[string]any{
 			"type":        "stack_panel",
 			"orientation": "horizontal",
-			"size":        []any{pw + mw + sw, max(h, fh)},
+			"size":        []any{mw + sw, fh},
 			"anchor_from": "center",
 			"anchor_to":   "center",
 			"controls": []any{
-				map[string]any{"devhub_cd_prefix": map[string]any{
-					"type": "image", "texture": "textures/devhub/t/renew", "size": []any{pw, h}, "color": countdownColor,
-				}},
 				map[string]any{"devhub_cd_minutes": window(mw, minCopies)},
 				map[string]any{"devhub_cd_seconds": window(sw, secCopies)},
 			},
