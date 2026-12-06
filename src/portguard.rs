@@ -266,8 +266,10 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                 if first.is_empty() || first.starts_with(b"GET ") {
                     return relay_tcp(st, s, ip, t, first).await;
                 }
+                // With the portal's message: « /logout » brings it back in the same connection.
                 let ticket = gate::ticket(ip, &t);
-                gate::relay(&st, s, first, None, Some(&ticket)).await;
+                let message = reply::bedrock_disconnect(&refusal(&st, ip, &t));
+                gate::relay(&st, s, first, Some(&message), Some(&ticket)).await;
             } else {
                 note_refused(&t.unit, ip);
                 let Ok(_permit) = REFUSING.clone().try_acquire_owned() else {
@@ -489,6 +491,35 @@ fn code_for(ip: IpAddr, unit: &str) -> Option<String> {
         },
     );
     Some(code)
+}
+
+/// Keeps a link valid for a while more, for this address and project (the portal that
+/// « /logout » brings back shows the QR code of the player's first entry).
+pub fn renew_code(code: &str, ip: IpAddr, unit: &str) {
+    let code = code.trim().to_ascii_uppercase();
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return;
+    }
+    let key = ip_key(ip);
+    let now = db::now();
+    let mut codes = CODES.lock().unwrap();
+    let full = codes.len() >= 10_000;
+    match codes.get_mut(&code) {
+        Some(c) if c.ip == key && c.unit == unit => c.at = now,
+        Some(c) if now - c.at < CODE_TTL => {} // someone else's
+        _ if !full => {
+            codes.insert(
+                code,
+                Code {
+                    ip: key,
+                    shown: ip.to_string(),
+                    unit: unit.to_string(),
+                    at: now,
+                },
+            );
+        }
+        _ => {}
+    }
 }
 
 /// The link's address, and what it opens, while it is valid.
