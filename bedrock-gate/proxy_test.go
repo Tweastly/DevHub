@@ -950,6 +950,17 @@ func TestEscapeShowsTheFormAgain(t *testing.T) {
 	if !strings.Contains(string(again.FormData), waitMark) {
 		t.Fatal("the form comes back animated after Échap")
 	}
+	// The game, still closing the last form, refuses this one (busy): it comes again at once,
+	// not at the next resend, seconds later (Mathéo saw the wait).
+	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserBusy)})
+	refused := time.Now()
+	readUntil(t, conn, "the form after the game was busy", func(pk packet.Packet) bool {
+		_, ok := pk.(*packet.ModalFormRequest)
+		return ok
+	})
+	if d := time.Since(refused); d > time.Second {
+		t.Fatalf("the form came back %v after the game was busy", d)
+	}
 	// « Fermer »: away.
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, ResponseData: protocol.Option([]byte("1"))})
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))

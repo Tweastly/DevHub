@@ -832,6 +832,7 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 	for {
 		if time.Since(sent) >= resend-every/2 {
 			_ = conn.WritePacket(&packet.ModalFormRequest{FormID: formID, FormData: data})
+			_ = conn.Flush()
 			sent = time.Now()
 		}
 		select {
@@ -843,7 +844,12 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 			// The same QR code, its countdown from the time left, the card still.
 			waiting, still = false, true
 			data = form()
-			sent = time.Time{}
+			// At once: the game refuses a form while it is still closing the last one
+			// (busy), and each refusal is sent again 100 ms later (`refused`), instead of at
+			// the next resend, seconds later (Mathéo saw the wait).
+			_ = conn.WritePacket(&packet.ModalFormRequest{FormID: formID, FormData: data})
+			_ = conn.Flush()
+			sent, renewedAt = time.Now(), time.Now()
 		case <-renew:
 			m := fresh.renew(message)
 			renewTimer.Reset(qrEvery)
