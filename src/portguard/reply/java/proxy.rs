@@ -666,7 +666,7 @@ impl Game {
             .ok()?
             .ok()?;
         let _ = s.set_nodelay(true);
-        let mut b = Packets::new(s, &[]);
+        let mut b = Packets::to_server(s);
         let host = if door.forward {
             let props: Vec<Value> = self
                 .profile

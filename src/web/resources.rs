@@ -101,6 +101,8 @@ pub async fn page(
                 }
             }
 
+            (gate_card(h.ncpu))
+
             div.card #defaults {
                 div.card-h { h3 { "Projets : limites par défaut" } span.sub { (on_default) @if on_default > 1 { " projets sur " } @else { " projet sur " } (ctx.projects.len()) @if on_default > 1 { " les utilisent" } @else { " les utilise" } } }
                 form.card-b method="post" action="/resources/defaults" {
@@ -158,6 +160,39 @@ pub async fn save(
         }
         Err(e) => crate::with_param(&back, "err", &e),
     }))
+}
+
+/// « Porte Minecraft »: what the fake server of the private ports costs (`portguard::usage`).
+fn gate_card(ncpu: i64) -> Markup {
+    use crate::portguard::usage::{self, size, speed};
+    let u = usage::now();
+    let cores = ncpu.max(1) as f64 * 100.0;
+    let side = |key: &str, title: &str, what: &str, s: &usage::Side, own: bool| {
+        let k = |f: &str| format!("{key}:{f}");
+        html! {
+            div.meter {
+                div.meter-h { span { (title) } b { span data-live=(k("state")) { @if s.running { "En ligne" } @else { "Arrêté" } } } }
+                p.help { (what) }
+                div.meter-h { span { "CPU" } b { span data-live=(k("gcpu")) { @if s.running { (format!("{:.1} %", s.cpu_pct)) } @else { "—" } } } }
+                (bar(pct(s.cpu_pct, cores), Some(k("cpubar")), ""))
+                div.meter-h { span { "RAM" } b { span data-live=(k("gmem")) { @match s.mem_mb { Some(m) => (format!("{m:.1} Mo")), None => @if own { "—" } @else { "comptée avec DevHub" } } } } }
+                div.meter-h { span { "Réseau maintenant" } b { "↓ " span data-live=(k("down")) { (speed(s.rx_bps)) } " · ↑ " span data-live=(k("up")) { (speed(s.tx_bps)) } } }
+                div.meter-h { span { "Réseau depuis le démarrage" } b { "↓ " span data-live=(k("rx")) { (size(s.rx_total)) } " · ↑ " span data-live=(k("tx")) { (size(s.tx_total)) } } }
+                div.meter-h { span { "Joueurs à la porte" } b { span data-live=(k("players")) { (s.players) } } }
+                div.meter-h { span { "Connexions depuis le démarrage" } b { span data-live=(k("joins")) { (s.joins) } } }
+            }
+        }
+    };
+    html! {
+        div.card #gate {
+            div.card-h { h3 { "Porte Minecraft" } span.sub { "le faux serveur des ports privés : menu de connexion et proxy des serveurs derrière la porte" } }
+            div.card-b.grid2 {
+                (side("_gate_java", "Java", "Dans DevHub lui-même : son temps de calcul et le trafic des joueurs sont comptés à part.", &u.java, false))
+                (side("_gate_bedrock", "Bedrock", "Programme à part, lancé par DevHub dans son conteneur.", &u.bedrock, true))
+            }
+            div.card-f.help { "100 % = 1 cœur. Réseau : ce qui passe entre les joueurs et la porte (le trafic vers le serveur de jeu reste sur le serveur). Remis à zéro quand DevHub redémarre." }
+        }
+    }
 }
 
 fn field(f: &HashMap<String, String>, k: &str) -> String {

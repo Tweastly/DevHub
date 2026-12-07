@@ -146,6 +146,13 @@ async fn snapshot(st: &AppState, who: &db::Profile) -> String {
             );
         }
     }
+    if who.admin {
+        // The Minecraft gate (Ressources): its share of DevHub, and the Bedrock gate's process.
+        let u = crate::portguard::usage::now();
+        let cores = st.host.lock().unwrap().ncpu.max(1) as f64 * 100.0;
+        map.insert("_gate_java".into(), u.java.live(cores));
+        map.insert("_gate_bedrock".into(), u.bedrock.live(cores));
+    }
     let h = st.host.lock().unwrap().clone();
     map.insert(
         "_host".into(),

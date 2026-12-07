@@ -177,7 +177,7 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		return fmt.Errorf("listen UDP: %w", err)
 	}
 	var se webrtc.SettingEngine
-	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, udpConn))
+	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, counted{udpConn}))
 	se.SetNAT1To1IPs([]string{publicIP}, webrtc.ICECandidateTypeHost)
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // the public address is announced
@@ -257,7 +257,10 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 			id = a.NetworkID
 		}
 		log.Info("joueur connecté (pack reçu)", "networkID", id, "addr", conn.RemoteAddr())
-		go admit(log.With("networkID", id), l, conn, msgs.take(id))
+		go func() {
+			defer playerIn()()
+			admit(log.With("networkID", id), l, conn, msgs.take(id))
+		}()
 	}
 }
 
@@ -301,6 +304,10 @@ var signalLog *slog.Logger
 // name: DevHub's, written before the player's own).
 func withMessage(next http.Handler, msgs *messages) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/devhub/stats" {
+			serveStats(w)
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/devhub/picture.png" {
 			// A player's own text as the pack draws it (`picture`), for DevHub, which serves
 			// it to the game (`/a/<code>/b/…`): this port only answers on the server itself.

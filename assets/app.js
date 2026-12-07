@@ -363,6 +363,11 @@
       $$('.upd-slot').forEach(s => { if (!s.querySelector('details[open]')) s.innerHTML = h; });
     }).catch(() => {});
   }
+  // « 12.4 Mo », « 0.3 Ko »: never in bytes (usage::size).
+  const gsize = b => {
+    const [v, u] = b >= 1e9 ? [b / 1e9, 'Go'] : b >= 1e6 ? [b / 1e6, 'Mo'] : [b / 1e3, 'Ko'];
+    return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + u;
+  };
   function apply(d) {
     updBadge(d._update);
     $$('[data-live]').forEach(el => {
@@ -387,6 +392,15 @@
         case 'membar': fill(el, pct(s.mem, s.mem_max)); break;
         case 'cpubar': fill(el, pct(s.cpu, s.cpu_max || 100)); break;
         case 'diskbar': fill(el, pct(s.disk, 100)); break;
+        // The Minecraft gate (Ressources), as usage::size writes it.
+        case 'gcpu': el.textContent = s.state === 'running' ? s.cpu.toFixed(1) + ' %' : '—'; break;
+        case 'gmem': el.textContent = s.gmem == null ? 'comptée avec DevHub' : s.gmem.toFixed(1) + ' Mo'; break;
+        case 'down': el.textContent = gsize(s.rx_bps) + '/s'; break;
+        case 'up': el.textContent = gsize(s.tx_bps) + '/s'; break;
+        case 'rx': el.textContent = gsize(s.rx); break;
+        case 'tx': el.textContent = gsize(s.tx); break;
+        case 'players': el.textContent = s.players; break;
+        case 'joins': el.textContent = s.joins; break;
       }
     });
   }

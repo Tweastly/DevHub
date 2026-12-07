@@ -9,6 +9,7 @@
 
 mod gate;
 mod qr;
+pub mod usage;
 pub use gate::udp_port as gate_udp_port;
 pub mod reply;
 
@@ -196,6 +197,7 @@ async fn bind_udp(port: u16) -> std::io::Result<UdpSocket> {
 pub fn spawn(st: AppState) {
     let warm = st.clone();
     tokio::spawn(async move { gate::warm(&warm).await });
+    usage::spawn();
     tokio::spawn(async move {
         loop {
             reconcile(&st).await;
@@ -283,7 +285,7 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                     let text = LEAVING.lock().unwrap().remove(&(ip, t.unit.clone()));
                     if let Some((text, _)) = text {
                         tracing::info!("porte Java : « À bientôt ! » au retour après « Fermer »");
-                        reply::java::farewell_login(s, &first, &text).await;
+                        usage::java(reply::java::farewell_login(s, &first, &text)).await;
                         return;
                     }
                 }
@@ -304,7 +306,7 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                     if !open {
                         note_refused(&t.unit, ip);
                     }
-                    return java_proxy(st, s, first, ip, t, forward).await;
+                    return usage::java(java_proxy(st, s, first, ip, t, forward)).await;
                 }
                 if open {
                     return relay_tcp(st, s, ip, t, first).await;
@@ -368,7 +370,7 @@ async fn serve_tcp(st: AppState, l: TcpListener, target: Arc<Mutex<Target>>) {
                     if h.java {
                         // The menu, out of the refusal's 10 s (up to `java::WAIT`).
                         drop(_permit);
-                        reply::java::serve(h.stream, &h.first, &r).await;
+                        usage::java(reply::java::serve(h.stream, &h.first, &r)).await;
                         return;
                     }
                     // A Bedrock join: the gate lets the player in, then shows the message (and,
@@ -398,7 +400,7 @@ async fn answer_after(s: TcpStream, first: Vec<u8>, r: &reply::Refusal) {
         tokio::time::timeout(Duration::from_secs(10), reply::tcp_after(s, first, r)).await
     {
         if h.java {
-            reply::java::serve(h.stream, &h.first, r).await;
+            usage::java(reply::java::serve(h.stream, &h.first, r)).await;
         }
     }
 }
