@@ -2400,3 +2400,13 @@ Français et anglais	French and English
 Fermer l'accès de cette adresse ?	Close access for this address?
 Les parties en cours depuis cette adresse sont coupées dans les 10 secondes. Il faudra rouvrir l'accès pour revenir.	Games in progress from this address are cut within 10 seconds. Access will have to be opened again to come back.
 Fermer l'accès	Close access
+Réseau maintenant	Network now
+Réseau depuis le démarrage	Network since start
+Joueurs à la porte	Players at the gate
+Connexions depuis le démarrage	Connections since start
+Porte Minecraft	Minecraft gate
+comptée avec DevHub	counted with DevHub
+le faux serveur des ports privés : menu de connexion et proxy des serveurs derrière la porte	the fake server of private ports: sign-in menu and proxy of the servers behind the gate
+Dans DevHub lui-même : son temps de calcul et le trafic des joueurs sont comptés à part.	Inside DevHub itself: its computing time and the players' traffic are counted separately.
+Programme à part, lancé par DevHub dans son conteneur.	A separate program, started by DevHub in its container.
+100 % = 1 cœur. Réseau : ce qui passe entre les joueurs et la porte (le trafic vers le serveur de jeu reste sur le serveur). Remis à zéro quand DevHub redémarre.	100% = 1 core. Network: what goes between the players and the gate (traffic to the game server stays on the server). Reset when DevHub restarts.

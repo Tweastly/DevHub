@@ -59,6 +59,7 @@ pub async fn java_pack(Path(code): Path<String>) -> Response {
     match portguard::reply::java::pack() {
         Some((zip, _)) => {
             tracing::info!("porte Java : pack téléchargé ({} octets)", zip.len());
+            portguard::usage::JAVA.sent(zip.len());
             (
                 [
                     (axum::http::header::CONTENT_TYPE, "application/zip"),

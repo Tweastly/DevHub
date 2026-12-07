@@ -27,6 +27,8 @@ pub struct Rx {
     buf: Vec<u8>,
     dec: Option<Crypter>,
     threshold: Option<usize>,
+    /// A player's connection: its bytes go to the gate's network count (`usage`).
+    count: bool,
 }
 
 /// The writing half.
@@ -34,6 +36,7 @@ pub struct Tx {
     s: OwnedWriteHalf,
     enc: Option<Crypter>,
     threshold: Option<usize>,
+    count: bool,
 }
 
 /// Both halves of one connection.
@@ -43,8 +46,20 @@ pub struct Packets {
 }
 
 impl Packets {
-    /// `first`: bytes already read from the connection (plain).
+    /// A player's connection; `first`: bytes already read from it (plain).
     pub fn new(s: TcpStream, first: &[u8]) -> Packets {
+        if !first.is_empty() {
+            crate::portguard::usage::JAVA.received(first.len());
+        }
+        Packets::with(s, first, true)
+    }
+
+    /// The gate's own connection to a game server (on the server: not counted).
+    pub fn to_server(s: TcpStream) -> Packets {
+        Packets::with(s, &[], false)
+    }
+
+    fn with(s: TcpStream, first: &[u8], count: bool) -> Packets {
         let (r, w) = s.into_split();
         Packets {
             rx: Rx {
@@ -52,11 +67,13 @@ impl Packets {
                 buf: first.to_vec(),
                 dec: None,
                 threshold: None,
+                count,
             },
             tx: Tx {
                 s: w,
                 enc: None,
                 threshold: None,
+                count,
             },
         }
     }
@@ -86,7 +103,12 @@ impl Packets {
     /// (or broke), `Some(n)` when it sent `n` bytes, `None` when nothing came.
     pub async fn raw(&mut self, wait: std::time::Duration) -> Option<usize> {
         match tokio::time::timeout(wait, self.rx.s.read(&mut [0u8; 256])).await {
-            Ok(Ok(n)) => Some(n),
+            Ok(Ok(n)) => {
+                if self.rx.count {
+                    crate::portguard::usage::JAVA.received(n);
+                }
+                Some(n)
+            }
             Ok(Err(_)) => Some(0),
             Err(_) => None,
         }
@@ -147,6 +169,9 @@ impl Rx {
                 .ok()?;
             if n == 0 {
                 return None;
+            }
+            if self.count {
+                crate::portguard::usage::JAVA.received(n);
             }
             match &mut self.dec {
                 Some(dec) => {
@@ -251,7 +276,11 @@ impl Tx {
             c.truncate(n);
             out = c;
         }
-        self.s.write_all(&out).await
+        self.s.write_all(&out).await?;
+        if self.count {
+            crate::portguard::usage::JAVA.sent(out.len());
+        }
+        Ok(())
     }
 
     pub async fn send(&mut self, id: i32, data: &[u8]) -> std::io::Result<()> {

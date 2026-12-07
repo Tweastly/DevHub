@@ -31,7 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 const BINARY: &str = "devhub-bedrock-gate";
 /// The gate's signaling, on loopback only.
-const SIGNAL: &str = "127.0.0.1:47132";
+pub(super) const SIGNAL: &str = "127.0.0.1:47132";
 /// Where the gate asks DevHub about a ticket, on loopback only.
 const CONTROL: &str = "127.0.0.1:47133";
 
@@ -161,6 +161,7 @@ async fn supervise(ip: IpAddr, key: String, qr: usize) {
             .spawn();
         match child {
             Ok(mut c) => {
+                super::usage::gate_started(c.id());
                 if let Some(e) = c.stderr.take() {
                     tokio::spawn(async move {
                         let mut lines = tokio::io::BufReader::new(e);
@@ -174,7 +175,9 @@ async fn supervise(ip: IpAddr, key: String, qr: usize) {
                         }
                     });
                 }
-                match c.wait().await {
+                let end = c.wait().await;
+                super::usage::gate_stopped();
+                match end {
                     Ok(s) => tracing::warn!("porte Bedrock arrêtée ({s}) : redémarrage"),
                     Err(e) => tracing::warn!("porte Bedrock : {e}"),
                 }
