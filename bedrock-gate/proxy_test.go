@@ -268,6 +268,12 @@ const deviceID = "6f1b3a52-9c1e-4d2a-8b7e-3f0c5d9a1e24"
 // player joins the gate as the game does, with their name and XUID.
 func player(t *testing.T, gate string) *minecraft.Conn {
 	t.Helper()
+	return playerWith(t, gate, qrMessage)
+}
+
+// playerWith is player refused with message.
+func playerWith(t *testing.T, gate, message string) *minecraft.Conn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ck, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -277,7 +283,7 @@ func player(t *testing.T, gate string) *minecraft.Conn {
 	}
 	signaling := endpoint.ClientConfig{HTTPClient: &http.Client{Transport: withHeaders{map[string]string{
 		"X-DevHub-Check":   devhub.currentTicket(),
-		"X-DevHub-Message": base64.StdEncoding.EncodeToString([]byte(qrMessage)),
+		"X-DevHub-Message": base64.StdEncoding.EncodeToString([]byte(message)),
 	}}}}.New()
 	network := minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{Identity: id}}
 	conn, err := minecraft.Dialer{
@@ -912,23 +918,38 @@ func TestEscapeShowsTheFormAgain(t *testing.T) {
 	d := devhub
 	d.reset(false, game)
 	gate := startGate(t)
-	conn := player(t, gate)
+	// A QR code the pack draws, as on a domain: the card's animations are the pack's.
+	blank := make([][]bool, 21)
+	for y := range blank {
+		blank[y] = make([]bool, 21)
+	}
+	conn := playerWith(t, gate, glyphMessage("dev.example.com/a/K7F3QZ", blank))
 	<-seen // the probe
 	var first *packet.ModalFormRequest
 	readUntil(t, conn, "the form", func(pk packet.Packet) bool {
 		first, _ = pk.(*packet.ModalFormRequest)
 		return first != nil
 	})
+	if strings.Contains(string(first.FormData), "scanne") || strings.Contains(string(first.FormData), waitMark) {
+		t.Fatal("the first form isn't drawn by the pack, or is shown still: no opening animation")
+	}
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, CancelReason: protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)})
+	var again *packet.ModalFormRequest
 	readUntil(t, conn, "the form again", func(pk packet.Packet) bool {
-		switch pk.(type) {
+		switch f := pk.(type) {
 		case *packet.Disconnect:
 			t.Fatal("Échap sent the player away")
 		case *packet.ModalFormRequest:
+			again = f
 			return true
 		}
 		return false
 	})
+	// Shown again without the card's opening animations (Mathéo's ask), as after the orange
+	// button.
+	if !strings.Contains(string(again.FormData), waitMark) {
+		t.Fatal("the form comes back animated after Échap")
+	}
 	// « Fermer »: away.
 	_ = conn.WritePacket(&packet.ModalFormResponse{FormID: first.FormID, ResponseData: protocol.Option([]byte("1"))})
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))

@@ -284,7 +284,8 @@ func drawnLink(ui map[string]any, width, h int, tint any, files map[string][]byt
 // timerMark is the end of the form's text that tells the pack's countdown the time left
 // (`drawnCountdown`): minutes and seconds, each found nowhere else in the text.
 // waitMark, in the form's text, tells the pack that the form comes back after « J'ai ouvert
-// l'accès » with the button's spinner: the card is shown still, not animated as on opening.
+// l'accès » with the button's spinner, or after Échap: the card is shown still, not animated
+// as on opening.
 const waitMark = "|W|"
 
 func timerMark(left int) string {

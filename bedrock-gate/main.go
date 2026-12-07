@@ -713,10 +713,10 @@ const autoOpened = "accès ouvert ailleurs"
 
 // drawnBody is the form's text when the pack draws the QR code and the link (`drawnQR`,
 // `drawnLink`: nothing to download), with the countdown (`drawnCountdown`) when they renew,
-// and `waitMark` when the form comes back with the button's spinner (the pack then shows the
-// card without its opening animations: only the spinner fades in). "" when the pack can't
-// draw them.
-func drawnBody(message string, fresh *renewal, waiting bool) string {
+// and `waitMark` when the form comes back `still` (with the button's spinner, or after
+// Échap: the pack then shows the card without its opening animations; with the spinner, only
+// it fades in). "" when the pack can't draw them.
+func drawnBody(message string, fresh *renewal, still bool) string {
 	body := drawnContent(message)
 	if body == "" {
 		return ""
@@ -724,7 +724,7 @@ func drawnBody(message string, fresh *renewal, waiting bool) string {
 	if fresh != nil {
 		body += timerMark(int(fresh.left() / time.Second))
 	}
-	if waiting {
+	if still {
 		body += waitMark
 	}
 	return body
@@ -738,13 +738,16 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 	if fresh != nil && fresh.left() <= 0 {
 		message = fresh.renew(message)
 	}
+	// still: the form shown again after Échap, without the card's opening animations (as
+	// after « J'ai ouvert l'accès », Mathéo's ask).
+	still := false
 	form := func() []byte {
 		title, body, _ := strings.Cut(formText(message), "\n")
 		if len(qrModules(message)) > 0 {
 			title = tr("devhub.title") // the pack's text, in the game's language
 		}
 		buttons := formButtons(message, waiting)
-		if drawn := drawnBody(message, fresh, waiting); drawn != "" {
+		if drawn := drawnBody(message, fresh, waiting || still); drawn != "" {
 			body = drawn
 		}
 		data, _ := json.Marshal(map[string]any{
@@ -837,8 +840,8 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 		case <-deadline:
 			return "délai dépassé", message
 		case <-escaped:
-			// The same QR code, its countdown from the time left.
-			waiting = false
+			// The same QR code, its countdown from the time left, the card still.
+			waiting, still = false, true
 			data = form()
 			sent = time.Time{}
 		case <-renew:
@@ -848,7 +851,7 @@ func showFormUntil(conn *minecraft.Conn, message string, wait time.Duration, wai
 				continue
 			}
 			// The new form isn't an answer to « J'ai ouvert l'accès »: no spinner.
-			message, waiting = m, false
+			message, waiting, still = m, false, false
 			data = form()
 			// The game shows a form sent while one is up only once that one is closed: close
 			// it and send the new one in the same batch, without waiting for the game's
