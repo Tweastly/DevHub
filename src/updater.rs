@@ -805,7 +805,7 @@ async fn pull_when_built(st: &AppState, image: &str) -> anyhow::Result<(i64, i64
 
 /// DevHub's own image, for a reconfiguration without new version: the GitHub image of the
 /// running commit when it is there, else whatever the container was created from.
-async fn own_image(st: &AppState) -> anyhow::Result<String> {
+pub(crate) async fn own_image(st: &AppState) -> anyhow::Result<String> {
     if let (Some(repo), Ok((rev, _))) = (image_repo(), running_head()) {
         let tagged = format!("{repo}:{rev}");
         if st

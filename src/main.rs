@@ -177,6 +177,11 @@ async fn main() -> anyhow::Result<()> {
         }
         // Asked inside DevHub's container by an update: the panel answers (deploy.rs).
         Some("health") => return deploy::health().await,
+        // The gate in a game's project (`portguard::front`), in its own container.
+        Some("gate-front") => {
+            let a = portguard::front::parse(&argv[1..]).map_err(anyhow::Error::msg)?;
+            return portguard::front::run(a).await;
+        }
         Some("install") => Some(&argv[1..]),
         _ if install::bare_container() => {
             // The long command (`--name devhub`, server's network, volumes) is the panel
