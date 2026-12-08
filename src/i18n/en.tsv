@@ -2410,3 +2410,16 @@ le faux serveur des ports privés : menu de connexion et proxy des serveurs derr
 Dans DevHub lui-même : son temps de calcul et le trafic des joueurs sont comptés à part.	Inside DevHub itself: its computing time and the players' traffic are counted separately.
 Programme à part, lancé par DevHub dans son conteneur.	A separate program, started by DevHub in its container.
 100 % = 1 cœur. Réseau : ce qui passe entre les joueurs et la porte (le trafic vers le serveur de jeu reste sur le serveur). Remis à zéro quand DevHub redémarre.	100% = 1 core. Network: what goes between the players and the gate (traffic to the game server stays on the server). Reset when DevHub restarts.
+Ce serveur n'est pas derrière la porte : mets online-mode=false dans son server.properties.	This server isn't behind the gate: set online-mode=false in its server.properties.
+Les ports du serveur reviennent à DevHub, qui refait le proxy lui-même. Les joueurs en jeu sont déconnectés.	The server's ports go back to DevHub, which proxies it again itself. Players in game are disconnected.
+Un conteneur DevHub est lancé à côté du serveur et reçoit ses ports : il vérifie les comptes, montre le portail et gère /logout. Si DevHub s'arrête, les accès déjà ouverts continuent d'entrer. Les joueurs en jeu sont déconnectés.	A DevHub container starts next to the server and takes its ports: it checks accounts, shows the portal and handles /logout. If DevHub stops, addresses already open keep coming in. Players in game are disconnected.
+Le serveur de jeu garde la porte même si DevHub s'arrête : les accès déjà ouverts continuent d'entrer jusqu'à leur fin.	The game server keeps its gate even if DevHub stops: addresses already open keep coming in until their access ends.
+Porte dans le projet activée.	Gate in the project turned on.
+Porte dans le projet retirée.	Gate in the project removed.
+Retirer la porte du projet 	Remove the gate from project 
+Mettre la porte dans le projet 	Put the gate in project 
+Proxy à côté du serveur	Proxy next to the server
+Porte dans le projet	Gate in the project
+Retirer la porte	Remove the gate
+Mettre la porte	Put the gate
+Réservé aux administrateurs.	Administrators only.

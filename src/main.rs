@@ -1024,6 +1024,48 @@ async fn project_action(
     let back = back_to(&form, &name);
     let field = |k: &str| form.get(k).map(String::as_str).unwrap_or("");
     let fail = |e: String| Redirect::to(&with_param(&back, "err", &e));
+    // The game server's own gate container (`portguard::front`): administrators.
+    if action == "gate-front" {
+        if !who.admin {
+            return Ok(fail("Réservé aux administrateurs.".into()));
+        }
+        let on = field("on") == "1";
+        let kind = if on {
+            match portguard::front::guess(&st, &name).await {
+                Some(k) => Some(k),
+                None => {
+                    return Ok(fail(
+                        "Ce serveur n'est pas derrière la porte : mets online-mode=false dans son server.properties.".into(),
+                    ))
+                }
+            }
+        } else {
+            None
+        };
+        {
+            let c = st.db.lock().unwrap();
+            if let Err(e) = portguard::front::set(&c, &name, kind) {
+                return Ok(fail(format!("{e:#}")));
+            }
+            db::audit(
+                &c,
+                &who.actor(),
+                if on {
+                    "gate-front-on"
+                } else {
+                    "gate-front-off"
+                },
+                &name,
+            );
+        }
+        portguard::reconcile(&st).await;
+        let done = if on {
+            "Porte dans le projet activée."
+        } else {
+            "Porte dans le projet retirée."
+        };
+        return Ok(Redirect::to(&with_param(&back, "ok", done)));
+    }
     let change = match action.as_str() {
         "start" => ops::Change::Start,
         "stop" => ops::Change::Stop,
