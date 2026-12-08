@@ -7,6 +7,7 @@
 //! from: scanned with a phone on another network, it still opens the computer's address.
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
+pub mod front_java;
 mod gate;
 mod qr;
 pub mod usage;
@@ -462,6 +463,46 @@ fn java_logout(st: &AppState, ip: IpAddr, t: &Target, r: &reply::Refusal) {
     }
 }
 
+/// A game's own gate container (`front_java`) asking about an address, on the control
+/// channel: the portal's message, a new link, or « /logout ». `words` follow the verb.
+#[allow(dead_code)] // wired to the control channel of the gate containers next
+fn front_answer(st: &AppState, t: &Target, verb: &str, words: &[&str]) -> Option<String> {
+    let ip: IpAddr = words.first()?.parse::<IpAddr>().ok()?.to_canonical();
+    match verb {
+        "REFUSAL" => {
+            let r = refusal(st, ip, t);
+            let v = serde_json::json!({
+                "link": r.link,
+                "qr": r.qr,
+                "lang": r.lang.code(),
+                "age": r.watch.as_ref().map_or(0, |w| w.age),
+            });
+            Some(format!("REFUSAL {v}"))
+        }
+        "RENEW" => {
+            let origin = st.cfg.origin.trim_end_matches('/');
+            let code = new_code(ip, &t.unit, false)?;
+            Some(format!(
+                "RENEW {origin}/a/{code} {}",
+                qr_text(origin, &code)
+            ))
+        }
+        "LOGOUT" => {
+            let code = words.get(1).copied().unwrap_or("-");
+            let r = reply::Refusal {
+                link: format!("/a/{code}"),
+                qr: String::new(),
+                mysql: false,
+                lang: reply::Lang::default(),
+                watch: None,
+            };
+            java_logout(st, ip, t, &r);
+            Some("OK".to_string())
+        }
+        _ => None,
+    }
+}
+
 /// What a client sends first (a game's request), read before choosing where it goes.
 async fn first_bytes(mut s: TcpStream) -> (TcpStream, Vec<u8>) {
     use tokio::io::AsyncReadExt;
@@ -865,6 +906,48 @@ pub fn refused(unit: &str) -> Vec<(i64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game's gate container asks DevHub: the portal's message, a new link, « /logout ».
+    #[test]
+    fn a_gate_container_hears_the_portal_and_logs_out() {
+        let st = crate::compose::tests::state(":memory:");
+        let t = Target {
+            container: "jj".into(),
+            container_port: 25565,
+            unit: "jj".into(),
+            mysql: false,
+            everyone: false,
+        };
+        let ip = "198.51.100.23";
+        let r = front_answer(&st, &t, "REFUSAL", &[ip]).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(r.strip_prefix("REFUSAL ").unwrap()).unwrap();
+        let link = v["link"].as_str().unwrap().to_string();
+        assert!(link.starts_with("https://203.0.113.1/a/"), "{link}");
+        assert_eq!(v["lang"], "fr");
+        let renew = front_answer(&st, &t, "RENEW", &[ip]).unwrap();
+        let w: Vec<&str> = renew.split(' ').collect();
+        assert_eq!(w.len(), 3);
+        assert!(w[1].starts_with("https://203.0.113.1/a/") && w[1] != link);
+        {
+            let c = st.db.lock().unwrap();
+            let who = db::Opener {
+                profile_id: 1,
+                actor: "test".into(),
+                invite: None,
+            };
+            db::port_access_grant(&c, ip, "jj", &who, db::now() + 3600).unwrap();
+            assert!(db::port_access_ok(&c, ip, "jj"));
+        }
+        let code = link.rsplit_once("/a/").unwrap().1;
+        assert_eq!(
+            front_answer(&st, &t, "LOGOUT", &[ip, code]).as_deref(),
+            Some("OK")
+        );
+        assert!(!db::port_access_ok(&st.db.lock().unwrap(), ip, "jj"));
+        assert_eq!(front_answer(&st, &t, "NOPE", &[ip]), None);
+        assert_eq!(front_answer(&st, &t, "REFUSAL", &["not-an-ip"]), None);
+    }
 
     #[test]
     fn addresses_open_as_one_ipv4_or_one_ipv6_network() {
