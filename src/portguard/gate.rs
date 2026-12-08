@@ -76,7 +76,7 @@ pub async fn picture(st: &AppState, kind: &str, text: &str) -> Option<Vec<u8>> {
 static STARTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
 static PUBLIC_IP: OnceLock<IpAddr> = OnceLock::new();
 
-async fn public_ip(st: &AppState) -> Option<IpAddr> {
+pub(super) async fn public_ip(st: &AppState) -> Option<IpAddr> {
     if let Some(ip) = PUBLIC_IP.get() {
         return Some(*ip);
     }
@@ -126,6 +126,24 @@ async fn ready(st: &AppState) -> Option<SocketAddr> {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     None
+}
+
+/// The width of DevHub's QR codes (quiet zone included): the gate's pack draws that size only
+/// (`bedrock-gate/drawn.go`). Every code has the same length.
+pub(super) fn qr_width(st: &AppState) -> usize {
+    super::qr::Qr::new(
+        &super::qr_text(st.cfg.origin.trim_end_matches('/'), "K7F3QZ"),
+        2,
+    )
+    .map_or(0, |q| q.width)
+}
+
+/// The gate's identity key (made by the gate at its first start), for the fronts: the same
+/// identity and the same player IDs (saved data) in every container.
+pub(super) fn key_pem(st: &AppState) -> Option<String> {
+    std::fs::read_to_string(format!("{}/bedrock-gate.pem", st.data_dir))
+        .ok()
+        .filter(|k| k.contains("PRIVATE KEY"))
 }
 
 fn which(name: &str) -> Option<std::path::PathBuf> {

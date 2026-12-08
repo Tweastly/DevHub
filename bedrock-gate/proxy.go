@@ -68,6 +68,9 @@ func check(token string) (upstream string, open bool, err error) {
 // ask sends DevHub one request about a ticket: CHECK, or LOGOUT (closes the address's access
 // first); both answer as CHECK does.
 func ask(verb, token string) (upstream string, open bool, err error) {
+	if frontSecret != "" && token != "" {
+		return frontAsk(verb, token, time.Now())
+	}
 	if control == "" || token == "" {
 		return "", false, errors.New("no DevHub to ask")
 	}
@@ -105,6 +108,10 @@ func ask(verb, token string) (upstream string, open bool, err error) {
 // renewMessage asks DevHub for the message again with a new link and QR code ("RENEW
 // <token>", answered "MESSAGE <base64>").
 func renewMessage(token string) (string, error) {
+	if frontSecret != "" && token != "" {
+		m, _, err := frontMessage("FRESH", token)
+		return m, err
+	}
 	if control == "" || token == "" {
 		return "", errors.New("no DevHub to ask")
 	}
