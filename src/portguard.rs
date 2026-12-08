@@ -7,6 +7,7 @@
 //! from: scanned with a phone on another network, it still opens the computer's address.
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
+pub mod front;
 pub mod front_java;
 mod gate;
 mod qr;
@@ -114,8 +115,18 @@ async fn sync(st: &AppState, take: bool) {
     if !supported(st) {
         return;
     }
-    let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
-    let want = wanted(&projects);
+    let (projects, fronted) = {
+        let c = st.db.lock().unwrap();
+        let projects = db::list_projects(&c).unwrap_or_default();
+        let fronted = front::fronted(&c, &projects);
+        (projects, fronted)
+    };
+    // A game server with its own front (`front`): Docker publishes its ports on the front.
+    let mine: Vec<db::Project> = projects
+        .into_iter()
+        .filter(|p| !fronted.contains(&p.name))
+        .collect();
+    let want = wanted(&mine);
     let mut all = LISTENERS.lock().await;
     let gone: Vec<Key> = all
         .keys()
@@ -132,6 +143,12 @@ async fn sync(st: &AppState, take: bool) {
                 if k.udp { "udp" } else { "tcp" }
             );
         }
+    }
+    if take {
+        // Once DevHub let go of their ports.
+        drop(all);
+        front::reconcile(st).await;
+        all = LISTENERS.lock().await;
     }
     for (k, t) in want {
         if let Some(l) = all.get(&k) {
@@ -199,6 +216,9 @@ pub fn spawn(st: AppState) {
     let warm = st.clone();
     tokio::spawn(async move { gate::warm(&warm).await });
     usage::spawn();
+    if supported(&st) {
+        tokio::spawn(front::listen(st.clone()));
+    }
     tokio::spawn(async move {
         loop {
             reconcile(&st).await;
@@ -463,14 +483,20 @@ fn java_logout(st: &AppState, ip: IpAddr, t: &Target, r: &reply::Refusal) {
     }
 }
 
-/// A game's own gate container (`front_java`) asking about an address, on the control
-/// channel: the portal's message, a new link, or « /logout ». `words` follow the verb.
-#[allow(dead_code)] // wired to the control channel of the gate containers next
-fn front_answer(st: &AppState, t: &Target, verb: &str, words: &[&str]) -> Option<String> {
-    let ip: IpAddr = words.first()?.parse::<IpAddr>().ok()?.to_canonical();
+/// A game's own gate container (`front_java`) asking about an address on the control
+/// channel (`front::answer`): the portal's message (`REFUSAL`), or a new link (`RENEW`).
+pub fn front_answer(st: &AppState, unit: &str, verb: &str, ip: IpAddr) -> Option<String> {
+    let ip = ip.to_canonical();
+    let t = Target {
+        container: String::new(),
+        container_port: 0,
+        unit: unit.to_string(),
+        mysql: false,
+        everyone: false,
+    };
     match verb {
         "REFUSAL" => {
-            let r = refusal(st, ip, t);
+            let r = refusal(st, ip, &t);
             let v = serde_json::json!({
                 "link": r.link,
                 "qr": r.qr,
@@ -481,23 +507,11 @@ fn front_answer(st: &AppState, t: &Target, verb: &str, words: &[&str]) -> Option
         }
         "RENEW" => {
             let origin = st.cfg.origin.trim_end_matches('/');
-            let code = new_code(ip, &t.unit, false)?;
+            let code = new_code(ip, unit, false)?;
             Some(format!(
                 "RENEW {origin}/a/{code} {}",
                 qr_text(origin, &code)
             ))
-        }
-        "LOGOUT" => {
-            let code = words.get(1).copied().unwrap_or("-");
-            let r = reply::Refusal {
-                link: format!("/a/{code}"),
-                qr: String::new(),
-                mysql: false,
-                lang: reply::Lang::default(),
-                watch: None,
-            };
-            java_logout(st, ip, t, &r);
-            Some("OK".to_string())
         }
         _ => None,
     }
@@ -907,46 +921,26 @@ pub fn refused(unit: &str) -> Vec<(i64, String)> {
 mod tests {
     use super::*;
 
-    /// A game's gate container asks DevHub: the portal's message, a new link, « /logout ».
+    /// A game's gate container asks DevHub: the portal's message, then a new link.
     #[test]
-    fn a_gate_container_hears_the_portal_and_logs_out() {
+    fn a_gate_container_hears_the_portal() {
         let st = crate::compose::tests::state(":memory:");
-        let t = Target {
-            container: "jj".into(),
-            container_port: 25565,
-            unit: "jj".into(),
-            mysql: false,
-            everyone: false,
-        };
-        let ip = "198.51.100.23";
-        let r = front_answer(&st, &t, "REFUSAL", &[ip]).unwrap();
+        let ip: IpAddr = "198.51.100.23".parse().unwrap();
+        let r = front_answer(&st, "jj", "REFUSAL", ip).unwrap();
         let v: serde_json::Value =
             serde_json::from_str(r.strip_prefix("REFUSAL ").unwrap()).unwrap();
         let link = v["link"].as_str().unwrap().to_string();
         assert!(link.starts_with("https://203.0.113.1/a/"), "{link}");
         assert_eq!(v["lang"], "fr");
-        let renew = front_answer(&st, &t, "RENEW", &[ip]).unwrap();
+        assert!(v["qr"]
+            .as_str()
+            .unwrap()
+            .ends_with(link.rsplit_once("/a/").unwrap().1));
+        let renew = front_answer(&st, "jj", "RENEW", ip).unwrap();
         let w: Vec<&str> = renew.split(' ').collect();
-        assert_eq!(w.len(), 3);
+        assert_eq!((w.len(), w[0]), (3, "RENEW"));
         assert!(w[1].starts_with("https://203.0.113.1/a/") && w[1] != link);
-        {
-            let c = st.db.lock().unwrap();
-            let who = db::Opener {
-                profile_id: 1,
-                actor: "test".into(),
-                invite: None,
-            };
-            db::port_access_grant(&c, ip, "jj", &who, db::now() + 3600).unwrap();
-            assert!(db::port_access_ok(&c, ip, "jj"));
-        }
-        let code = link.rsplit_once("/a/").unwrap().1;
-        assert_eq!(
-            front_answer(&st, &t, "LOGOUT", &[ip, code]).as_deref(),
-            Some("OK")
-        );
-        assert!(!db::port_access_ok(&st.db.lock().unwrap(), ip, "jj"));
-        assert_eq!(front_answer(&st, &t, "NOPE", &[ip]), None);
-        assert_eq!(front_answer(&st, &t, "REFUSAL", &["not-an-ip"]), None);
+        assert_eq!(front_answer(&st, "jj", "NOPE", ip), None);
     }
 
     #[test]
