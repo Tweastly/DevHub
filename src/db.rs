@@ -2521,6 +2521,17 @@ pub fn port_access_ok(c: &Connection, ip: &str, project: &str) -> bool {
     .is_some()
 }
 
+/// When `ip`'s access to `project` ends, if it is open (the fronts keep it, `portguard::front`).
+pub fn port_access_until(c: &Connection, ip: &str, project: &str) -> Option<i64> {
+    c.query_row(
+        "SELECT MAX(expires_at) FROM port_access WHERE ip = ?1 AND project = ?2 AND expires_at > ?3",
+        params![ip, project, now()],
+        |r| r.get::<_, Option<i64>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
 /// Whether the address still has a line for the project, expired or not (tests).
 #[cfg(test)]
 pub fn port_access_kept(c: &Connection, ip: &str, project: &str) -> bool {

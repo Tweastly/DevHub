@@ -7,6 +7,7 @@
 //! from: scanned with a phone on another network, it still opens the computer's address.
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
+pub mod front;
 mod gate;
 mod qr;
 pub mod usage;
@@ -113,8 +114,18 @@ async fn sync(st: &AppState, take: bool) {
     if !supported(st) {
         return;
     }
-    let projects = db::list_projects(&st.db.lock().unwrap()).unwrap_or_default();
-    let want = wanted(&projects);
+    let (projects, fronted) = {
+        let c = st.db.lock().unwrap();
+        let projects = db::list_projects(&c).unwrap_or_default();
+        let fronted = front::fronted(&c, &projects);
+        (projects, fronted)
+    };
+    // A game server with its own front (`front`): Docker publishes its ports on the front.
+    let mine: Vec<db::Project> = projects
+        .into_iter()
+        .filter(|p| !fronted.contains(&p.name))
+        .collect();
+    let want = wanted(&mine);
     let mut all = LISTENERS.lock().await;
     let gone: Vec<Key> = all
         .keys()
@@ -131,6 +142,12 @@ async fn sync(st: &AppState, take: bool) {
                 if k.udp { "udp" } else { "tcp" }
             );
         }
+    }
+    if take {
+        // Once DevHub let go of their ports.
+        drop(all);
+        front::reconcile(st).await;
+        all = LISTENERS.lock().await;
     }
     for (k, t) in want {
         if let Some(l) = all.get(&k) {
@@ -198,6 +215,9 @@ pub fn spawn(st: AppState) {
     let warm = st.clone();
     tokio::spawn(async move { gate::warm(&warm).await });
     usage::spawn();
+    if supported(&st) {
+        tokio::spawn(front::listen(st.clone()));
+    }
     tokio::spawn(async move {
         loop {
             reconcile(&st).await;
