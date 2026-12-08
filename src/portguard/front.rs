@@ -301,6 +301,7 @@ async fn create(
         format!("DEVHUB_GATE_UNIT={}", spec.unit),
         // Not the panel: no installer, no setup (`install::bare_container`).
         "DEVHUB_ROLE=gate-front".to_string(),
+        format!("DEVHUB_ORIGIN={}", st.cfg.origin),
     ];
     if spec.kind == Kind::Bedrock {
         // Announced to the players (WebRTC), the gate's own identity, the QR codes' width.
@@ -312,6 +313,14 @@ async fn create(
         env.push(format!("DEVHUB_PUBLIC_IP={ip}"));
         env.push(format!("DEVHUB_GATE_KEY={key}"));
         env.push(format!("DEVHUB_GATE_QR={}", super::gate::qr_width(st)));
+    }
+    if spec.kind == Kind::Java {
+        // What the Java proxy needs to know of the server (read here: the front can't).
+        let forward = super::gate::java_front(st, &spec.container).await == Some(true);
+        env.push(format!("DEVHUB_JAVA_FORWARD={}", u8::from(forward)));
+        if let Some(p) = super::gate::java_pack(st, &spec.container).await {
+            env.push(format!("DEVHUB_JAVA_PACK={}", p.properties()));
+        }
     }
     let cfg = ContainerCreateBody {
         image: Some(image.to_string()),
@@ -466,6 +475,10 @@ pub fn answer(st: &AppState, line: &str) -> String {
                 "MESSAGE {age} {}",
                 base64::Engine::encode(&base64::engine::general_purpose::STANDARD, message)
             )
+        }
+        // The Java front's portal (`front_java`).
+        "REFUSAL" | "RENEW" => {
+            super::front_answer(st, &t.unit, verb, ip).unwrap_or_else(|| "ERR".into())
         }
         _ => "ERR".into(),
     }
@@ -654,8 +667,32 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
             );
             anyhow::bail!("porte Bedrock introuvable ({err})")
         }
-        Kind::Java | Kind::Plain => relay(a, control).await,
+        Kind::Java => java(a).await,
+        Kind::Plain => relay(a, control).await,
     }
+}
+
+/// The Java front: the gate's proxy (`front_java`), with what DevHub read of the server
+/// when it made the container (`DEVHUB_JAVA_FORWARD`, `DEVHUB_JAVA_PACK`).
+async fn java(a: Args) -> anyhow::Result<()> {
+    use super::front_java::{self, Front};
+    use super::reply::java::proxy;
+    let control = front_java::Control::from_env()
+        .ok_or_else(|| anyhow::anyhow!("DEVHUB_GATE_SECRET manque"))?;
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let front = Front {
+        upstream: a.upstream.clone(),
+        forward: env("DEVHUB_JAVA_FORWARD") == "1",
+        pack: proxy::ServerPack::from_properties(&env("DEVHUB_JAVA_PACK")),
+        control: std::sync::Arc::new(control),
+        session: proxy::MOJANG.to_string(),
+    };
+    let l = match TcpListener::bind(("::", a.listen)).await {
+        Ok(l) => l,
+        Err(_) => TcpListener::bind(("0.0.0.0", a.listen)).await?,
+    };
+    front_java::run(l, std::sync::Arc::new(front)).await;
+    Ok(())
 }
 
 #[cfg(unix)]

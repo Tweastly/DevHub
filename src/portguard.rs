@@ -8,6 +8,7 @@
 //! Nothing is installed on the server (no firewall rule): only DevHub's own sockets.
 
 pub mod front;
+pub mod front_java;
 mod gate;
 mod qr;
 pub mod usage;
@@ -482,6 +483,40 @@ fn java_logout(st: &AppState, ip: IpAddr, t: &Target, r: &reply::Refusal) {
     }
 }
 
+/// A game's own gate container (`front_java`) asking about an address on the control
+/// channel (`front::answer`): the portal's message (`REFUSAL`), or a new link (`RENEW`).
+pub fn front_answer(st: &AppState, unit: &str, verb: &str, ip: IpAddr) -> Option<String> {
+    let ip = ip.to_canonical();
+    let t = Target {
+        container: String::new(),
+        container_port: 0,
+        unit: unit.to_string(),
+        mysql: false,
+        everyone: false,
+    };
+    match verb {
+        "REFUSAL" => {
+            let r = refusal(st, ip, &t);
+            let v = serde_json::json!({
+                "link": r.link,
+                "qr": r.qr,
+                "lang": r.lang.code(),
+                "age": r.watch.as_ref().map_or(0, |w| w.age),
+            });
+            Some(format!("REFUSAL {v}"))
+        }
+        "RENEW" => {
+            let origin = st.cfg.origin.trim_end_matches('/');
+            let code = new_code(ip, unit, false)?;
+            Some(format!(
+                "RENEW {origin}/a/{code} {}",
+                qr_text(origin, &code)
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// What a client sends first (a game's request), read before choosing where it goes.
 async fn first_bytes(mut s: TcpStream) -> (TcpStream, Vec<u8>) {
     use tokio::io::AsyncReadExt;
@@ -885,6 +920,28 @@ pub fn refused(unit: &str) -> Vec<(i64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game's gate container asks DevHub: the portal's message, then a new link.
+    #[test]
+    fn a_gate_container_hears_the_portal() {
+        let st = crate::compose::tests::state(":memory:");
+        let ip: IpAddr = "198.51.100.23".parse().unwrap();
+        let r = front_answer(&st, "jj", "REFUSAL", ip).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(r.strip_prefix("REFUSAL ").unwrap()).unwrap();
+        let link = v["link"].as_str().unwrap().to_string();
+        assert!(link.starts_with("https://203.0.113.1/a/"), "{link}");
+        assert_eq!(v["lang"], "fr");
+        assert!(v["qr"]
+            .as_str()
+            .unwrap()
+            .ends_with(link.rsplit_once("/a/").unwrap().1));
+        let renew = front_answer(&st, "jj", "RENEW", ip).unwrap();
+        let w: Vec<&str> = renew.split(' ').collect();
+        assert_eq!((w.len(), w[0]), (3, "RENEW"));
+        assert!(w[1].starts_with("https://203.0.113.1/a/") && w[1] != link);
+        assert_eq!(front_answer(&st, "jj", "NOPE", ip), None);
+    }
 
     #[test]
     fn addresses_open_as_one_ipv4_or_one_ipv6_network() {
