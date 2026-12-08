@@ -295,7 +295,7 @@ async fn create(
         ("devhub.gate-for".to_string(), spec.container.clone()),
         ("devhub.gate-print".to_string(), print.to_string()),
     ]);
-    let env = vec![
+    let mut env = vec![
         format!("DEVHUB_GATE_SECRET={secret}"),
         format!("DEVHUB_CONTROL={HOST_ALIAS}:{CONTROL_PORT}"),
         format!("DEVHUB_GATE_UNIT={}", spec.unit),
@@ -303,7 +303,17 @@ async fn create(
         "DEVHUB_ROLE=gate-front".to_string(),
         format!("DEVHUB_ORIGIN={}", st.cfg.origin),
     ];
-    let mut env = env;
+    if spec.kind == Kind::Bedrock {
+        // Announced to the players (WebRTC), the gate's own identity, the QR codes' width.
+        let ip = super::gate::public_ip(st)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("adresse IPv4 publique inconnue"))?;
+        let key = super::gate::key_pem(st)
+            .ok_or_else(|| anyhow::anyhow!("clé de la porte Bedrock pas encore faite"))?;
+        env.push(format!("DEVHUB_PUBLIC_IP={ip}"));
+        env.push(format!("DEVHUB_GATE_KEY={key}"));
+        env.push(format!("DEVHUB_GATE_QR={}", super::gate::qr_width(st)));
+    }
     if spec.kind == Kind::Java {
         // What the Java proxy needs to know of the server (read here: the front can't).
         let forward = super::gate::java_front(st, &spec.container).await == Some(true);
@@ -397,20 +407,33 @@ pub fn answer(st: &AppState, line: &str) -> String {
     let Some(ip) = words.next().and_then(|w| w.parse::<IpAddr>().ok()) else {
         return "ERR".into();
     };
-    let (unit, kind) = {
+    let ip = ip.to_canonical();
+    let (t, kind) = {
         let c = st.db.lock().unwrap();
         let Some(p) = db::get_project(&c, &container).ok().flatten() else {
             return "ERR".into();
         };
-        (
-            super::access_unit(&p),
-            enabled(&c, &container).unwrap_or(Kind::Plain),
-        )
+        let Some(spec) = specs(&c, std::slice::from_ref(&p)).pop() else {
+            return "ERR".into();
+        };
+        let t = super::Target {
+            container: p.name.clone(),
+            container_port: spec.upstream,
+            unit: spec.unit.clone(),
+            mysql: false,
+            // « Ouvert à tous »: every address comes in (the gate still checks the account).
+            everyone: p
+                .ports
+                .iter()
+                .any(|m| m.is_public() && m.everyone && !m.guarded),
+        };
+        (t, spec.kind)
     };
     let key = super::ip_key(ip);
     match verb {
         "CHECK" => {
-            let until = db::port_access_until(&st.db.lock().unwrap(), &key, &unit);
+            let until = db::port_access_until(&st.db.lock().unwrap(), &key, &t.unit)
+                .or_else(|| t.everyone.then(|| db::now() + 24 * 3600));
             match until {
                 Some(end) => format!("OPEN {end}"),
                 None => {
@@ -419,21 +442,43 @@ pub fn answer(st: &AppState, line: &str) -> String {
                 }
             }
         }
+        // "LOGOUT <ip> [code]": the address's access closes, the portal's link stays valid.
         "LOGOUT" => {
+            if let Some(code) = words.next() {
+                super::renew_code(code, ip, &t.unit);
+            }
             let c = st.db.lock().unwrap();
-            if db::port_access_close(&c, &key, &unit) {
+            if db::port_access_close(&c, &key, &t.unit) {
                 db::audit(
                     &c,
                     "joueur (/logout)",
                     "port-access-revoke",
-                    &format!("{unit} ← {key}"),
+                    &format!("{} ← {key}", t.unit),
                 );
             }
             "OK".into()
         }
+        // Bedrock's form: the message with the portal's link and QR code, and its age (the
+        // same code for a game that comes back), or a new one (FRESH).
+        "MESSAGE" | "FRESH" => {
+            let (message, age) = if verb == "FRESH" {
+                (super::fresh_message(st, ip, &t), 0)
+            } else {
+                if !super::lets_in(st, ip, &t) {
+                    super::note_refused(&t.unit, ip);
+                }
+                let r = super::refusal(st, ip, &t);
+                let age = r.watch.as_ref().map_or(0, |w| w.age);
+                (super::reply::bedrock_disconnect(&r), age)
+            };
+            format!(
+                "MESSAGE {age} {}",
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, message)
+            )
+        }
         // The Java front's portal (`front_java`).
         "REFUSAL" | "RENEW" => {
-            super::front_answer(st, &unit, verb, ip).unwrap_or_else(|| "ERR".into())
+            super::front_answer(st, &t.unit, verb, ip).unwrap_or_else(|| "ERR".into())
         }
         _ => "ERR".into(),
     }
@@ -766,6 +811,25 @@ mod tests {
     }
 
     #[test]
+    fn a_port_open_to_all_stays_open_behind_its_front() {
+        let st = crate::compose::tests::state(":memory:");
+        let c = st.db.lock().unwrap();
+        let mut p = crate::compose::tests::row("bedrock");
+        p.ports = vec![db::PortMap {
+            container: 19132,
+            host: 19132,
+            tcp: true,
+            everyone: true,
+            ..Default::default()
+        }];
+        db::save_project(&c, &p).unwrap();
+        db::set_setting(&c, &kind_key("bedrock"), Some("bedrock")).unwrap();
+        drop(c);
+        let secret = secret_for(&st, &front_name("bedrock"));
+        assert!(answer(&st, &format!("{secret} CHECK 203.0.113.9")).starts_with("OPEN "));
+    }
+
+    #[test]
     fn devhub_answers_a_front_by_its_secret_only() {
         let st = crate::compose::tests::state(":memory:");
         {
@@ -810,5 +874,18 @@ mod tests {
         );
         assert_eq!(answer(&st, &format!("{secret} LOGOUT {ip}")), "OK");
         assert!(answer(&st, &format!("{secret} CHECK {ip}")).starts_with("CLOSED "));
+        // Bedrock's form: the message, then a new one, with their link.
+        let m = answer(&st, &format!("{secret} MESSAGE {ip}"));
+        let mut w = m.split(' ');
+        assert_eq!(w.next(), Some("MESSAGE"));
+        assert!(w.next().unwrap().parse::<u64>().is_ok());
+        let text = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            w.next().unwrap(),
+        )
+        .unwrap();
+        assert!(String::from_utf8(text).unwrap().contains("/a/"));
+        assert!(answer(&st, &format!("{secret} FRESH {ip}")).starts_with("MESSAGE 0 "));
+        assert_eq!(answer(&st, &format!("{secret} CHECK not-an-ip")), "ERR");
     }
 }

@@ -71,10 +71,30 @@ func main() {
 	keyFile := flag.String("key", "bedrock-gate.pem", "key of the server's identity, kept so players trust it once")
 	flag.StringVar(&control, "devhub", "", "DevHub's loopback address the gate asks about a player's access (proxy for offline game servers)")
 	qrSize := flag.Int("qr", 0, "width of DevHub's QR codes, quiet zone included: the pack draws that size only")
+	front := flag.Bool("front", false, "run in the game's project, in front of its server (front.go): settings from DevHub's variables")
+	upstream := flag.String("upstream", "", "front mode: the game server, host:port on the project's network")
+	listen := flag.Int("listen", 19132, "front mode: the public port, TCP (signaling) and UDP (WebRTC, server list)")
 	flag.Parse()
-	onlySize(*qrSize)
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
+	if *front {
+		frontSecret = os.Getenv("DEVHUB_GATE_SECRET")
+		frontUpstream = *upstream
+		control = os.Getenv("DEVHUB_CONTROL")
+		*publicIP = os.Getenv("DEVHUB_PUBLIC_IP")
+		*qrSize, _ = strconv.Atoi(os.Getenv("DEVHUB_GATE_QR"))
+		*signal = fmt.Sprintf(":%d", *listen)
+		*udp = fmt.Sprintf("0.0.0.0:%d", *listen)
+		// DevHub's own gate key: the same identity, and the same player IDs (saved data),
+		// whichever container the gate runs in.
+		*keyFile = "/tmp/bedrock-gate.pem"
+		if err := os.WriteFile(*keyFile, []byte(os.Getenv("DEVHUB_GATE_KEY")), 0o600); err != nil || frontSecret == "" || frontUpstream == "" || os.Getenv("DEVHUB_GATE_KEY") == "" {
+			fmt.Fprintln(os.Stderr, "-front: DEVHUB_GATE_SECRET, DEVHUB_GATE_KEY and -upstream are needed")
+			os.Exit(2)
+		}
+		log.Info("porte dans le projet du jeu", "port", *listen, "serveur", frontUpstream)
+	}
+	onlySize(*qrSize)
 	if net.ParseIP(*publicIP).To4() == nil {
 		fmt.Fprintln(os.Stderr, "-public-ip: the server's public IPv4 is needed")
 		os.Exit(2)
@@ -177,7 +197,11 @@ func run(log *slog.Logger, signalAddr, udpAddr, publicIP, keyFile string, ready 
 		return fmt.Errorf("listen UDP: %w", err)
 	}
 	var se webrtc.SettingEngine
-	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, counted{udpConn}))
+	var players net.PacketConn = udpConn
+	if frontSecret != "" {
+		players = newListedConn(udpConn) // the server list's pings share the port
+	}
+	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, counted{players}))
 	se.SetNAT1To1IPs([]string{publicIP}, webrtc.ICECandidateTypeHost)
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // the public address is announced
@@ -304,6 +328,22 @@ var signalLog *slog.Logger
 // name: DevHub's, written before the player's own).
 func withMessage(next http.Handler, msgs *messages) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if frontSecret != "" {
+			// In the game's project (front mode): the server list goes to the game server,
+			// a join gets DevHub's message for its address; nothing else is served.
+			switch {
+			case r.Method == http.MethodGet:
+				frontList(w, r)
+				return
+			case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/join/"):
+				w.Header().Set("Connection", "close")
+				frontJoin(r, msgs)
+				next.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/devhub/stats" {
 			serveStats(w)
 			return
