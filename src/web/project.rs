@@ -1371,6 +1371,17 @@ pub async fn settings(
     let mem_max = mb(x.s.mem_limit);
     let cpu_lim = x.p.cpus.unwrap_or(def_cpu);
     let env_text: String = x.p.env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+    // The game server's own gate container: shown to administrators when it is behind the gate.
+    let gate = if ctx.profile.admin && x.p.is_game() {
+        let on = crate::portguard::front::enabled(&st.db.lock().unwrap(), n);
+        let kind = match on {
+            Some(k) => Some(k),
+            None => crate::portguard::front::guess(&st, n).await,
+        };
+        kind.map(|k| (on.is_some(), k))
+    } else {
+        None
+    };
     let body = html! {
         (flash(&q))
         div style="display:grid;grid-template-columns:180px minmax(0,1fr);gap:26px;align-items:start" class="settings-grid" {
@@ -1380,6 +1391,7 @@ pub async fn settings(
                 a href="#resources" { "Ressources" }
                 @if !x.p.is_game() { a href="#launch" { "Lancement" } }
                 a href="#env" { "Variables d'environnement" span.count { (x.p.env.len()) } }
+                @if gate.is_some() { a href="#gate-front" { "Porte dans le projet" } }
                 @if ctx.profile.admin { a href="#danger" style="color:var(--err)" { "Zone dangereuse" } }
             }
             div.stack {
@@ -1502,6 +1514,7 @@ pub async fn settings(
                         a.btn href={(base) "/add-container"} { (icon("plus")) "Ajouter un conteneur" }
                     }
                 } }
+                @if let Some((on, kind)) = gate { (gate_front_card(&x, &base, &here, on, kind)) }
                 @if ctx.profile.admin { div.card.danger #danger {
                     div.card-h { (icon("alert")) h3 { "Zone dangereuse" } }
                     div.card-b {
@@ -1519,6 +1532,43 @@ pub async fn settings(
         }
     };
     Ok(frame(&ctx, &x, Tab::Settings, body))
+}
+
+/// The switch of the game server's own gate container (`portguard::front`, choice of
+/// Mathéo): the proxy runs next to the server, and the game stays reachable if DevHub stops.
+fn gate_front_card(
+    x: &P,
+    base: &str,
+    here: &str,
+    on: bool,
+    kind: crate::portguard::front::Kind,
+) -> Markup {
+    let n = &x.p.name;
+    let what = match kind {
+        crate::portguard::front::Kind::Bedrock => "Bedrock",
+        crate::portguard::front::Kind::Java => "Java",
+        crate::portguard::front::Kind::Plain => "TCP",
+    };
+    html! {
+        div.card #gate-front {
+            div.card-h { h3 { "Porte dans le projet" } span.sub { "Minecraft " (what) } }
+            div.card-b { form class={ "dka" @if on { " on" } } method="post" action={(base) "/gate-front"}
+                data-confirm=(if on { format!("Retirer la porte du projet {n} ?") } else { format!("Mettre la porte dans le projet {n} ?") })
+                data-confirm-body=(if on { "Les ports du serveur reviennent à DevHub, qui refait le proxy lui-même. Les joueurs en jeu sont déconnectés." } else { "Un conteneur DevHub est lancé à côté du serveur et reçoit ses ports : il vérifie les comptes, montre le portail et gère /logout. Si DevHub s'arrête, les accès déjà ouverts continuent d'entrer. Les joueurs en jeu sont déconnectés." })
+                data-tone="warn" data-confirm-ok=(if on { "Retirer la porte" } else { "Mettre la porte" }) {
+                (back_field(&format!("{here}#gate-front")))
+                input type="hidden" name="on" value=(if on { "0" } else { "1" });
+                div.dka-top {
+                    span.dka-ic { (icon("server")) }
+                    div.dka-t {
+                        div.dka-h { b { "Proxy à côté du serveur" } span.tag { "admin" } @if on { span.dka-live { "activé" } } }
+                        p { "Le serveur de jeu garde la porte même si DevHub s'arrête : les accès déjà ouverts continuent d'entrer jusqu'à leur fin." }
+                    }
+                    button.switch role="switch" aria-checked=(on) aria-label="Porte dans le projet" { span {} }
+                }
+            } }
+        }
+    }
 }
 
 /// The owner's switch that mounts the server's Docker socket in the project.

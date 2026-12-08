@@ -77,6 +77,24 @@ pub fn enabled(c: &rusqlite::Connection, container: &str) -> Option<Kind> {
     db::setting(c, &kind_key(container)).and_then(|v| Kind::parse(&v))
 }
 
+/// The kind of front a game container would get: Bedrock or Java behind the gate (its only
+/// setting, `online-mode=false`), else none.
+pub async fn guess(st: &AppState, container: &str) -> Option<Kind> {
+    if super::gate::fronts(st, container).await {
+        Some(Kind::Bedrock)
+    } else if super::gate::java_front(st, container).await.is_some() {
+        Some(Kind::Java)
+    } else {
+        None
+    }
+}
+
+/// Turns a game container's front on (with its kind) or off; `portguard::reconcile` then
+/// gives its ports to the front, or back to DevHub.
+pub fn set(c: &rusqlite::Connection, container: &str, kind: Option<Kind>) -> anyhow::Result<()> {
+    db::set_setting(c, &kind_key(container), kind.map(Kind::as_str))
+}
+
 /// Port of DevHub's portal for refused players of a kind (`CLOSED <host:port>`).
 pub fn portal_port(kind: Kind) -> u16 {
     let (var, default) = match kind {
@@ -753,6 +771,18 @@ async fn relay(a: Args, control: std::sync::Arc<Control>) -> anyhow::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_front_is_turned_on_and_off_by_its_setting() {
+        let st = crate::compose::tests::state(":memory:");
+        let c = st.db.lock().unwrap();
+        assert_eq!(enabled(&c, "jj"), None);
+        set(&c, "jj", Some(Kind::Java)).unwrap();
+        assert_eq!(enabled(&c, "jj"), Some(Kind::Java));
+        assert_eq!(enabled(&c, "other"), None);
+        set(&c, "jj", None).unwrap();
+        assert_eq!(enabled(&c, "jj"), None);
+    }
 
     #[test]
     fn the_command_is_read_back() {
