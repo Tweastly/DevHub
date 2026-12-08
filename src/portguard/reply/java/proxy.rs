@@ -94,6 +94,22 @@ impl ServerPack {
         })
     }
 
+    /// Back to `server.properties` lines, for `from_properties` (the Java front's variable).
+    pub fn properties(&self) -> String {
+        let esc = |v: &str| {
+            v.replace('\\', "\\\\")
+                .replace(':', "\\:")
+                .replace('\n', "")
+        };
+        format!(
+            "resource-pack={}\nresource-pack-sha1={}\nrequire-resource-pack={}\nresource-pack-id={}\n",
+            esc(&self.url),
+            self.hash,
+            self.forced,
+            uuid::Uuid::from_bytes(self.id),
+        )
+    }
+
     /// Whether a push from the server (config packet) offers this pack.
     fn pushed_in(&self, data: &[u8]) -> bool {
         let mut r = Reader { b: data, at: 16 };
@@ -897,6 +913,16 @@ mod tests {
         assert_eq!(with_logout(&out), None);
         assert_eq!(with_logout(&[1, 2, 3]), None);
         assert_eq!(with_logout(&[5, 0, 1, 9, 0]), None);
+    }
+
+    #[test]
+    fn a_servers_pack_goes_through_a_variable_unchanged() {
+        let sp = ServerPack::from_properties(
+            "resource-pack=https\\://packs.example.com/w\\=1.zip\nresource-pack-sha1=ab12\nrequire-resource-pack=true\n",
+        )
+        .unwrap();
+        assert_eq!(sp.url, "https://packs.example.com/w=1.zip");
+        assert_eq!(ServerPack::from_properties(&sp.properties()), Some(sp));
     }
 
     #[test]
