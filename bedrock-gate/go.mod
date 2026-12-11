@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/df-mc/go-nethernet v1.0.27
-	github.com/go-gl/mathgl v1.1.0
+	github.com/go-gl/mathgl v1.2.0
 	github.com/google/uuid v1.6.0
 	github.com/pion/ice/v4 v4.4.9
 	github.com/pion/logging v0.2.4
