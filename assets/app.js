@@ -1069,8 +1069,72 @@
         w.hidden = !(host && total > host);
         $('#res-warn-total').textContent = total;
         $('#res-warn-mb').textContent = mb;
+        // A container of a project: over the project's ceiling, offer to raise it just
+        // enough (stacks::raised), within the server, instead of an error.
+        const cap = $('#res-cap');
+        if (!cap) return;
+        const t = rf.dataset;
+        const cpu = parseFloat(rf.cpus.value.replace(',', '.')) || +t.defCpus;
+        const needMem = (+t.stackMem) + (parseInt(rf.memory_mb.value, 10) || +t.defMem);
+        const needCpu = (+t.stackCpus) + cpu;
+        const upMem = t.capMem !== undefined && needMem > +t.capMem;
+        const upCpu = t.capCpus !== undefined && needCpu > +t.capCpus + 1e-9;
+        const newCpu = Math.ceil(needCpu * 10 - 1e-6) / 10;
+        const shortMem = upMem && +t.host > 0 && needMem > +t.host;
+        const shortCpu = upCpu && +t.hostCpus > 0 && newCpu > +t.hostCpus + 1e-9;
+        const over = upMem || upCpu, room = !shortMem && !shortCpu;
+        cap.hidden = !over;
+        $$('[data-v=need-mem]', cap).forEach(e => { e.textContent = needMem; });
+        $$('[data-v=need-cpus]', cap).forEach(e => { e.textContent = newCpu; });
+        $$('[data-need=mem]', cap).forEach(e => { e.hidden = !upMem; });
+        $$('[data-need=cpus]', cap).forEach(e => { e.hidden = !upCpu; });
+        $$('[data-need=and]', cap).forEach(e => { e.hidden = !(upMem && upCpu); });
+        $$('[data-short=mem]', cap).forEach(e => { e.hidden = !shortMem; });
+        $$('[data-short=cpus]', cap).forEach(e => { e.hidden = !shortCpu; });
+        $$('[data-short=and]', cap).forEach(e => { e.hidden = !(shortMem && shortCpu); });
+        $$('[data-when=room]', cap).forEach(e => { e.hidden = !room; });
+        $$('[data-when=no-room]', cap).forEach(e => { e.hidden = room; });
+        const apply = $('[data-apply]', rf), raise = $('[data-raise]', rf);
+        apply.hidden = over;
+        raise.hidden = !over;
+        raise.disabled = !room;
       };
       rf.addEventListener('input', upd);
+      upd();
+    }
+    // A project's limits, one row per container: over its ceiling, offer to raise it just
+    // enough (stacks::raised), within the server, instead of an error.
+    const sl = $('#slimits');
+    if (sl && !sl.dataset.ready) {
+      sl.dataset.ready = 1;
+      const cap = $('#slim-cap', sl), t = sl.dataset;
+      const upd = () => {
+        let needMem = 0, needCpu = 0;
+        $$('input[name^="mem:"]', sl).forEach(i => { needMem += parseInt(i.value, 10) || +t.defMem; });
+        $$('input[name^="cpu:"]', sl).forEach(i => { needCpu += parseFloat(i.value.replace(',', '.')) || +t.defCpus; });
+        const upMem = t.capMem !== undefined && needMem > +t.capMem;
+        const upCpu = t.capCpus !== undefined && needCpu > +t.capCpus + 1e-9;
+        const newCpu = Math.ceil(needCpu * 10 - 1e-6) / 10;
+        const shortMem = upMem && +t.hostMem > 0 && needMem > +t.hostMem;
+        const shortCpu = upCpu && +t.hostCpus > 0 && newCpu > +t.hostCpus + 1e-9;
+        const over = upMem || upCpu, room = !shortMem && !shortCpu;
+        cap.hidden = !over;
+        $$('[data-v=need-mem]', cap).forEach(e => { e.textContent = needMem; });
+        $$('[data-v=need-cpus]', cap).forEach(e => { e.textContent = newCpu; });
+        $$('[data-need=mem]', cap).forEach(e => { e.hidden = !upMem; });
+        $$('[data-need=cpus]', cap).forEach(e => { e.hidden = !upCpu; });
+        $$('[data-need=and]', cap).forEach(e => { e.hidden = !(upMem && upCpu); });
+        $$('[data-short=mem]', cap).forEach(e => { e.hidden = !shortMem; });
+        $$('[data-short=cpus]', cap).forEach(e => { e.hidden = !shortCpu; });
+        $$('[data-short=and]', cap).forEach(e => { e.hidden = !(shortMem && shortCpu); });
+        $$('[data-when=room]', cap).forEach(e => { e.hidden = !room; });
+        $$('[data-when=no-room]', cap).forEach(e => { e.hidden = room; });
+        const apply = $('[data-apply]', sl), raise = $('[data-raise]', sl);
+        apply.hidden = over;
+        raise.hidden = !over;
+        raise.disabled = !room;
+      };
+      sl.addEventListener('input', upd);
       upd();
     }
     // Logs: colorize lines, error filter, follow the live stream.

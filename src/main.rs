@@ -1270,7 +1270,29 @@ async fn project_action(
     }
     let is_domain = action == "domain-add";
     let renamed = (action == "rename").then(|| field("name").trim().to_ascii_lowercase());
-    match ops::apply(&st, &name, change, &who.actor()).await {
+    // « Relever le plafond et appliquer »: a container of a project gets more than the
+    // project's ceilings leave; they are raised just enough first (by who manages the
+    // project), and put back if the container refuses its new limits.
+    let mut raised = None;
+    if let ops::Change::Resources { memory_mb, cpus } = &change {
+        let stack = ops::load(&st, &name).ok().and_then(|p| p.stack);
+        if let Some(s) = stack.filter(|_| field("raise") == "1") {
+            if auth::require_project(&st, &jar, &s, auth::Need::Manage).is_err() {
+                return Ok(fail(
+                    "Seul qui gère le projet peut relever son plafond.".into(),
+                ));
+            }
+            match stacks::raise_caps(&st, &s, &name, *memory_mb, *cpus, &who.actor()) {
+                Ok(r) => raised = r.map(|r| (s, r)),
+                Err(e) => return Ok(fail(e)),
+            }
+        }
+    }
+    let res = ops::apply(&st, &name, change, &who.actor()).await;
+    if let (Err(_), Some((s, (before, _)))) = (&res, &raised) {
+        let _ = stacks::set_caps(&st, s, before.0, before.1, &who.actor());
+    }
+    match res {
         Ok(()) => {
             // Shown as a toast by the page (actions are sent in the background).
             let done = match action.as_str() {
@@ -1284,7 +1306,13 @@ async fn project_action(
                 "delete" => format!("{name} supprimé."),
                 "pin" => format!("{name} épinglé."),
                 "unpin" => format!("{name} retiré des épinglés."),
-                "resources" => "Ressources appliquées.".into(),
+                "resources" => match &raised {
+                    Some((_, (_, after))) => format!(
+                        "Ressources appliquées. Plafond du projet relevé à {}.",
+                        web::stack_add::caps_text(*after)
+                    ),
+                    None => "Ressources appliquées.".into(),
+                },
                 "env" | "env-set" | "env-remove" => "Variables enregistrées, conteneur recréé.".into(),
                 "volumes" => "Dossiers gardés enregistrés, conteneur redémarré.".into(),
                 "keep" => format!("{} est maintenant gardé.", field("path").trim().trim_end_matches('/')),

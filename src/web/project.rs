@@ -1370,6 +1370,18 @@ pub async fn settings(
     let all_cpu: f64 = ctx.projects.iter().map(|p| p.cpus.unwrap_or(def_cpu)).sum();
     let mem_max = mb(x.s.mem_limit);
     let cpu_lim = x.p.cpus.unwrap_or(def_cpu);
+    // A container of a project with ceilings: what its other containers already have, so that
+    // the page offers « Relever le plafond et appliquer » instead of an error.
+    let caps =
+        x.p.stack
+            .as_deref()
+            .and_then(|s| crate::stacks::load(&st, s).ok())
+            .filter(|(s, _)| s.memory_mb.is_some() || s.cpus.is_some())
+            .map(|(s, members)| {
+                let others: Vec<_> = members.into_iter().filter(|m| &m.name != n).collect();
+                let (mem, cpus) = crate::stacks::allotted(&st, &others);
+                (s, mem, (cpus * 10.0).round() / 10.0)
+            });
     let env_text: String = x.p.env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
     // The game server's own gate container: shown to administrators when it is behind the gate.
     let gate = if ctx.profile.admin && x.p.is_game() {
@@ -1421,13 +1433,44 @@ pub async fn settings(
                             div { div.row style="justify-content:space-between;margin-bottom:8px" { span.muted { "RAM utilisée" } b.mono style="font-size:12.5px" { span data-live={(n) ":mem"} { (mb(x.s.mem_used)) } " Mo / " (mem_max) " Mo" } } (bar(pct(mb(x.s.mem_used) as f64, mem_max as f64), Some(format!("{n}:membar")), "")) }
                             div { div.row style="justify-content:space-between;margin-bottom:8px" { span.muted { "CPU utilisé" } b.mono style="font-size:12.5px" { span data-live={(n) ":cpu"} { (format!("{:.1} %", x.s.cpu_pct)) } " / " (format!("{:.0}", cpu_lim * 100.0)) " %" } } (bar(pct(x.s.cpu_pct, cpu_lim * 100.0), Some(format!("{n}:cpubar")), "")) p.help { "100 % = 1 cœur" } }
                         }
-                        form #res-form method="post" action={(base) "/resources"} data-others=(others) data-host=(h.mem_total_mb) style="margin-top:18px" {
+                        form #res-form method="post" action={(base) "/resources"} data-others=(others) data-host=(h.mem_total_mb)
+                            data-def-mem=(def_mb) data-def-cpus=(def_cpu) data-host-cpus=(h.ncpu)
+                            data-cap-mem=[caps.as_ref().and_then(|c| c.0.memory_mb)] data-cap-cpus=[caps.as_ref().and_then(|c| c.0.cpus)]
+                            data-stack-mem=[caps.as_ref().map(|c| c.1)] data-stack-cpus=[caps.as_ref().map(|c| c.2)] style="margin-top:18px" {
                             (back_field(&format!("{here}#resources")))
                             div.grid2 {
                                 label.field { span.lbl { "RAM max (Mo)" } input.mono-input name="memory_mb" type="number" min="64" max=(h.mem_total_mb) step="64" value=[x.p.memory_mb] placeholder=(def_mb); p.help { "Défaut : " (def_mb) } }
                                 label.field { span.lbl { "CPU max (cœurs)" } input.mono-input name="cpus" type="number" min="0.1" max=(h.ncpu) step="0.1" value=[x.p.cpus] placeholder=(def_cpu); p.help { "Décimales possibles, ex. 1.5 · défaut : " (def_cpu) } }
                             }
-                            div.row style="margin-top:16px" { span.muted { "Laisse vide pour revenir au défaut." } span.spacer {} button.btn.primary { "Appliquer (sans redémarrage)" } }
+                            div.row style="margin-top:16px" {
+                                span.muted { "Laisse vide pour revenir au défaut." }
+                                span.spacer {}
+                                // First: Enter in a field sends it (harmless while the ceiling is enough).
+                                @if caps.is_some() { button.btn.primary data-raise name="raise" value="1" hidden { (icon("arrow-up")) "Relever le plafond et appliquer" } }
+                                button.btn.primary data-apply { "Appliquer (sans redémarrage)" }
+                            }
+                            @if let Some((s, ..)) = &caps {
+                                div #res-cap hidden style="margin-top:16px" {
+                                    (alert("warn", html! {
+                                        p data-when="room" style="margin:0" {
+                                            "C'est plus que le plafond du projet " b { (s.label()) } ". " b { "Relever le plafond et appliquer" } " le passe à "
+                                            b.mono {
+                                                span data-need="mem" { span data-v="need-mem" {} " Mo de RAM" }
+                                                span data-need="and" { " et " }
+                                                span data-need="cpus" { span data-v="need-cpus" {} " vCPU" }
+                                            }
+                                            ", juste ce qu'il faut. Ou baisse la limite du conteneur."
+                                        }
+                                        p data-when="no-room" style="margin:0" {
+                                            "Le serveur n'a que "
+                                            span data-short="mem" { (h.mem_total_mb) " Mo de RAM" }
+                                            span data-short="and" { " et " }
+                                            span data-short="cpus" { (h.ncpu) " vCPU" }
+                                            " : même en relevant le plafond, ce ne serait pas assez. Baisse la limite du conteneur."
+                                        }
+                                    }))
+                                }
+                            }
                             div #res-warn hidden style="margin-top:16px" {
                                 (alert("warn", html! { "Si tu passes " (n) (if crate::i18n::en() { " to " } else { " à " }) b.mono { span #res-warn-mb {} " Mo" } ", le total réservé (" span #res-warn-total {} " Mo) dépassera la RAM du serveur. Le noyau tuera un conteneur en cas de saturation." }))
                             }
