@@ -2423,3 +2423,8 @@ Porte dans le projet	Gate in the project
 Retirer la porte	Remove the gate
 Mettre la porte	Put the gate
 Réservé aux administrateurs.	Administrators only.
+Relever le plafond et appliquer	Raise the ceiling and apply
+C'est plus que le plafond du projet 	That's more than the ceiling of project 
+, juste ce qu'il faut. Ou baisse une limite.	, just what it needs. Or lower a limit.
+ : même en relevant le plafond, ce ne serait pas assez. Baisse une limite.	: even with a higher ceiling, it wouldn't be enough. Lower a limit.
+Seul qui gère le projet peut relever son plafond.	Only someone who manages the project can raise its ceiling.

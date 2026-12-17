@@ -105,6 +105,18 @@ pub fn raise_caps(
         mem + memory_mb.unwrap_or_else(|| st.default_mb()),
         cpu + cpus.unwrap_or_else(|| st.default_cpus()),
     );
+    raise_to(st, &s, need, actor)
+}
+
+/// Raises the project's ceilings just enough for its containers to add up to `need` (RAM in
+/// MB, CPUs), within the server. Returns the ceilings before and after, or None when they
+/// were enough.
+fn raise_to(
+    st: &AppState,
+    s: &db::Stack,
+    need: (i64, f64),
+    actor: &str,
+) -> R<Option<(Caps, Caps)>> {
     let host = {
         let h = st.host.lock().unwrap();
         (h.mem_total_mb, h.ncpu)
@@ -114,7 +126,7 @@ pub fn raise_caps(
     if after == before {
         return Ok(None);
     }
-    set_caps(st, stack, after.0, after.1, actor)?;
+    set_caps(st, &s.name, after.0, after.1, actor)?;
     Ok(Some((before, after)))
 }
 
@@ -461,13 +473,17 @@ pub fn set_color(st: &AppState, name: &str, hue: i64) -> R<()> {
 
 /// New limits for some of the project's containers, at once: (container, RAM in MB, CPUs),
 /// None = the server-wide default. Checked against the project's ceilings as a whole, then
-/// applied lowest first, so that no step goes above them on the way.
+/// applied lowest first, so that no step goes above them on the way. With `raise`, ceilings
+/// too low are raised just enough first (« Relever le plafond et appliquer »), and put back if
+/// a container refuses its new limits. Returns how many containers changed, and the ceilings
+/// after, when they were raised.
 pub async fn set_limits(
     st: &AppState,
     name: &str,
     wanted: Vec<(String, Option<i64>, Option<f64>)>,
+    raise: bool,
     actor: &str,
-) -> R<usize> {
+) -> R<(usize, Option<Caps>)> {
     let (s, members) = load(st, name)?;
     let mut changes = Vec::new();
     for (c, mem, cpu) in wanted {
@@ -479,7 +495,7 @@ pub async fn set_limits(
         }
     }
     if changes.is_empty() {
-        return Ok(0);
+        return Ok((0, None));
     }
     let after: Vec<db::Project> = members
         .iter()
@@ -493,6 +509,19 @@ pub async fn set_limits(
         })
         .collect();
     let (mem, cpu) = allotted(st, &after);
+    let raised = if raise {
+        raise_to(st, &s, (mem, cpu), actor)?
+    } else {
+        None
+    };
+    let s = match raised {
+        Some((_, (m, c))) => db::Stack {
+            memory_mb: m,
+            cpus: c,
+            ..s
+        },
+        None => s,
+    };
     if let Some(cap) = s.memory_mb.filter(|cap| mem > *cap) {
         return Err(format!("plafond du projet {name} dépassé : {mem} Mo de RAM pour {cap} Mo. Baisse une limite ou relève le plafond."));
     }
@@ -508,7 +537,7 @@ pub async fn set_limits(
     });
     let n = changes.len();
     for (m, mem, cpu) in changes {
-        ops::apply(
+        let res = ops::apply(
             st,
             &m.name,
             ops::Change::Resources {
@@ -517,10 +546,16 @@ pub async fn set_limits(
             },
             actor,
         )
-        .await
-        .map_err(|e| format!("{} : {e}", m.short_label()))?;
+        .await;
+        if let Err(e) = res {
+            // The ceilings put back as they were, unless containers already changed need them.
+            if let Some((before, _)) = raised {
+                let _ = set_caps(st, name, before.0, before.1, actor);
+            }
+            return Err(format!("{} : {e}", m.short_label()));
+        }
     }
-    Ok(n)
+    Ok((n, raised.map(|(_, after)| after)))
 }
 
 /// Ceilings for the whole project (None = none). Refused below what its containers already have.

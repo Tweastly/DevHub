@@ -184,10 +184,14 @@ pub async fn action(
             }
             match bad {
                 Some(e) => Err(e),
-                None => stacks::set_limits(&st, &name, wanted, &actor)
+                None => stacks::set_limits(&st, &name, wanted, field("raise") == "1", &actor)
                     .await
-                    .map(|n| match n {
-                        0 => "Rien n'a changé.".to_string(),
+                    .map(|(n, raised)| match (n, raised) {
+                        (0, _) => "Rien n'a changé.".to_string(),
+                        (_, Some(caps)) => format!(
+                            "Limites enregistrées, appliquées sans redémarrage. Plafond du projet relevé à {}.",
+                            super::stack_add::caps_text(caps)
+                        ),
                         _ => "Limites enregistrées, appliquées sans redémarrage.".to_string(),
                     }),
             }

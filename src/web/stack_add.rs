@@ -711,7 +711,7 @@ pub async fn add(
 }
 
 /// « 448 Mo de RAM, 2 vCPU »: a project's ceilings, those it has.
-fn caps_text(caps: stacks::Caps) -> String {
+pub(crate) fn caps_text(caps: stacks::Caps) -> String {
     let mem = caps.0.map(|m| format!("{m} Mo de RAM"));
     let cpus = caps.1.map(|c| format!("{c} vCPU"));
     mem.into_iter().chain(cpus).collect::<Vec<_>>().join(", ")

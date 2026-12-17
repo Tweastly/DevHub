@@ -1990,7 +1990,9 @@ pub async fn settings(
                                 p.help { @if v.stack.memory_mb.is_none() && v.stack.cpus.is_none() { "Sans plafond." } @else { "Plafond du projet." } }
                             }
                         }
-                        form.slimits method="post" action={(base) "/limits"} style="margin-top:18px" {
+                        form #slimits.slimits method="post" action={(base) "/limits"} style="margin-top:18px"
+                            data-def-mem=(def_mb) data-def-cpus=(def_cpu) data-cap-mem=[v.stack.memory_mb] data-cap-cpus=[v.stack.cpus]
+                            data-host-mem=(ctx.host.mem_total_mb) data-host-cpus=(ctx.host.ncpu) {
                             (back_field(&format!("{here}#resources")))
                             div.slim-h { span { "Conteneur" } span { "RAM max (Mo)" } span { "CPU max (cœurs)" } }
                             @for r in &v.rows {
@@ -2004,7 +2006,33 @@ pub async fn settings(
                                     input.mono-input name={"cpu:" (r.p.name)} inputmode="decimal" value=[r.p.cpus] placeholder=(def_cpu) aria-label={"CPU max de " (r.p.short_label())};
                                 }
                             }
-                            div.row style="margin-top:14px" { span.muted { "Laisse vide pour le défaut (" (def_mb) " Mo, " (def_cpu) " vCPU)." } span.spacer {} button.btn.primary { "Appliquer (sans redémarrage)" } }
+                            div.row style="margin-top:14px" {
+                                span.muted { "Laisse vide pour le défaut (" (def_mb) " Mo, " (def_cpu) " vCPU)." }
+                                span.spacer {}
+                                // First: Enter in a field sends it (harmless while the ceiling is enough).
+                                button.btn.primary data-raise name="raise" value="1" hidden { (icon("arrow-up")) "Relever le plafond et appliquer" }
+                                button.btn.primary data-apply { "Appliquer (sans redémarrage)" }
+                            }
+                            div #slim-cap hidden style="margin-top:16px" {
+                                (alert("warn", html! {
+                                    p data-when="room" style="margin:0" {
+                                        "C'est plus que le plafond du projet. " b { "Relever le plafond et appliquer" } " le passe à "
+                                        b.mono {
+                                            span data-need="mem" { span data-v="need-mem" {} " Mo de RAM" }
+                                            span data-need="and" { " et " }
+                                            span data-need="cpus" { span data-v="need-cpus" {} " vCPU" }
+                                        }
+                                        ", juste ce qu'il faut. Ou baisse une limite."
+                                    }
+                                    p data-when="no-room" style="margin:0" {
+                                        "Le serveur n'a que "
+                                        span data-short="mem" { (ctx.host.mem_total_mb) " Mo de RAM" }
+                                        span data-short="and" { " et " }
+                                        span data-short="cpus" { (ctx.host.ncpu) " vCPU" }
+                                        " : même en relevant le plafond, ce ne serait pas assez. Baisse une limite."
+                                    }
+                                }))
+                            }
                         }
                         div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)" {
                             (caps_form(&v, &format!("{here}#resources")))
