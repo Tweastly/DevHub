@@ -9,6 +9,7 @@ mod docker;
 mod files;
 mod followed;
 mod github;
+mod gitwatch;
 mod host;
 mod i18n;
 mod imagebuild;
@@ -316,6 +317,8 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     updater::spawn_periodic(st.clone());
+    // Containers built from GitHub follow their branch (webhook, and polling in case).
+    gitwatch::spawn_watch(st.clone());
     // Installed with docker compose by an older version: into Docker volumes, once.
     tokio::spawn(updater::migrate_once(st.clone()));
     spawn_stats_collector(st.clone());
@@ -542,6 +545,7 @@ async fn main() -> anyhow::Result<()> {
             get(web::access::invite_page).post(web::access::invite_open),
         )
         .route("/_caddy/ask", get(proxy::caddy_ask))
+        .route("/hooks/github/{name}", post(gitwatch::webhook))
         .route("/_health", get(updater::health))
         .route("/mcp/{token}", post(mcp::handle).get(mcp::get_not_allowed))
         .route("/mcp", post(mcp_admin::handle).get(mcp::get_not_allowed))
@@ -1064,6 +1068,58 @@ async fn project_action(
         } else {
             "Porte dans le projet retirée."
         };
+        return Ok(Redirect::to(&with_param(&back, "ok", done)));
+    }
+    // Updates from GitHub (`gitwatch`): who manages the container.
+    if let Some(what) = action.strip_prefix("git-") {
+        let p = ops::load(&st, &name).map_err(|e| fail(e).into_response())?;
+        if gitwatch::origin(&p).is_none() {
+            return Ok(fail("Ce conteneur ne vient pas d'un dépôt Git.".into()));
+        }
+        let done = match what {
+            "auto" => {
+                let on = field("on") == "1";
+                if let Err(e) = gitwatch::set_auto(&st.db.lock().unwrap(), &name, on) {
+                    return Ok(fail(e.to_string()));
+                }
+                if on {
+                    gitwatch::learn(&st, &p).await;
+                }
+                if on {
+                    "Mise à jour automatique activée : DevHub suit la branche."
+                } else {
+                    "Mise à jour automatique désactivée."
+                }
+            }
+            "secret" => {
+                if let Err(e) = gitwatch::new_secret(&st.db.lock().unwrap(), &name) {
+                    return Ok(fail(e.to_string()));
+                }
+                "Nouveau secret : remplace-le dans le webhook sur GitHub."
+            }
+            "update" | "rollback" => {
+                let why = if what == "update" {
+                    gitwatch::Why::Manual
+                } else {
+                    gitwatch::Why::Rollback
+                };
+                if let Err(e) = gitwatch::spawn(&st, p, why) {
+                    return Ok(fail(e));
+                }
+                if what == "update" {
+                    "Mise à jour lancée : l'ancienne version tourne jusqu'à ce que la nouvelle soit prête."
+                } else {
+                    "Retour à la version précédente lancé."
+                }
+            }
+            _ => return Ok(fail("action inconnue".into())),
+        };
+        db::audit(
+            &st.db.lock().unwrap(),
+            &who.actor(),
+            &format!("project.git-{what}"),
+            &name,
+        );
         return Ok(Redirect::to(&with_param(&back, "ok", done)));
     }
     let change = match action.as_str() {

@@ -984,17 +984,9 @@ pub async fn apply(st: &AppState, name: &str, change: Change, actor: &str) -> R<
         }
         Change::Rebuild if p.build.is_some() => {
             // Built from Git: the latest commit, in the background (minutes). The container
-            // keeps running until the new image is ready, then is replaced.
-            if st
-                .builds
-                .lock()
-                .unwrap()
-                .get(name)
-                .is_some_and(|b| b.error.is_none())
-            {
-                return Err("construction déjà en cours".into());
-            }
-            spawn_build(st, p.clone());
+            // keeps running until the new image is ready, then is replaced; the image before
+            // is kept, and comes back if the new one doesn't hold (`gitwatch`).
+            crate::gitwatch::spawn(st, p.clone(), crate::gitwatch::Why::Manual)?;
             detail = format!("{name} (reconstruction depuis Git)");
         }
         Change::Rebuild => {
