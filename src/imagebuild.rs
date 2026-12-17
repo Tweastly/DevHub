@@ -108,7 +108,7 @@ echo "Clonage de $repo"
 git ${DEVHUB_GIT_AUTH:+-c "http.extraHeader=$DEVHUB_GIT_AUTH"} clone --quiet --depth 1 ${ref:+--branch "$ref"} -- "$repo" /src
 cd "/src/$ctx"
 git -C /src log -1 --format='Commit %h : %s'
-exec docker build --progress=plain -t "$tag" ${df:+-f "$df"} ${target:+--target "$target"} "$@" ."#;
+exec docker build --progress=plain --label "devhub.commit=$(git -C /src rev-parse HEAD)" -t "$tag" ${df:+-f "$df"} ${target:+--target "$target"} "$@" ."#;
     let mut cmd = vec![
         "sh".to_string(),
         "-c".into(),
@@ -243,18 +243,79 @@ pub fn clone_cmd(url: &str, owner: &str) -> Vec<String> {
 /// project's own image, whatever it runs, never sees it. The files then belong to the user
 /// the project's container runs as.
 pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> anyhow::Result<()> {
-    let d = &st.docker;
-    if d.inspect_image(
-        BUILDER_IMAGE,
-        None::<bollard::query_parameters::InspectImageOptions>,
-    )
-    .await
-    .is_err()
-    {
-        crate::docker::pull_with(d, BUILDER_IMAGE, |_| {}).await?;
+    let owner = workspace_owner(st, p).await;
+    in_workspace(st, p, "clone", clone_cmd(url, &owner), url, "git clone").await?;
+    Ok(())
+}
+
+/// The script that brings a cloned /workspace to its branch's latest commit (`git pull
+/// --ff-only`: local changes that conflict stop it, they are never thrown away), or back to
+/// commit `$2` (a rollback), or only tells where it is, then prints the commit it is at.
+/// Like the clone, its values are arguments, never part of the script.
+const PULL_SCRIPT: &str = r#"set -e
+cd /workspace
+g() { git -c safe.directory=/workspace ${DEVHUB_GIT_AUTH:+-c "http.extraHeader=$DEVHUB_GIT_AUTH"} "$@"; }
+case "$1" in
+pull) g pull --quiet --ff-only ;;
+reset) g reset --quiet --hard "$2" ;;
+esac
+if [ "$1" != show ] && [ -n "$3" ]; then chown -R "$3" /workspace; fi
+echo "DEVHUB_COMMIT $(g rev-parse HEAD)""#;
+
+/// What `pull_into` does to /workspace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pull<'a> {
+    /// The branch's latest commit.
+    Latest,
+    /// Back to this commit.
+    Reset(&'a str),
+    /// Nothing: only the commit it is at.
+    Show,
+}
+
+pub fn pull_cmd(what: Pull, owner: &str) -> Vec<String> {
+    let (mode, sha) = match what {
+        Pull::Latest => ("pull", ""),
+        Pull::Reset(s) => ("reset", s),
+        Pull::Show => ("show", ""),
+    };
+    ["sh", "-c", PULL_SCRIPT, "devhub-pull", mode, sha, owner]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Updates the project's cloned /workspace: returns the commit it is now at. The project's
+/// container is not restarted here.
+pub async fn pull_into(
+    st: &AppState,
+    p: &crate::db::Project,
+    url: &str,
+    what: Pull<'_>,
+) -> anyhow::Result<String> {
+    if let Pull::Reset(sha) = what {
+        anyhow::ensure!(is_sha(sha), "commit invalide");
     }
+    let owner = workspace_owner(st, p).await;
+    let out = in_workspace(st, p, "pull", pull_cmd(what, &owner), url, "git pull").await?;
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix("DEVHUB_COMMIT "))
+        .map(str::trim)
+        .find(|s| is_sha(s))
+        .map(String::from)
+        .context("commit introuvable après git pull")
+}
+
+/// A full commit id (40 hex digits, or 64 for SHA-256 repositories).
+pub fn is_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// "uid:gid" of the user the project's container runs as ("" when unknown): the files git
+/// writes belong to it.
+async fn workspace_owner(st: &AppState, p: &crate::db::Project) -> String {
     let owner = match crate::docker::exec(
-        d,
+        &st.docker,
         &p.name,
         "echo \"$(id -u):$(id -g)\"",
         Some("/"),
@@ -265,15 +326,37 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
         Ok(r) if r.exit_code == 0 => r.output.trim().to_string(),
         _ => String::new(),
     };
-    let owner = if owner
+    if owner
         .split(':')
         .all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
     {
         owner
     } else {
         String::new()
-    };
-    let name = format!("{}-clone.{}", crate::docker::prefix(), p.name);
+    }
+}
+
+/// Runs `cmd` in a short-lived `docker:cli` container with the project's /workspace volume
+/// (and the GitHub token for `url`, when it has one): returns what it printed.
+async fn in_workspace(
+    st: &AppState,
+    p: &crate::db::Project,
+    role: &str,
+    cmd: Vec<String>,
+    url: &str,
+    what: &str,
+) -> anyhow::Result<String> {
+    let d = &st.docker;
+    if d.inspect_image(
+        BUILDER_IMAGE,
+        None::<bollard::query_parameters::InspectImageOptions>,
+    )
+    .await
+    .is_err()
+    {
+        crate::docker::pull_with(d, BUILDER_IMAGE, |_| {}).await?;
+    }
+    let name = format!("{}-{role}.{}", crate::docker::prefix(), p.name);
     let _ = d
         .remove_container(
             &name,
@@ -296,11 +379,11 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
     let cfg = ContainerCreateBody {
         image: Some(BUILDER_IMAGE.to_string()),
         entrypoint: Some(Vec::new()),
-        cmd: Some(clone_cmd(url, &owner)),
+        cmd: Some(cmd),
         env: Some(env),
         labels: Some(std::collections::HashMap::from([(
             "devhub.role".to_string(),
-            "clone".to_string(),
+            role.to_string(),
         )])),
         host_config: Some(HostConfig {
             mounts: Some(vec![mount]),
@@ -316,7 +399,7 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
         cfg,
     )
     .await
-    .context("conteneur de clonage")?;
+    .with_context(|| format!("conteneur {what}"))?;
     let res = async {
         d.start_container(&name, None).await?;
         let code = match tokio::time::timeout(
@@ -335,25 +418,25 @@ pub async fn clone_into(st: &AppState, p: &crate::db::Project, url: &str) -> any
             Ok(Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. }))) => code,
             Ok(Some(Err(e))) => return Err(e.into()),
             Ok(None) => -1,
-            Err(_) => anyhow::bail!("git clone : plus de 10 minutes, arrêté"),
+            Err(_) => anyhow::bail!("{what} : plus de 10 minutes, arrêté"),
         };
-        if code != 0 {
-            let mut out = String::new();
-            let mut logs = d.logs(
-                &name,
-                Some(LogsOptions {
-                    stdout: true,
-                    stderr: true,
-                    tail: "15".into(),
-                    ..Default::default()
-                }),
-            );
-            while let Some(Ok(chunk)) = logs.next().await {
-                out.push_str(&chunk.to_string());
-            }
-            anyhow::bail!("git clone: {}", out.trim());
+        let mut out = String::new();
+        let mut logs = d.logs(
+            &name,
+            Some(LogsOptions {
+                stdout: true,
+                stderr: true,
+                tail: "15".into(),
+                ..Default::default()
+            }),
+        );
+        while let Some(Ok(chunk)) = logs.next().await {
+            out.push_str(&chunk.to_string());
         }
-        Ok(())
+        if code != 0 {
+            anyhow::bail!("{what}: {}", out.trim());
+        }
+        Ok(out)
     }
     .await;
     let _ = d
