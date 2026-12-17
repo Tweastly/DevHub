@@ -2423,3 +2423,49 @@ Porte dans le projet	Gate in the project
 Retirer la porte	Remove the gate
 Mettre la porte	Put the gate
 Réservé aux administrateurs.	Administrators only.
+Mise à jour depuis GitHub	Updates from GitHub
+image construite depuis le dépôt	image built from the repository
+code cloné dans /workspace	code cloned into /workspace
+Version en place	Running version
+Pas encore connue : la prochaine mise à jour la donnera.	Not known yet: the next update will tell.
+Nouveau commit sur GitHub : 	New commit on GitHub: 
+Branche regardée 	Branch checked 
+Dernière mise à jour : 	Last update: 
+Mise à jour automatique activée : DevHub suit la branche.	Automatic updates on: DevHub follows the branch.
+Mise à jour automatique désactivée.	Automatic updates off.
+Mise à jour automatique	Automatic updates
+Chaque nouveau commit de la branche est construit puis mis en place, l'ancienne version tournant jusque-là.	Each new commit of the branch is built then put in place, the old version running until then.
+>À la main	By hand
+L'ancienne version reçoit SIGTERM puis 	The old version gets SIGTERM then 
+ s pour finir son travail. Si la nouvelle s'arrête dans les 	 s to finish its work. If the new one stops within 
+ s, la précédente revient seule.	 s, the previous one comes back by itself.
+Mettre à jour maintenant	Update now
+Revenir à la version précédente ?	Go back to the previous version?
+Revenir à la version précédente	Go back to the previous version
+Retour à la version précédente lancé.	Going back to the previous version.
+Le conteneur est recréé depuis l'image d'avant ; la version actuelle devient la précédente. Les volumes sont gardés.	The container is recreated from the image before; the current version becomes the previous one. Volumes are kept.
+Le dossier /workspace revient au commit d'avant (git reset --hard : les fichiers modifiés à la main sont perdus), puis le conteneur redémarre.	The /workspace folder goes back to the commit before (git reset --hard: files changed by hand are lost), then the container restarts.
+>Revenir	Go back
+Webhook GitHub	GitHub webhook
+Pour une mise à jour dès le push. Sans lui, DevHub regarde la branche chaque minute. 	For an update right at the push. Without it, DevHub checks the branch every minute. 
+Sur GitHub : 	On GitHub: 
+, évènement 	, event 
+Changer le secret du webhook ?	Change the webhook secret?
+L'ancien ne marchera plus : remplace-le dans le webhook sur GitHub.	The old one will stop working: replace it in the webhook on GitHub.
+Nouveau secret : remplace-le dans le webhook sur GitHub.	New secret: replace it in the webhook on GitHub.
+Nouveau secret	New secret
+Mise à jour lancée : l'ancienne version tourne jusqu'à ce que la nouvelle soit prête.	Update started: the old version runs until the new one is ready.
+Ce conteneur ne vient pas d'un dépôt Git.	This container doesn't come from a Git repository.
+mise à jour déjà en cours	update already in progress
+Récupération des nouveaux commits	Fetching the new commits
+Arrêt de l'ancienne version	Stopping the old version
+Démarrage de la nouvelle version	Starting the new version
+Vérification de la nouvelle version	Checking the new version
+Retour à la version précédente	Going back to the previous version
+pas de version précédente gardée	no previous version kept
+s'est arrêtée dans les 	stopped within 
+ s : la version précédente a été remise	 s: the previous version was put back
+la nouvelle version (	the new version (
+Dépôt 	Repository 
+, branche 	, branch 
+>par défaut	default

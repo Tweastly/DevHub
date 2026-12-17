@@ -1382,6 +1382,23 @@ pub async fn settings(
     } else {
         None
     };
+    // Updates from GitHub (`gitwatch`): a container whose code comes from a repository.
+    let git = match crate::gitwatch::origin(&x.p) {
+        Some(o) => {
+            crate::gitwatch::learn(&st, &x.p).await;
+            let w = crate::gitwatch::get(&st.db.lock().unwrap(), n);
+            let back = crate::gitwatch::can_roll_back(&st, &x.p, &w).await;
+            let step = st
+                .builds
+                .lock()
+                .unwrap()
+                .get(n.as_str())
+                .filter(|b| b.error.is_none())
+                .map(|b| b.step.clone());
+            Some(GitCard { o, w, back, step })
+        }
+        None => None,
+    };
     let body = html! {
         (flash(&q))
         div style="display:grid;grid-template-columns:180px minmax(0,1fr);gap:26px;align-items:start" class="settings-grid" {
@@ -1391,6 +1408,7 @@ pub async fn settings(
                 a href="#resources" { "Ressources" }
                 @if !x.p.is_game() { a href="#launch" { "Lancement" } }
                 a href="#env" { "Variables d'environnement" span.count { (x.p.env.len()) } }
+                @if git.is_some() { a href="#git-update" { "Mise à jour depuis GitHub" } }
                 @if gate.is_some() { a href="#gate-front" { "Porte dans le projet" } }
                 @if ctx.profile.admin { a href="#danger" style="color:var(--err)" { "Zone dangereuse" } }
             }
@@ -1514,6 +1532,7 @@ pub async fn settings(
                         a.btn href={(base) "/add-container"} { (icon("plus")) "Ajouter un conteneur" }
                     }
                 } }
+                @if let Some(g) = &git { (git_card(g, &base, &here, &format!("{}/hooks/github/{n}", st.cfg.origin))) }
                 @if let Some((on, kind)) = gate { (gate_front_card(&x, &base, &here, on, kind)) }
                 @if ctx.profile.admin { div.card.danger #danger {
                     div.card-h { (icon("alert")) h3 { "Zone dangereuse" } }
@@ -1532,6 +1551,99 @@ pub async fn settings(
         }
     };
     Ok(frame(&ctx, &x, Tab::Settings, body))
+}
+
+/// What the « Mise à jour depuis GitHub » card shows.
+struct GitCard {
+    o: crate::gitwatch::Origin,
+    w: crate::gitwatch::Watch,
+    /// A previous version is kept.
+    back: bool,
+    /// The step of the update in progress.
+    step: Option<String>,
+}
+
+/// « Mise à jour depuis GitHub » (`gitwatch`, choice of Mathéo): the container follows its
+/// branch, by GitHub's webhook and by DevHub asking GitHub every minute.
+fn git_card(g: &GitCard, base: &str, here: &str, hook: &str) -> Markup {
+    use crate::gitwatch::short;
+    let back = format!("{here}#git-update");
+    let w = &g.w;
+    let branch = g.o.branch.as_deref();
+    let page = g.o.repo.trim_end_matches(".git");
+    let commit = |sha: &str| {
+        let s = short(sha).to_string();
+        html! {
+            @if g.o.slug.is_some() { a.mono href={(page) "/commit/" (sha)} target="_blank" rel="noopener" { (s) } }
+            @else { span.mono { (s) } }
+        }
+    };
+    let newer = w
+        .head
+        .as_deref()
+        .filter(|h| w.deployed.as_deref().is_some_and(|d| d != *h));
+    html! {
+        div.card #git-update {
+            div.card-h { h3 { "Mise à jour depuis GitHub" } span.sub { @if g.o.built { "image construite depuis le dépôt" } @else { "code cloné dans /workspace" } } }
+            div.card-b.gen {
+                div.gen-row {
+                    div.gen-l { b { "Version en place" } p.help { "Dépôt " a.mono href=(page) target="_blank" rel="noopener" { (page.trim_start_matches("https://")) } ", branche " b.mono { (branch.unwrap_or("par défaut")) } "." } }
+                    div.gen-r {
+                        @if let Some(step) = &g.step {
+                            p style="margin:0" { (icon_c("rebuild", "sm")) " " (step) }
+                        } @else if let Some(d) = &w.deployed {
+                            p style="margin:0" { "Commit " (commit(d)) @if let Some(t) = w.updated { span.muted { " · " (crate::timefmt::relative(t)) } } }
+                        } @else {
+                            p.muted style="margin:0" { "Pas encore connue : la prochaine mise à jour la donnera." }
+                        }
+                        @if let Some(h) = newer { p.help { "Nouveau commit sur GitHub : " (commit(h)) } }
+                        @if let (true, Some(t)) = (w.auto, w.checked) { p.help { "Branche regardée " (crate::timefmt::relative(t)) "." } }
+                        @if let Some(e) = w.error.as_deref().filter(|e| !e.is_empty()) {
+                            div style="margin-top:10px" { (alert("warn", html! { "Dernière mise à jour : " (e) })) }
+                        }
+                    }
+                }
+                form.gen-row method="post" action={(base) "/git-auto"} {
+                    (back_field(&back))
+                    input type="hidden" name="on" value=(if w.auto { "0" } else { "1" });
+                    div.gen-l { b { "Mise à jour automatique" } p.help { "Chaque nouveau commit de la branche est construit puis mis en place, l'ancienne version tournant jusque-là." } }
+                    div.gen-r { button.switch role="switch" aria-checked=(w.auto) aria-label="Mise à jour automatique" { span {} } }
+                }
+                div.gen-row {
+                    div.gen-l { b { "À la main" } p.help { "L'ancienne version reçoit SIGTERM puis " (crate::gitwatch::STOP_GRACE) " s pour finir son travail. Si la nouvelle s'arrête dans les " (crate::gitwatch::PROBATION.as_secs()) " s, la précédente revient seule." } }
+                    div.gen-r.row {
+                        form.inline method="post" action={(base) "/git-update"} {
+                            (back_field(&back))
+                            button.btn.sm disabled[g.step.is_some()] { (icon_c("rebuild", "sm")) "Mettre à jour maintenant" }
+                        }
+                        @if g.back {
+                            form.inline method="post" action={(base) "/git-rollback"} data-confirm="Revenir à la version précédente ?" data-confirm-body=(if g.o.built { "Le conteneur est recréé depuis l'image d'avant ; la version actuelle devient la précédente. Les volumes sont gardés." } else { "Le dossier /workspace revient au commit d'avant (git reset --hard : les fichiers modifiés à la main sont perdus), puis le conteneur redémarre." }) data-tone="warn" data-confirm-ok="Revenir" {
+                                (back_field(&back))
+                                button.btn.sm disabled[g.step.is_some()] { "Revenir à la version précédente" }
+                            }
+                        }
+                    }
+                }
+                div.gen-row {
+                    div.gen-l {
+                        b { "Webhook GitHub" }
+                        p.help {
+                            "Pour une mise à jour dès le push. Sans lui, DevHub regarde la branche chaque minute. "
+                            @if let Some(slug) = &g.o.slug { "Sur GitHub : " a href={"https://github.com/" (slug) "/settings/hooks/new"} target="_blank" rel="noopener" { "Settings › Webhooks › Add webhook" } ", type " code { "application/json" } ", évènement " code { "push" } "." }
+                        }
+                    }
+                    div.gen-r {
+                        label.field { span.lbl { "Payload URL" } div.row { input.mono-input readonly value=(hook) style="flex:1;min-width:0"; (copy_btn(hook)) } }
+                        label.field style="margin-top:10px" { span.lbl { "Secret" } div.row { input.mono-input readonly value=(w.secret) style="flex:1;min-width:0"; (copy_btn(&w.secret)) } }
+                        form.inline method="post" action={(base) "/git-secret"} data-confirm="Changer le secret du webhook ?" data-confirm-body="L'ancien ne marchera plus : remplace-le dans le webhook sur GitHub." data-tone="warn" data-confirm-ok="Changer" style="margin-top:10px" {
+                            (back_field(&back))
+                            button.btn.sm { "Nouveau secret" }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The switch of the game server's own gate container (`portguard::front`, choice of

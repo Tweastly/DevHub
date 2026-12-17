@@ -512,6 +512,8 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
         "INSERT OR IGNORE INTO profiles(id, name, admin, all_projects, can_manage, can_shell, created_at) VALUES (1, 'Propriétaire', 1, 1, 1, 1, ?1)",
         [now()],
     )?;
+    // Updates from GitHub of containers built from a repository (`gitwatch`).
+    crate::gitwatch::migrate(&c)?;
     Ok(c)
 }
 
@@ -843,6 +845,7 @@ pub fn delete_project(c: &Connection, name: &str) -> anyhow::Result<()> {
     )?;
     c.execute("DELETE FROM container_icons WHERE name=?1", [name])?;
     c.execute("DELETE FROM followed WHERE project=?1", [name])?;
+    crate::gitwatch::retarget(c, name, None);
     Ok(())
 }
 
@@ -891,6 +894,7 @@ pub fn rename_project(c: &Connection, old: &str, new: &str) -> anyhow::Result<()
     // project's, even under the same name).
     tx.execute("UPDATE port_access SET project=?2 WHERE project=?1 AND NOT EXISTS (SELECT 1 FROM projects WHERE name=?2 AND stack IS NOT NULL)", params![old, new])?;
     tx.commit()?;
+    crate::gitwatch::retarget(c, old, Some(new));
     rename_in_profiles(c, old, Some(new));
     Ok(())
 }
