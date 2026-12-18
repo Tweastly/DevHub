@@ -6,7 +6,7 @@ require (
 	github.com/df-mc/go-nethernet v1.0.27
 	github.com/go-gl/mathgl v1.1.0
 	github.com/google/uuid v1.6.0
-	github.com/pion/ice/v4 v4.4.9
+	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/logging v0.2.4
 	github.com/pion/webrtc/v4 v4.2.29
 	github.com/sandertv/gophertunnel v1.63.0
