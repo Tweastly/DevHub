@@ -4,7 +4,7 @@ ARG BUILD_FROM=deps
 
 # Caddy, DevHub's HTTPS front, with the Cloudflare DNS module (wildcard certificate,
 # DEVHUB_TLS=wildcard). It runs inside DevHub's container, started by DevHub.
-FROM caddy:2-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS caddy-build
+FROM caddy:2-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399cad3de5c1c97eeeeb AS caddy-build
 RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4
 # Caddy's binary alone: the final image copies it from this small layer, so a cached build
 # doesn't download the whole Go toolchain of caddy-build just to copy one file.
@@ -13,7 +13,7 @@ COPY --from=caddy-build /usr/bin/caddy /caddy
 
 # The door for refused Minecraft Bedrock players (bedrock-gate/, src/portguard/gate.rs),
 # built with the same Go toolchain image as Caddy; DevHub starts it when needed.
-FROM caddy:2-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS gate-build
+FROM caddy:2-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399cad3de5c1c97eeeeb AS gate-build
 WORKDIR /src
 COPY bedrock-gate/go.mod bedrock-gate/go.sum ./
 COPY bedrock-gate/third_party ./third_party
