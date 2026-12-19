@@ -46,6 +46,7 @@
 
 ## Accès au VPS
 - DevHub a la main sur le VPS depuis son conteneur, pour piloter les projets (socket Docker) et lire les statistiques du serveur (CPU, mémoire, disque, durée de fonctionnement…).
+- CPU du serveur (`host::usage`) : temps occupé de /proc/stat rapporté au temps écoulé × cœurs, jamais `1 - idle/total` (le compteur idle d'un VPS peut stagner : 100 % affiché pour 20 % réels). CPU d'un conteneur : `docker stats` en `one_shot`, nanosecondes utilisées depuis la lecture précédente sur le temps écoulé (`docker::cpu_since_last`), jamais `system_cpu_usage`. Le collecteur passe toutes les 5 s (`STATS_EVERY` de `main.rs`) : plus souvent, dockerd et containerd chauffent.
 - Le MCP (assistants IA) n'a pas cet accès à l'hôte : ses outils restent limités aux projets et aux réglages de DevHub. Pas de commande, de fichier ni de contrôle sur le VPS lui-même par le MCP.
 
 ## Sécurité

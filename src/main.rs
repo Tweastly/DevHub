@@ -609,6 +609,10 @@ async fn main() -> anyhow::Result<()> {
 /// Key of DevHub's own container in `stats` (project names can't start with "_").
 pub const SELF_STATS: &str = "_devhub";
 
+/// Pause between two rounds of the stats collector. Each round asks Docker once for every
+/// running container: every second kept dockerd and containerd busy (~15 % of a core).
+const STATS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Live stats for every project and the server, plus one history sample per minute.
 fn spawn_stats_collector(st: AppState) {
     tokio::spawn(async move {
@@ -673,7 +677,7 @@ fn spawn_stats_collector(st: AppState) {
                 stats.insert(SELF_STATS.into(), me);
             }
             *st.stats.lock().unwrap() = stats;
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            tokio::time::sleep(STATS_EVERY).await;
         }
     });
 }
