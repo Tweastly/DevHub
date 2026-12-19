@@ -1148,8 +1148,8 @@ pub async fn state(d: &Docker, p: &str) -> String {
     }
 }
 
-/// Full status with CPU/memory. Slow (~2 s): Docker waits for two samples to compute CPU,
-/// so only the background collector calls it.
+/// Full status with CPU/memory (CPU since the previous read of the same container), so
+/// only the background collector calls it.
 pub async fn status(d: &Docker, p: &str) -> Status {
     container_status(d, &container_name(p)).await
 }
@@ -1176,37 +1176,52 @@ pub async fn container_status(d: &Docker, name: &str) -> Status {
         ..Default::default()
     };
     if state == "running" {
+        // One read of the container's counters (`one_shot`): without it Docker waits for a
+        // second sample and keeps polling the container's cgroup each second meanwhile.
         let mut s = d.stats(
             &name,
             Some(StatsOptions {
                 stream: false,
-                one_shot: false,
+                one_shot: true,
             }),
         );
         if let Some(Ok(x)) = s.next().await {
-            let (now, before) = (
-                x.cpu_stats.unwrap_or_default(),
-                x.precpu_stats.unwrap_or_default(),
-            );
-            let total = |c: &bollard::models::ContainerCpuStats| {
-                c.cpu_usage
-                    .as_ref()
-                    .and_then(|u| u.total_usage)
-                    .unwrap_or(0) as f64
-            };
-            let cpu = total(&now) - total(&before);
-            let sys = now.system_cpu_usage.unwrap_or(0) as f64
-                - before.system_cpu_usage.unwrap_or(0) as f64;
-            let n = now.online_cpus.unwrap_or(1) as f64;
-            if sys > 0.0 {
-                st.cpu_pct = cpu / sys * n * 100.0;
-            }
+            let used = x
+                .cpu_stats
+                .and_then(|c| c.cpu_usage)
+                .and_then(|u| u.total_usage)
+                .unwrap_or(0);
+            let id = info.id.unwrap_or(name);
+            st.cpu_pct = cpu_since_last(&id, used, std::time::Instant::now()).unwrap_or(0.0);
             let mem = x.memory_stats.unwrap_or_default();
             st.mem_used = mem.usage.unwrap_or(0);
             st.mem_limit = mem.limit.unwrap_or(0);
         }
     }
     st
+}
+
+/// Last CPU counter read for each container (id → nanoseconds used, when).
+static CPU_SEEN: std::sync::LazyLock<std::sync::Mutex<HashMap<String, (u64, std::time::Instant)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// CPU used by a container since its previous read, in % of one core: its nanoseconds of
+/// CPU over the nanoseconds elapsed. Never Docker's `system_cpu_usage`, which comes from
+/// the idle counters of /proc/stat (see `host::usage`). None on the first read.
+fn cpu_since_last(id: &str, used_ns: u64, now: std::time::Instant) -> Option<f64> {
+    let mut seen = CPU_SEEN.lock().unwrap();
+    let prev = seen.insert(id.to_string(), (used_ns, now));
+    if seen.len() > 1000 {
+        seen.retain(|_, (_, at)| now.duration_since(*at) < Duration::from_secs(600));
+    }
+    let (before, then) = prev?;
+    cpu_pct(before, used_ns, now.duration_since(then))
+}
+
+fn cpu_pct(before_ns: u64, now_ns: u64, elapsed: Duration) -> Option<f64> {
+    let used = now_ns.checked_sub(before_ns)? as f64;
+    let elapsed = elapsed.as_nanos() as f64;
+    (elapsed > 0.0).then(|| used / elapsed * 100.0)
 }
 
 pub async fn logs(d: &Docker, p: &str, tail: usize) -> String {
@@ -1941,5 +1956,35 @@ mod disk_usage_tests {
     #[test]
     fn an_empty_answer_counts_nothing() {
         assert_eq!(disk_usage_of(&serde_json::json!({})), DiskUsage::default());
+    }
+}
+
+#[cfg(test)]
+mod cpu_tests {
+    use super::*;
+
+    #[test]
+    fn container_cpu_is_share_of_one_core_over_the_clock() {
+        // 2.5 s of CPU in 5 s = half a core.
+        assert_eq!(
+            cpu_pct(1_000_000_000, 3_500_000_000, Duration::from_secs(5)),
+            Some(50.0)
+        );
+        // Two cores busy = 200 %.
+        assert_eq!(
+            cpu_pct(0, 10_000_000_000, Duration::from_secs(5)),
+            Some(200.0)
+        );
+        // Restarted container (counter reset): no value.
+        assert_eq!(cpu_pct(5, 1, Duration::from_secs(5)), None);
+        assert_eq!(cpu_pct(0, 1, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn first_read_has_no_value_then_delta() {
+        let t = std::time::Instant::now();
+        assert_eq!(cpu_since_last("test-cpu-id", 0, t), None);
+        let v = cpu_since_last("test-cpu-id", 1_000_000_000, t + Duration::from_secs(4)).unwrap();
+        assert!((v - 25.0).abs() < 1e-9);
     }
 }
