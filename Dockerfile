@@ -25,7 +25,7 @@ RUN go vet ./... && go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="
 FROM scratch AS gate
 COPY --from=gate-build /devhub-bedrock-gate /devhub-bedrock-gate
 
-FROM rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS deps
+FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS deps
 WORKDIR /src
 # Dependencies first, in their own layer: it is reused (locally, and from the registry
 # cache on GitHub) as long as Cargo.toml and Cargo.lock don't change, so only DevHub
@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # (--build-context prev-target=docker-image://…:target-cache, BUILD_FROM=restored): the
 # release profile is incremental (Cargo.toml), so rustc only recompiles what changed.
 FROM scratch AS prev-target
-FROM rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS restored
+FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS restored
 WORKDIR /src
 COPY --from=prev-target / /src/target/
 
