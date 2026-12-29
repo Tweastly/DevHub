@@ -97,6 +97,8 @@ fn tools() -> Value {
                 "inputSchema": { "type": "object", "properties": {
                     "project": { "type": "string", "description": "Nom du conteneur, ou d'un projet de plusieurs conteneurs (celui en erreur est alors montré)" }
                 }, "required": ["project"] }, "annotations": { "readOnlyHint": true } }),
+        json!({ "name": "show_server", "description": "Montre à l'utilisateur l'état du serveur dans une carte : CPU, mémoire, disque et mémoire de chaque projet. À utiliser quand il demande si le serveur tient le coup ou ce qui prend de la place ; les limites et le total alloué sont dans server_resources. La carte montre déjà les chiffres : dis seulement ce qui mérite son attention.",
+                "inputSchema": { "type": "object", "properties": {} }, "annotations": { "readOnlyHint": true } }),
         json!({ "name": "get_project", "description": "Détails d'un projet : état, CPU/RAM, ports, URLs, variables d'environnement. Pour un projet de plusieurs conteneurs : son adresse, son conteneur d'entrée, son plafond, ses chemins et ses conteneurs ; container donne le détail de l'un d'eux. Le détail d'un conteneur indique son projet (stack).",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "container": { "type": "string", "description": "Projet de plusieurs conteneurs : le conteneur à détailler (nom court ou complet)" }
@@ -256,7 +258,7 @@ fn need(tool: &str) -> Need {
         | "remove_catalog_image"
         | "github_repos"
         | "group_containers" => Need::Admin,
-        "list_projects" | "show_projects" | "server_resources" => Need::Nothing,
+        "list_projects" | "show_projects" | "show_server" | "server_resources" => Need::Nothing,
         "get_project" | "logs" | "show_logs" => Need::See,
         "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources"
         | "add_domain" | "remove_domain" | "update_project" | "set_volumes" | "set_route" => {
@@ -557,6 +559,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
             }
             "show_projects" => {
                 let v = mcp_ui::projects(st, who).await?;
+                mcp_ui::answer(serde_json::to_string(&v).unwrap_or_default(), v)
+            }
+            "show_server" => {
+                let v = mcp_ui::server(st, who).await?;
                 mcp_ui::answer(serde_json::to_string(&v).unwrap_or_default(), v)
             }
             "show_logs" => {

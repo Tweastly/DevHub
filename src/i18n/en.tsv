@@ -2476,3 +2476,4 @@ Dépôt 	Repository
 >par défaut	default
 Montre à l'utilisateur ses projets dans une carte interactive : état, CPU, RAM, boutons Démarrer, Arrêter et Redémarrer.	Shows the user their projects in an interactive card: state, CPU, RAM, Start, Stop and Restart buttons.
 Montre à l'utilisateur les journaux d'un conteneur dans une carte interactive : dernières lignes, plein écran, filtre des erreurs.	Shows the user a container's logs in an interactive card: latest lines, full screen, errors filter.
+Montre à l'utilisateur l'état du serveur dans une carte : CPU, mémoire, disque et mémoire de chaque projet.	Shows the user the server's state in a card: CPU, memory, disk and each project's memory.

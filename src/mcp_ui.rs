@@ -37,6 +37,12 @@ const PAGES: &[Page] = &[
         title: "Journaux DevHub",
         source: include_str!("mcp_ui/logs.html"),
     },
+    Page {
+        key: "server",
+        tool: "show_server",
+        title: "Serveur DevHub",
+        source: include_str!("mcp_ui/server.html"),
+    },
 ];
 
 struct Built {
@@ -211,6 +217,37 @@ pub async fn projects(st: &AppState, who: &db::Profile) -> Result<Value, String>
         (rank, v["title"].as_str().unwrap_or("").to_lowercase())
     });
     Ok(json!({ "projects": out }))
+}
+
+// --- The server card ---
+
+/// What the server uses now, as the panel shows it to every profile, and how much of its
+/// memory each project `who` sees takes, the largest first.
+pub async fn server(st: &AppState, who: &db::Profile) -> Result<Value, String> {
+    let all = projects(st, who).await?;
+    let mut shares: Vec<(String, u64, f64)> = all["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["running"].as_u64() > Some(0))
+        .map(|p| {
+            (
+                p["title"].as_str().unwrap_or("").to_string(),
+                p["memory_mb"].as_u64().unwrap_or(0),
+                p["cpu"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .collect();
+    shares.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let h = st.host.lock().unwrap().clone();
+    let gb = |b: u64| (b as f64 / 1_073_741_824.0 * 10.0).round() / 10.0;
+    Ok(json!({
+        "cpu": h.cpu_pct.round(), "cores": h.ncpu,
+        "memory_mb": h.mem_used_mb, "memory_total_mb": h.mem_total_mb,
+        "disk_gb": gb(h.disk_used), "disk_total_gb": gb(h.disk_total),
+        "uptime_secs": h.uptime_secs,
+        "projects": shares.iter().map(|(t, m, c)| json!({ "title": t, "memory_mb": m, "cpu": c })).collect::<Vec<_>>(),
+    }))
 }
 
 // --- The logs card ---
