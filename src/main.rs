@@ -18,6 +18,7 @@ mod lan;
 mod live;
 mod mcp;
 mod mcp_admin;
+mod mcp_ui;
 mod oauth;
 mod ops;
 mod password;

@@ -2474,3 +2474,4 @@ la nouvelle version (	the new version (
 Dépôt 	Repository 
 , branche 	, branch 
 >par défaut	default
+Montre à l'utilisateur ses projets dans une carte interactive : état, CPU, RAM, boutons Démarrer, Arrêter et Redémarrer.	Shows the user their projects in an interactive card: state, CPU, RAM, Start, Stop and Restart buttons.
