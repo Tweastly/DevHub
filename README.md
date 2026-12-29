@@ -261,7 +261,7 @@ By default, each project gets its certificate on its first visit, and an unknown
 
 - **Passkeys** (WebAuthn), several devices per profile; a password without a domain.
 - **GitHub account** in My profile: private ghcr.io images, private repositories cloned, repositories suggested when creating a project.
-- **Claude and AI assistants (MCP)**: a fixed URL, `https://dev.example.com/mcp`, to add in Claude (Settings → Connectors → Add custom connector). You sign in with your passkey and click "Allow" (OAuth 2.1 + PKCE). The assistant acts with the rights of the profile that allowed it; a switch cuts access without changing the URL, and each connection can be revoked.
+- **Claude and AI assistants (MCP)**: a fixed URL, `https://dev.example.com/mcp`, to add in Claude (Settings → Connectors → Add custom connector). You sign in with your passkey and click "Allow" (OAuth 2.1 + PKCE). The assistant acts with the rights of the profile that allowed it; a switch cuts access without changing the URL, and each connection can be revoked. In Claude, some answers are an interactive card (MCP Apps): ask to see your projects and start, stop or restart them right in the conversation.
 - **Per-project MCP**: a secret URL limited to a single container (`run_command`, `read_file`, `write_file`, `edit_file`, `list_dir`, `project_info`).
 - **English / Français** in one click, in the profile menu. Projects' own pages are never touched.
 

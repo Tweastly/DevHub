@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevHub</title>
+<style>
+/*{base.css}*/
+.cols, .row { display: grid; grid-template-columns: minmax(0, 1fr) 112px 72px 76px; gap: 12px; align-items: center; width: 100%; padding: 0 16px; }
+.cols { min-height: 30px; color: var(--color-text-tertiary); font-size: 12px; border-bottom: 1px solid var(--color-border-tertiary); }
+.row { min-height: 54px; border-bottom: 1px solid var(--color-border-tertiary); }
+.row:hover { background: var(--accent-soft); }
+.row[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub { display: block; font-size: 12px; color: var(--color-text-tertiary); }
+.num { text-align: right; font: 12.5px var(--font-mono); }
+.cols .num { font: inherit; }
+.state { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.state::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1.5px solid var(--color-text-tertiary); }
+.running::before { background: var(--color-text-success); border-color: var(--color-text-success); }
+.partial::before, .busy::before { background: var(--color-text-warning); border-color: var(--color-text-warning); }
+.error { color: var(--color-text-danger); }
+.error::before { background: currentColor; border-color: currentColor; border-radius: 2px; }
+.more { display: block; width: 100%; min-height: 44px; padding: 0 16px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border-tertiary); }
+.wait { height: 54px; border-bottom: 1px solid var(--color-border-tertiary); padding: 20px 16px; }
+.wait::before { content: ""; display: block; height: 12px; width: 40%; border-radius: 6px; background: var(--color-border-tertiary); }
+@media (max-width: 480px) {
+  .cols { display: none; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .row .num { display: none; }
+}
+</style>
+</head>
+<body>
+<main class="card">
+  <header class="head">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2h3.8l5.6 16H4.5z" fill="#e08350"/><path d="M8.3 8h7.4l.8 2.3H7.5zM6.6 13h10.8l.8 2.3H5.8z" fill="#fff"/><rect x="2.5" y="18" width="19" height="3.2" rx="1.2" fill="#e08350"/></svg>
+    <h1 id="title"></h1>
+    <span class="side" id="side"></span>
+  </header>
+  <div class="cols" id="cols" aria-hidden="true"></div>
+  <div id="list"><div class="wait"></div><div class="wait"></div><div class="wait"></div></div>
+  <footer class="foot" id="foot" hidden><p id="note" role="status"></p><button class="btn" id="b1"></button><button class="btn main" id="b2"></button></footer>
+</main>
+<script>
+/*{host.js}*/
+const FR = {
+  title: 'Mes projets', cols: ['Projet', 'État', 'CPU', 'RAM'], live: 'en direct', refresh: 'Actualiser',
+  states: { running: 'En ligne', partial: 'Incomplet', stopped: 'Arrêté', error: 'Erreur', busy: 'En cours' },
+  containers: (p) => p.running && p.running < p.containers ? `${p.running} sur ${p.containers} conteneurs en ligne` : `${p.containers} conteneur${p.containers > 1 ? 's' : ''}`,
+  mb: (n) => n >= 1024 ? (n / 1024).toFixed(1).replace('.', ',') + ' Go' : n + ' Mo', pct: (n) => Math.round(n) + ' %',
+  more: (n) => n > 1 ? `Afficher les ${n} autres projets` : 'Afficher l’autre projet', none: 'Aucun projet à afficher.',
+  pick: 'Choisis un projet pour agir dessus.', chosen: (t) => `${t} sélectionné`, readonly: (t) => `${t} : lecture seule`,
+  start: 'Démarrer', stop: 'Arrêter', restart: 'Redémarrer', sure: 'Confirmer l’arrêt', logs: 'Voir les journaux', why: 'Voir l’erreur',
+  doing: { start: 'Démarrage de', stop: 'Arrêt de', restart: 'Redémarrage de' },
+  done: { start: 'démarré', stop: 'arrêté', restart: 'redémarré' },
+  askWhy: (t, n) => `Lis les journaux de ${t} (${n}) dans DevHub et explique-moi l’erreur.`,
+  askLogs: (t, n) => `Montre-moi les derniers journaux de ${t} (${n}) dans DevHub.`,
+};
+const EN = {
+  title: 'My projects', cols: ['Project', 'State', 'CPU', 'RAM'], live: 'live', refresh: 'Refresh',
+  states: { running: 'Online', partial: 'Partial', stopped: 'Stopped', error: 'Error', busy: 'Working' },
+  containers: (p) => p.running && p.running < p.containers ? `${p.running} of ${p.containers} containers online` : `${p.containers} container${p.containers === 1 ? '' : 's'}`,
+  mb: (n) => n >= 1024 ? (n / 1024).toFixed(1) + ' GB' : n + ' MB', pct: (n) => Math.round(n) + '%',
+  more: (n) => n > 1 ? `Show the ${n} other projects` : 'Show the other project', none: 'No project to show.',
+  pick: 'Pick a project to act on it.', chosen: (t) => `${t} selected`, readonly: (t) => `${t}: read only`,
+  start: 'Start', stop: 'Stop', restart: 'Restart', sure: 'Confirm stop', logs: 'See the logs', why: 'See the error',
+  doing: { start: 'Starting', stop: 'Stopping', restart: 'Restarting' },
+  done: { start: 'started', stop: 'stopped', restart: 'restarted' },
+  askWhy: (t, n) => `Read the logs of ${t} (${n}) in DevHub and explain the error.`,
+  askLogs: (t, n) => `Show me the latest logs of ${t} (${n}) in DevHub.`,
+};
+const FIRST = 6, EVERY = 5000, LIVE_FOR = 5 * 60 * 1000;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text ?? ''; return e; };
+let T = FR, projects = null, picked = null, all = false, sure = false, sureTimer, doing = null, failed = '', until = 0, seen = true, busy = false;
+
+function draw() {
+  T = host.french ? FR : EN;
+  $('title').textContent = T.title;
+  $('cols').replaceChildren(...T.cols.map((c, i) => el('span', i > 1 ? 'num' : '', c)));
+  side();
+  if (!projects) return;
+  const focus = document.activeElement?.dataset?.name;
+  $('cols').hidden = !projects.length;
+  const shown = all ? projects : projects.slice(0, FIRST);
+  // The one picked stays in sight even when its new state moves it further down.
+  const kept = projects.find((p) => p.name === picked);
+  if (kept && !shown.includes(kept)) shown.push(kept);
+  const rows = shown.map((p) => {
+    const b = el('button', 'row');
+    b.type = 'button';
+    b.dataset.name = p.name;
+    b.setAttribute('aria-pressed', p.name === picked);
+    const n = el('span', '');
+    n.append(el('span', 'name', p.title), el('span', 'sub', T.containers(p)));
+    const on = p.running > 0;
+    b.append(n, el('span', 'state ' + p.state, T.states[p.state] || p.state), el('span', 'num', on ? T.pct(p.cpu) : '–'), el('span', 'num', on ? T.mb(p.memory_mb) : '–'));
+    b.onclick = () => { picked = picked === p.name ? null : p.name; sure = false; failed = ''; awake(); draw(); };
+    return b;
+  });
+  if (projects.length > shown.length) {
+    const m = el('button', 'more', T.more(projects.length - shown.length));
+    m.type = 'button';
+    m.onclick = () => { all = true; awake(); draw(); };
+    rows.push(m);
+  }
+  if (!rows.length) rows.push(el('p', 'empty', T.none));
+  $('list').replaceChildren(...rows);
+  if (focus) rows.find((r) => r.dataset.name === focus)?.focus({ preventScroll: true });
+  foot(kept);
+}
+
+function foot(p) {
+  $('foot').hidden = !projects.length || !host.canCall;
+  const b1 = $('b1'), b2 = $('b2'), note = $('note');
+  b1.hidden = b2.hidden = true;
+  note.className = failed ? 'bad' : '';
+  note.textContent = failed || (doing ? `${T.doing[doing.what]} ${doing.title}…` : !p ? T.pick : p.manage ? T.chosen(p.title) : T.readonly(p.title));
+  if (!p) return;
+  const set = (b, text, fn) => { b.hidden = false; b.textContent = text; b.disabled = !!doing; b.onclick = fn; };
+  const read = p.failed || (p.containers === 1 ? p.name : null);
+  const stop = (b) => set(b, sure ? T.sure : T.stop, () => {
+    if (sure) return act(p, 'stop');
+    sure = true;
+    clearTimeout(sureTimer);
+    sureTimer = setTimeout(() => { sure = false; draw(); }, 5000);
+    draw();
+  });
+  if (p.manage && ['running', 'partial', 'busy'].includes(p.state)) {
+    stop(b1);
+    set(b2, p.state === 'partial' ? T.start : T.restart, () => act(p, p.state === 'partial' ? 'start' : 'restart'));
+    return;
+  }
+  if (read) set(b1, p.state === 'error' ? T.why : T.logs, () => host.say((p.state === 'error' ? T.askWhy : T.askLogs)(p.title, read)).catch((e) => { failed = e.message; draw(); }));
+  if (p.manage && p.looping) stop(b2);
+  else if (p.manage) set(b2, T.start, () => act(p, 'start'));
+}
+
+function side() {
+  const s = $('side');
+  if (!projects || !host.canCall) { s.textContent = ''; return; }
+  if (Date.now() < until) { s.textContent = T.live; return; }
+  if (s.firstElementChild) return;
+  const b = el('button', 'link', T.refresh);
+  b.type = 'button';
+  b.onclick = () => { awake(); refresh(); };
+  s.replaceChildren(b);
+}
+
+async function act(p, what) {
+  doing = { what, title: p.title };
+  sure = false;
+  failed = '';
+  awake();
+  draw();
+  try {
+    await host.call('project_action', { project: p.name, action: what });
+    host.tell(`${p.title} (${p.name}) : ${T.done[what]} (DevHub).`);
+  } catch (e) { failed = e.message; }
+  doing = null;
+  await refresh();
+  draw();
+}
+
+function take(r) {
+  const list = r?.structuredContent?.projects;
+  if (Array.isArray(list)) projects = list;
+  draw();
+}
+
+async function refresh() {
+  if (busy || !host.canCall) return;
+  busy = true;
+  try { take(await host.call('show_projects')); } catch (e) { if (!projects) { projects = []; } until = 0; draw(); }
+  busy = false;
+}
+
+// Live for five minutes after the last touch, and only while on screen: an old conversation
+// left open must not keep asking.
+function awake() { until = Date.now() + LIVE_FOR; }
+new IntersectionObserver((e) => { seen = e[e.length - 1].isIntersecting; }).observe(document.body);
+const tick = setInterval(() => {
+  if (Date.now() >= until) side();
+  else if (seen && !document.hidden && !doing) refresh();
+}, EVERY);
+
+draw();
+host.start({ result: take, context: draw, end: () => clearInterval(tick) }).then(() => { awake(); draw(); setTimeout(() => { if (!projects) refresh(); }, 4000); });
+</script>
+</body>
+</html>

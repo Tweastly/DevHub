@@ -6,7 +6,7 @@
 
 use crate::mcp::{project_tool, text};
 use crate::ops::{self, Change};
-use crate::{auth, db, docker, proxy, stacks, updater, AppState};
+use crate::{auth, db, docker, mcp_ui, proxy, stacks, updater, AppState};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
@@ -48,7 +48,7 @@ pub async fn handle(
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-            "capabilities": { "tools": {} },
+            "capabilities": { "tools": {}, "resources": {}, "extensions": { "io.modelcontextprotocol/ui": {} } },
             "serverInfo": { "name": "devhub-admin", "version": env!("CARGO_PKG_VERSION") },
             "instructions": format!(
                 "Tu travailles dans DevHub ({}) avec les droits du profil « {} » ({}). Selon ces droits, tu peux créer, configurer, redémarrer et supprimer des projets, \
@@ -65,6 +65,14 @@ pub async fn handle(
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools_for(&who) })),
         "tools/call" => Ok(call(&st, &who, &db::ai_actor(&client), &params).await),
+        "resources/list" => Ok(mcp_ui::list()),
+        "resources/templates/list" => Ok(json!({ "resourceTemplates": [] })),
+        "resources/read" => {
+            let uri = params["uri"].as_str().unwrap_or("");
+            mcp_ui::read(uri).ok_or_else(
+                || json!({ "code": -32002, "message": format!("resource not found: {uri}") }),
+            )
+        }
         _ => Err(json!({ "code": -32601, "message": format!("method not found: {method}") })),
     };
     let body = match result {
@@ -83,6 +91,8 @@ fn tools() -> Value {
     let mut list = vec![
         json!({ "name": "list_projects", "description": "Liste tous les projets avec leur état, image, URLs et accès. Un projet de plusieurs conteneurs liste les siens sous containers : nom complet (pour les outils d'un conteneur), nom court (son nom sur le réseau du projet), image et état.",
                 "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "show_projects", "description": "Montre à l'utilisateur ses projets dans une carte interactive : état, CPU, RAM, boutons Démarrer, Arrêter et Redémarrer. À utiliser quand il demande à voir ses projets ou leur état ; pour ton propre besoin (noms, images, URLs), prends list_projects. La carte montre déjà la liste : ne la recopie pas, dis seulement ce qui mérite son attention.",
+                "inputSchema": { "type": "object", "properties": {} }, "annotations": { "readOnlyHint": true } }),
         json!({ "name": "get_project", "description": "Détails d'un projet : état, CPU/RAM, ports, URLs, variables d'environnement. Pour un projet de plusieurs conteneurs : son adresse, son conteneur d'entrée, son plafond, ses chemins et ses conteneurs ; container donne le détail de l'un d'eux. Le détail d'un conteneur indique son projet (stack).",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "container": { "type": "string", "description": "Projet de plusieurs conteneurs : le conteneur à détailler (nom court ou complet)" }
@@ -209,6 +219,12 @@ fn tools() -> Value {
             list.push(t);
         }
     }
+    // The tools with a page of their own in the conversation (MCP Apps).
+    for t in &mut list {
+        if let Some(meta) = mcp_ui::tool_meta(t["name"].as_str().unwrap_or("")) {
+            t["_meta"] = meta;
+        }
+    }
     Value::Array(list)
 }
 
@@ -236,7 +252,7 @@ fn need(tool: &str) -> Need {
         | "remove_catalog_image"
         | "github_repos"
         | "group_containers" => Need::Admin,
-        "list_projects" | "server_resources" => Need::Nothing,
+        "list_projects" | "show_projects" | "server_resources" => Need::Nothing,
         "get_project" | "logs" => Need::See,
         "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources"
         | "add_domain" | "remove_domain" | "update_project" | "set_volumes" | "set_route" => {
@@ -534,6 +550,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
                     out.push(project_json(st, p, false).await);
                 }
                 pretty(&json!(out))
+            }
+            "show_projects" => {
+                let v = mcp_ui::projects(st, who).await?;
+                mcp_ui::answer(serde_json::to_string(&v).unwrap_or_default(), v)
             }
             // Variables can hold secrets: only for profiles that may change them.
             "get_project" => {
