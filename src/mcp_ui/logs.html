@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevHub</title>
+<style>
+/*{base.css}*/
+.head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Dark in both themes, like the logs of DevHub's own pages. */
+.log { margin: 0; padding: 10px 16px; background: #1b1b1a; color: #c2c0b6; font: 12px/1.7 var(--font-mono); border-bottom: 1px solid var(--color-border-tertiary); }
+.log div { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.log time { color: #8f8d85; margin-right: 12px; }
+.log .e { color: #ee8884; }
+.log .w { color: #d9a43b; }
+.log p { margin: 0; font-family: var(--font-sans); font-size: 13px; }
+.chips { display: none; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--color-border-tertiary); }
+.chips button { min-height: 36px; padding: 0 14px; border: 1px solid var(--color-border-secondary); border-radius: 99px; font-size: 13px; color: var(--color-text-secondary); }
+.chips button[aria-pressed="true"] { background: var(--color-text-primary); border-color: var(--color-text-primary); color: var(--color-background-primary); }
+.chips i { width: 1px; background: var(--color-border-tertiary); }
+[data-mode="fullscreen"] body { height: 100vh; height: 100dvh; }
+[data-mode="fullscreen"] .card { height: 100%; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+[data-mode="fullscreen"] .chips { display: flex; }
+[data-mode="fullscreen"] .log { flex: 1; min-height: 0; overflow-y: auto; font-size: 13px; }
+[data-mode="fullscreen"] .log div { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) { :root:not([data-mode="fullscreen"]) .log div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre-wrap; overflow-wrap: anywhere; } }
+@media (pointer: coarse) { .chips button { min-height: 44px; } }
+</style>
+</head>
+<body>
+<main class="card">
+  <header class="head">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2h3.8l5.6 16H4.5z" fill="#e08350"/><path d="M8.3 8h7.4l.8 2.3H7.5zM6.6 13h10.8l.8 2.3H5.8z" fill="#fff"/><rect x="2.5" y="18" width="19" height="3.2" rx="1.2" fill="#e08350"/></svg>
+    <h1 id="title"></h1>
+    <span class="side" id="side"></span>
+  </header>
+  <div class="chips" id="chips"></div>
+  <div class="log" id="log" tabindex="-1"></div>
+  <footer class="foot" id="foot" hidden><p id="note" role="status"></p><button type="button" class="btn" id="b1"></button><button type="button" class="btn main" id="b2"></button></footer>
+</main>
+<script>
+/*{host.js}*/
+const FR = {
+  title: 'Journaux', live: 'en direct', refresh: 'Actualiser', wait: 'Lecture des journaux…', none: 'Aucune ligne dans les journaux.', noneOf: 'Aucune ligne de ce type.',
+  all: 'Tout', warns: 'Alertes', errs: 'Erreurs', errors: (n) => `${n} erreur${n > 1 ? 's' : ''}`,
+  states: { running: 'En ligne', stopped: 'Arrêté', error: 'En erreur', busy: 'Redémarre' }, at: 'à', code: 'code', oom: 'plus de mémoire',
+  full: 'Plein écran', back: 'Réduire', fix: 'Demander une correction', explain: 'Demander une explication',
+  askFix: (t, n) => `Lis les journaux de ${t} (${n}) dans DevHub, trouve la cause de l’erreur et propose-moi une correction.`,
+  askExplain: (t, n) => `Explique-moi ce que disent les journaux de ${t} (${n}) dans DevHub.`,
+};
+const EN = {
+  title: 'Logs', live: 'live', refresh: 'Refresh', wait: 'Reading the logs…', none: 'No line in the logs.', noneOf: 'No line of this kind.',
+  all: 'All', warns: 'Warnings', errs: 'Errors', errors: (n) => `${n} error${n === 1 ? '' : 's'}`,
+  states: { running: 'Online', stopped: 'Stopped', error: 'In error', busy: 'Restarting' }, at: 'at', code: 'code', oom: 'out of memory',
+  full: 'Full screen', back: 'Reduce', fix: 'Ask for a fix', explain: 'Ask for an explanation',
+  askFix: (t, n) => `Read the logs of ${t} (${n}) in DevHub, find the cause of the error and suggest a fix.`,
+  askExplain: (t, n) => `Explain what the logs of ${t} (${n}) in DevHub say.`,
+};
+const FEW = 8, EVERY = 5000, LIVE_FOR = 5 * 60 * 1000;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text ?? ''; return e; };
+const kind = (t) => /\b(ERR|ERROR|FATAL|CRITICAL|PANIC|EMERG|EXCEPTION|ECONNREFUSED)\b|Traceback/i.test(t) ? 'e' : /\b(WARN|WARNING)\b/i.test(t) ? 'w' : '';
+let T = FR, d = null, only = '', until = 0, seen = true, busy = false, failed = '', drawn = '';
+
+const two = (n) => String(n).padStart(2, '0');
+function clock(s) { const t = new Date(s * 1000); return `${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`; }
+
+function draw() {
+  T = host.french ? FR : EN;
+  $('title').textContent = d ? `${T.title} · ${d.title}` : T.title;
+  side();
+  if (!d) { $('log').replaceChildren(el('p', '', failed || T.wait)); return; }
+  chips();
+  lines();
+  $('foot').hidden = false;
+  const bad = d.state === 'error' || d.kinds.includes('e');
+  let note = T.states[d.state] || d.state;
+  if (d.stopped_at) note += ` ${T.at} ${clock(d.stopped_at).slice(0, 5)}`;
+  if (d.out_of_memory) note += ` (${T.oom})`;
+  else if (d.exit_code != null) note += ` (${T.code} ${d.exit_code})`;
+  $('note').textContent = failed || note;
+  $('note').className = failed || d.state === 'error' ? 'bad' : '';
+  $('b1').hidden = !host.full && !host.can('fullscreen');
+  $('b1').textContent = host.full ? T.back : T.full;
+  $('b2').textContent = bad ? T.fix : T.explain;
+  $('b2').onclick = () => host.say((bad ? T.askFix : T.askExplain)(d.title, d.name)).catch((e) => { failed = e.message; draw(); });
+}
+
+function chips() {
+  const of = (k) => d.kinds.filter((x) => x === k).length;
+  const chip = (text, on, fn) => {
+    const b = el('button', '', text);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => { awake(); fn(); };
+    return b;
+  };
+  const pick = (k) => () => { only = k; drawn = ''; draw(); };
+  const all = [['', T.all], ['w', `${T.warns} · ${of('w')}`], ['e', `${T.errs} · ${of('e')}`]].map(([k, t]) => chip(t, only === k, pick(k)));
+  if (d.containers.length) {
+    all.push(el('i'));
+    for (const c of d.containers) all.push(chip(c.title, c.name === d.name, () => { drawn = ''; refresh(c.name); }));
+  }
+  const old = [...$('chips').querySelectorAll('button')].indexOf(document.activeElement);
+  $('chips').replaceChildren(...all);
+  if (old >= 0) $('chips').querySelectorAll('button')[old]?.focus({ preventScroll: true });
+}
+
+function lines() {
+  const log = $('log');
+  let shown = d.lines.map((l, i) => [l[0], l[1], d.kinds[i]]);
+  if (host.full) shown = shown.filter((l) => !only || l[2] === only);
+  else shown = shown.slice(-FEW);
+  const key = JSON.stringify([host.full, only, d.name, shown]);
+  if (key === drawn) return; // unchanged: a selection or the scroll stays as it is
+  const end = !drawn || log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+  drawn = key;
+  log.replaceChildren(...(shown.length ? shown.map(([t, text, k]) => {
+    const e = el('div', k);
+    if (t) e.append(el('time', '', clock(t)));
+    e.append(text);
+    return e;
+  }) : [el('p', '', d.lines.length ? T.noneOf : T.none)]));
+  if (host.full && end) log.scrollTop = log.scrollHeight;
+}
+
+function side() {
+  const s = $('side');
+  if (!d || !host.canCall) { s.textContent = ''; return; }
+  if (Date.now() < until) { s.textContent = T.live; return; }
+  if (s.firstElementChild) return;
+  const b = el('button', 'link', T.refresh);
+  b.type = 'button';
+  b.onclick = () => { awake(); refresh(); };
+  s.replaceChildren(b);
+}
+
+function take(r) {
+  const v = r?.structuredContent;
+  if (v && Array.isArray(v.lines)) { d = v; d.kinds = d.lines.map((l) => kind(l[1])); failed = ''; }
+  else if (r?.isError && !d) failed = r.content?.[0]?.text || '';
+  draw();
+}
+
+async function refresh(name) {
+  if (busy || !host.canCall || !(name || d)) return;
+  busy = true;
+  try { take(await host.call('show_logs', { project: name || d.name })); } catch (e) { failed = e.message; until = 0; draw(); }
+  busy = false;
+}
+
+function awake() { until = Date.now() + LIVE_FOR; }
+new IntersectionObserver((e) => { seen = e[e.length - 1].isIntersecting; }).observe(document.body);
+const tick = setInterval(() => {
+  if (Date.now() >= until) side();
+  else if (seen && !document.hidden) refresh();
+}, EVERY);
+$('b1').onclick = async () => {
+  awake();
+  try { await host.show(host.full ? 'inline' : 'fullscreen'); } catch (e) { failed = e.message; }
+  drawn = '';
+  draw();
+};
+
+draw();
+host.start({ modes: ['inline', 'fullscreen'], result: take, context: draw, end: () => clearInterval(tick) }).then(() => { awake(); draw(); });
+</script>
+</body>
+</html>
