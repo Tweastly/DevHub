@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevHub</title>
+<style>
+/*{base.css}*/
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--color-border-tertiary); }
+.tile { padding: 14px 16px; border-left: 1px solid var(--color-border-tertiary); }
+.tile:first-child { border-left: 0; }
+.tile span, h2 { margin: 0; font-size: 12px; font-weight: 400; color: var(--color-text-tertiary); }
+.tile b { display: block; margin: 2px 0 8px; font-size: 21px; font-weight: 600; white-space: nowrap; }
+.tile small { font-size: 13px; font-weight: 400; color: var(--color-text-secondary); }
+.bar { height: 8px; border-radius: 4px; background: var(--color-border-tertiary); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
+.high .bar i { background: var(--color-text-danger); }
+.shares { padding: 12px 16px 10px; }
+.share { display: grid; grid-template-columns: minmax(90px, 26%) minmax(0, 1fr) 64px; gap: 12px; align-items: center; min-height: 30px; }
+.share > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share .bar { background: none; }
+.share .bar i { min-width: 2px; }
+.share .num { text-align: right; font: 12.5px var(--font-mono); }
+.rest { color: var(--color-text-tertiary); }
+.rest .bar i { background: var(--color-text-tertiary); }
+@media (max-width: 480px) {
+  .share { grid-template-columns: 38% minmax(0, 1fr) 60px; }
+  .tile { padding: 12px; }
+  .tile b { font-size: 18px; }
+  .tile small { display: block; }
+}
+</style>
+</head>
+<body>
+<main class="card">
+  <header class="head">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2h3.8l5.6 16H4.5z" fill="#e08350"/><path d="M8.3 8h7.4l.8 2.3H7.5zM6.6 13h10.8l.8 2.3H5.8z" fill="#fff"/><rect x="2.5" y="18" width="19" height="3.2" rx="1.2" fill="#e08350"/></svg>
+    <h1 id="title"></h1>
+    <span class="side" id="side"></span>
+  </header>
+  <div class="tiles" id="tiles"></div>
+  <section class="shares"><h2 id="h2"></h2><div id="shares"></div></section>
+</main>
+<script>
+/*{host.js}*/
+const FR = {
+  title: 'Serveur', live: 'en direct', refresh: 'Actualiser', cpu: 'CPU', memory: 'Mémoire', disk: 'Disque', shares: 'Mémoire par projet', none: 'Aucun projet en marche.',
+  pct: (n) => Math.round(n) + ' %', num: (n) => String(n).replace('.', ','), gb: 'Go', mb: 'Mo', cores: (n) => `${n} cœur${n > 1 ? 's' : ''}`, of: (n) => `sur ${n}`,
+  others: (n) => n > 1 ? `${n} autres projets` : '1 autre projet', rest: 'Reste du serveur',
+};
+const EN = {
+  title: 'Server', live: 'live', refresh: 'Refresh', cpu: 'CPU', memory: 'Memory', disk: 'Disk', shares: 'Memory by project', none: 'No running project.',
+  pct: (n) => Math.round(n) + '%', num: String, gb: 'GB', mb: 'MB', cores: (n) => `${n} core${n === 1 ? '' : 's'}`, of: (n) => `of ${n}`,
+  others: (n) => n > 1 ? `${n} other projects` : '1 other project', rest: 'Rest of the server',
+};
+const MOST = 5, EVERY = 5000, LIVE_FOR = 5 * 60 * 1000;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text ?? ''; return e; };
+let T = FR, d = null, until = 0, seen = true, busy = false;
+
+const one = (n) => Math.round(n * 10) / 10;
+const mb = (n) => n >= 1024 ? `${T.num(one(n / 1024))} ${T.gb}` : `${n} ${T.mb}`;
+function bar(pct) { const b = el('div', 'bar'), i = el('i'); i.style.width = Math.max(0, Math.min(100, pct)) + '%'; b.append(i); return b; }
+function tile(name, value, note, pct) {
+  // Past 90 %, the figure also says it in red.
+  const t = el('div', 'tile' + (pct >= 90 ? ' high' : '')), b = el('b', '', value + ' ');
+  b.append(el('small', '', note));
+  t.append(el('span', '', name), b, bar(pct));
+  return t;
+}
+function share(name, n, max, cls) {
+  const r = el('div', 'share' + (cls || ''));
+  const s = el('span', '', name);
+  s.title = name;
+  r.append(s, bar(n / max * 100), el('span', 'num', mb(n)));
+  return r;
+}
+
+function draw() {
+  T = host.french ? FR : EN;
+  $('title').textContent = T.title;
+  $('h2').textContent = T.shares;
+  side();
+  if (!d) { $('tiles').replaceChildren(tile(T.cpu, '–', '', 0), tile(T.memory, '–', '', 0), tile(T.disk, '–', '', 0)); return; }
+  const pct = (a, b) => b ? a / b * 100 : 0;
+  $('tiles').replaceChildren(
+    tile(T.cpu, T.pct(d.cpu), T.cores(d.cores), d.cpu),
+    tile(T.memory, mb(d.memory_mb), T.of(mb(d.memory_total_mb)), pct(d.memory_mb, d.memory_total_mb)),
+    tile(T.disk, `${T.num(d.disk_gb)} ${T.gb}`, T.of(`${T.num(d.disk_total_gb)} ${T.gb}`), pct(d.disk_gb, d.disk_total_gb)),
+  );
+  const top = d.projects.slice(0, MOST), more = d.projects.slice(MOST);
+  const sum = (l) => l.reduce((n, p) => n + p.memory_mb, 0);
+  const rest = Math.max(0, d.memory_mb - sum(d.projects));
+  const max = Math.max(1, ...top.map((p) => p.memory_mb), sum(more), rest);
+  const rows = top.map((p) => share(p.title, p.memory_mb, max));
+  if (!rows.length) rows.push(el('p', 'rest', T.none));
+  if (more.length) rows.push(share(T.others(more.length), sum(more), max));
+  if (rest) rows.push(share(T.rest, rest, max, ' rest'));
+  $('shares').replaceChildren(...rows);
+}
+
+function side() {
+  const s = $('side');
+  if (!d || !host.canCall) { s.textContent = ''; return; }
+  if (Date.now() < until) { s.textContent = T.live; return; }
+  if (s.firstElementChild) return;
+  const b = el('button', 'link', T.refresh);
+  b.type = 'button';
+  b.onclick = () => { awake(); refresh(); };
+  s.replaceChildren(b);
+}
+function take(r) { const v = r?.structuredContent; if (v && Array.isArray(v.projects)) d = v; draw(); }
+async function refresh() {
+  if (busy || !host.canCall) return;
+  busy = true;
+  try { take(await host.call('show_server')); } catch (e) { until = 0; side(); }
+  busy = false;
+}
+function awake() { until = Date.now() + LIVE_FOR; }
+new IntersectionObserver((e) => { seen = e[e.length - 1].isIntersecting; }).observe(document.body);
+const tick = setInterval(() => {
+  if (Date.now() >= until) side();
+  else if (seen && !document.hidden) refresh();
+}, EVERY);
+
+draw();
+host.start({ result: take, context: draw, end: () => clearInterval(tick) }).then(() => { awake(); draw(); });
+</script>
+</body>
+</html>
