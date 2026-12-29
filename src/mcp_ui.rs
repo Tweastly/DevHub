@@ -24,12 +24,20 @@ struct Page {
     source: &'static str,
 }
 
-const PAGES: &[Page] = &[Page {
-    key: "projects",
-    tool: "show_projects",
-    title: "Projets DevHub",
-    source: include_str!("mcp_ui/projects.html"),
-}];
+const PAGES: &[Page] = &[
+    Page {
+        key: "projects",
+        tool: "show_projects",
+        title: "Projets DevHub",
+        source: include_str!("mcp_ui/projects.html"),
+    },
+    Page {
+        key: "logs",
+        tool: "show_logs",
+        title: "Journaux DevHub",
+        source: include_str!("mcp_ui/logs.html"),
+    },
+];
 
 struct Built {
     uri: String,
@@ -205,6 +213,137 @@ pub async fn projects(st: &AppState, who: &db::Profile) -> Result<Value, String>
     Ok(json!({ "projects": out }))
 }
 
+// --- The logs card ---
+
+/// Lines the page gets at most, and characters in all: an app keeps a very long answer away
+/// from the page (about 150,000 characters in Claude).
+const LINES: usize = 300;
+const CHARS: usize = 60_000;
+const LINE: usize = 600;
+
+/// Without the colour codes and other control characters a terminal would read.
+fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' {
+            if it.next_if_eq(&'[').is_some() {
+                // CSI: up to its final letter.
+                while it.next().is_some_and(|c| !('@'..='~').contains(&c)) {}
+            }
+        } else if c == '\t' || !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Docker's log (each line starts with its date) → `[seconds since 1970 or null, text]`, the
+/// last ones, oldest first.
+fn log_lines(raw: &str) -> Vec<Value> {
+    let mut left = CHARS;
+    let mut out: Vec<Value> = Vec::new();
+    for l in raw.lines().rev() {
+        let (at, rest) = match l.split_once(' ') {
+            Some((d, rest)) if d.ends_with('Z') => match crate::timefmt::parse_rfc3339(d) {
+                Some(t) => (Some(t), rest),
+                None => (None, l),
+            },
+            _ => (None, l),
+        };
+        let mut t = plain(rest);
+        if t.trim().is_empty() {
+            continue;
+        }
+        if t.chars().count() > LINE {
+            t = t.chars().take(LINE).collect::<String>() + "…";
+        }
+        let n = t.chars().count();
+        if out.len() == LINES || n > left {
+            break;
+        }
+        left -= n;
+        out.push(json!([at, t]));
+    }
+    out.reverse();
+    out
+}
+
+/// The logs of `name`: a container, or a project of several (the container in error, else its
+/// entry). Gives the page's data and the text for the assistant.
+pub async fn logs(st: &AppState, who: &db::Profile, name: &str) -> Result<(String, Value), String> {
+    let (stack, members) = {
+        let c = st.db.lock().unwrap();
+        let p = db::get_project(&c, name).ok().flatten();
+        // A container may have its project's name: the container itself then.
+        let s = match &p {
+            Some(p) => p.stack.clone(),
+            None => Some(name.to_string()),
+        };
+        let stack = s.and_then(|s| db::get_stack(&c, &s));
+        let members: Vec<db::Project> = match (&stack, p) {
+            (Some(s), _) => db::stack_members(&c, &s.name),
+            (None, p) => p.into_iter().collect(),
+        };
+        (stack, members)
+    };
+    let entry = stack.as_ref().and_then(|s| db::stack_entry(s, &members));
+    let members: Vec<db::Project> = members.into_iter().filter(|m| who.sees(&m.name)).collect();
+    let details =
+        futures_util::future::join_all(members.iter().map(|p| docker::detail(&st.docker, &p.name)))
+            .await;
+    let healths: Vec<Health> = members
+        .iter()
+        .zip(&details)
+        .map(|(p, d)| {
+            health(
+                &ops::shown_state(st, &p.name, &d.state),
+                d.exit_code,
+                d.oom_killed,
+            )
+        })
+        .collect();
+    let at = |f: &dyn Fn(usize) -> bool| (0..members.len()).find(|i| f(*i));
+    let i = at(&|i| members[i].name == name)
+        .or_else(|| at(&|i| healths[i] == Health::Failed))
+        .or_else(|| at(&|i| entry.as_ref().is_some_and(|e| e.name == members[i].name)))
+        .or_else(|| at(&|_| true))
+        .ok_or_else(|| format!("projet introuvable : {name}"))?;
+    let (p, d) = (&members[i], &details[i]);
+    let raw = docker::logs(&st.docker, &p.name, LINES).await;
+    let title = match &stack {
+        Some(s) => format!("{} / {}", s.label(), p.short_label()),
+        None => p.label().to_string(),
+    };
+    let stopped = !matches!(healths[i], Health::Running | Health::Busy);
+    let data = json!({
+        "name": p.name, "title": title, "state": overall(&healths[i..=i]),
+        "stopped_at": d.finished_at.filter(|_| stopped),
+        "exit_code": d.exit_code.filter(|_| healths[i] == Health::Failed),
+        "out_of_memory": d.oom_killed && stopped,
+        // The other containers of its project, to go from one to the other.
+        "containers": if members.len() > 1 {
+            members.iter().zip(&healths).map(|(m, h)| json!({ "name": m.name, "title": m.short_label(), "state": overall(&[*h]) })).collect()
+        } else {
+            Vec::new()
+        },
+        "lines": log_lines(&raw),
+    });
+    // The assistant reads less than the page shows; the tool `logs` gives it more.
+    let kept: Vec<&str> = raw.lines().collect();
+    let text = format!(
+        "{} ({}), 60 dernières lignes :\n{}",
+        title,
+        p.name,
+        plain_lines(&kept[kept.len().saturating_sub(60)..])
+    );
+    Ok((text, data))
+}
+
+fn plain_lines(l: &[&str]) -> String {
+    l.iter().map(|l| plain(l)).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +370,33 @@ mod tests {
         assert_eq!(overall(&[Running, Failed, Busy]), "error");
         assert_eq!(overall(&[Running, Busy]), "busy");
         assert_eq!(overall(&[Stopped]), "stopped");
+    }
+
+    #[test]
+    fn log_lines_are_dated_plain_and_bounded() {
+        let raw = "2026-12-29T14:02:07.123456789Z \u{1b}[31mERROR\u{1b}[0m refusé\r\n2026-12-29T14:02:08.1Z \n  suite sans date\n";
+        assert_eq!(
+            log_lines(raw),
+            [
+                json!([
+                    crate::timefmt::parse_rfc3339("2026-12-29T14:02:07Z"),
+                    "ERROR refusé"
+                ]),
+                json!([null, "  suite sans date"])
+            ]
+        );
+        let many = (0..1000)
+            .map(|i| format!("ligne {i}\n"))
+            .collect::<String>();
+        let l = log_lines(&many);
+        assert_eq!(l.len(), LINES);
+        assert_eq!(l.last().unwrap()[1], "ligne 999");
+        let long = format!("{}\n", "é".repeat(5000)).repeat(LINES);
+        let total: usize = log_lines(&long)
+            .iter()
+            .map(|l| l[1].as_str().unwrap().chars().count())
+            .sum();
+        assert!(total <= CHARS);
     }
 
     #[test]

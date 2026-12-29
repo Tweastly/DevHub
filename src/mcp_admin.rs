@@ -93,6 +93,10 @@ fn tools() -> Value {
                 "inputSchema": { "type": "object", "properties": {} } }),
         json!({ "name": "show_projects", "description": "Montre à l'utilisateur ses projets dans une carte interactive : état, CPU, RAM, boutons Démarrer, Arrêter et Redémarrer. À utiliser quand il demande à voir ses projets ou leur état ; pour ton propre besoin (noms, images, URLs), prends list_projects. La carte montre déjà la liste : ne la recopie pas, dis seulement ce qui mérite son attention.",
                 "inputSchema": { "type": "object", "properties": {} }, "annotations": { "readOnlyHint": true } }),
+        json!({ "name": "show_logs", "description": "Montre à l'utilisateur les journaux d'un conteneur dans une carte interactive : dernières lignes, plein écran, filtre des erreurs. À utiliser quand il demande à voir des journaux ou pourquoi un projet est tombé ; pour ton propre besoin, prends logs. Ne recopie pas les lignes : explique ce qu'elles disent.",
+                "inputSchema": { "type": "object", "properties": {
+                    "project": { "type": "string", "description": "Nom du conteneur, ou d'un projet de plusieurs conteneurs (celui en erreur est alors montré)" }
+                }, "required": ["project"] }, "annotations": { "readOnlyHint": true } }),
         json!({ "name": "get_project", "description": "Détails d'un projet : état, CPU/RAM, ports, URLs, variables d'environnement. Pour un projet de plusieurs conteneurs : son adresse, son conteneur d'entrée, son plafond, ses chemins et ses conteneurs ; container donne le détail de l'un d'eux. Le détail d'un conteneur indique son projet (stack).",
                 "inputSchema": { "type": "object", "properties": {
                     "project": p, "container": { "type": "string", "description": "Projet de plusieurs conteneurs : le conteneur à détailler (nom court ou complet)" }
@@ -253,7 +257,7 @@ fn need(tool: &str) -> Need {
         | "github_repos"
         | "group_containers" => Need::Admin,
         "list_projects" | "show_projects" | "server_resources" => Need::Nothing,
-        "get_project" | "logs" => Need::See,
+        "get_project" | "logs" | "show_logs" => Need::See,
         "project_action" | "set_ports" | "set_env" | "set_public" | "set_resources"
         | "add_domain" | "remove_domain" | "update_project" | "set_volumes" | "set_route" => {
             Need::Manage
@@ -554,6 +558,10 @@ async fn call(st: &AppState, who: &db::Profile, actor: &str, params: &Value) -> 
             "show_projects" => {
                 let v = mcp_ui::projects(st, who).await?;
                 mcp_ui::answer(serde_json::to_string(&v).unwrap_or_default(), v)
+            }
+            "show_logs" => {
+                let (t, v) = mcp_ui::logs(st, who, &project).await?;
+                mcp_ui::answer(t, v)
             }
             // Variables can hold secrets: only for profiles that may change them.
             "get_project" => {

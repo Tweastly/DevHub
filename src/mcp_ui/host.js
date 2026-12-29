@@ -23,6 +23,7 @@ const host = (() => {
       if (!s) { s = document.createElement('style'); s.id = 'host-fonts'; document.head.append(s); }
       s.textContent = fonts;
     }
+    if (c.displayMode) root.dataset.mode = c.displayMode;
     if (c.locale) root.lang = c.locale;
     const i = c.safeAreaInsets;
     if (i) document.body.style.padding = `${i.top || 0}px ${i.right || 0}px ${i.bottom || 0}px ${i.left || 0}px`;
@@ -49,6 +50,7 @@ const host = (() => {
   // The app's frame is as tall as the page.
   let sent = '';
   function size() {
+    if (ctx.displayMode === 'fullscreen') return;
     const width = Math.ceil(document.documentElement.clientWidth);
     const height = Math.ceil(document.body.getBoundingClientRect().height);
     const now = width + 'x' + height;
@@ -81,6 +83,15 @@ const host = (() => {
     say: (text) => ask('ui/message', { role: 'user', content: [{ type: 'text', text }] }),
     // What the assistant should know at its next answer, without starting one.
     tell: (text) => ask('ui/update-model-context', { content: [{ type: 'text', text }] }).catch(() => {}),
+    can: (mode) => (ctx.availableDisplayModes || []).includes(mode),
+    // Full screen or back in the conversation; the app may answer with another mode.
+    async show(mode) {
+      const r = await ask('ui/request-display-mode', { mode });
+      if (r.mode) dress({ displayMode: r.mode });
+      sent = '';
+      size();
+    },
+    get full() { return ctx.displayMode === 'fullscreen'; },
     get canCall() { return !!caps.serverTools; },
     get french() { return /^fr\b/i.test(ctx.locale || navigator.language || 'fr'); },
   };
